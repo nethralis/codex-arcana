@@ -22,6 +22,7 @@ import type {
 } from "@/lib/data/handouts-data";
 import { dismissHandoutAction } from "@/app/(app)/handouts/actions";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { usePlayerHubStore } from "@/stores/player-hub-store";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -259,30 +260,16 @@ export function LiveHandoutOverlay({
   const propSig = `${activeHandout?.id ?? "none"}:${activeHandout?.is_active ? "1" : "0"}:${activeHandout?.pins?.length ?? 0}`;
   const fetchSeqRef = useRef(0);
 
-  const fetchLiveHandout = useCallback(async () => {
+  const fetchLiveHandout = useCallback(async (force = false) => {
     if (!campaignId) return;
     const seq = ++fetchSeqRef.current;
-    try {
-      const res = await fetch(
-        `/api/campaign-live?campaignId=${encodeURIComponent(campaignId)}`,
-        { cache: "no-store" },
-      );
-      if (!res.ok) return;
-      const json = (await res.json()) as {
-        ok?: boolean;
-        activeHandout?: ActiveCampaignHandout | null;
-      };
-      if (seq !== fetchSeqRef.current) return;
-      if (json.ok) {
-        setLiveOverride({
-          campaignId,
-          handout: json.activeHandout ?? null,
-          propSig,
-        });
-      }
-    } catch {
-      // Quiet fallback to server prop
-    }
+    const json = await fetchCampaignLiveDeduped(campaignId, { force });
+    if (seq !== fetchSeqRef.current || !json) return;
+    setLiveOverride({
+      campaignId,
+      handout: json.activeHandout ?? null,
+      propSig,
+    });
   }, [campaignId, propSig]);
 
   const currentHandout = useMemo(() => {
@@ -300,11 +287,11 @@ export function LiveHandoutOverlay({
     campaignId,
     tables: ["campaign_handouts"],
     events: ["handout", "campaign"],
-    debounceMs: 60,
-    onUpdate: () => {
-      void fetchLiveHandout();
+    debounceMs: 200,
+    onUpdate: (_ev, source) => {
+      void fetchLiveHandout(source === "soft_refresh");
     },
-    refreshRouter: true,
+    refreshRouter: false,
   });
 
   if (!campaignId || !currentHandout || !currentHandout.is_active) {

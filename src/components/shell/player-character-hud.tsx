@@ -23,6 +23,7 @@ import { abilityModifier } from "@/game/rules/core";
 import { rollDiceServerAction } from "@/app/(app)/actions";
 import { linkCharacterToCampaignAction } from "@/app/(app)/campaigns/actions";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { Button } from "@/components/ui/button";
@@ -88,38 +89,24 @@ export function PlayerCharacterHud({
 
   const fetchSeqRef = useRef(0);
 
-  const fetchLiveCharacter = useCallback(async () => {
+  const fetchLiveCharacter = useCallback(async (force = false) => {
     const seq = ++fetchSeqRef.current;
-    try {
-      const res = await fetch(
-        `/api/campaign-live?campaignId=${encodeURIComponent(campaignId)}`,
-        { cache: "no-store" },
-      );
-      if (!res.ok) return;
-      const json = (await res.json()) as {
-        ok?: boolean;
-        activePlayerCharacter?: PlayerCharacterHudSnapshot | null;
-      };
-      if (seq !== fetchSeqRef.current) return;
-      if (json.ok) {
-        setLiveOverride({
-          campaignId,
-          character: json.activePlayerCharacter ?? null,
-          propSig,
-        });
-      }
-    } catch {
-      // Quiet fallback to server prop
-    }
+    const json = await fetchCampaignLiveDeduped(campaignId, { force });
+    if (seq !== fetchSeqRef.current || !json) return;
+    setLiveOverride({
+      campaignId,
+      character: json.activePlayerCharacter ?? null,
+      propSig,
+    });
   }, [campaignId, propSig]);
 
   useCampaignRealtime({
     campaignId,
     tables: ["characters"],
-    events: ["character", "campaign"],
-    debounceMs: 80,
-    onUpdate: () => {
-      void fetchLiveCharacter();
+    events: ["character", "rest", "campaign"],
+    debounceMs: 250,
+    onUpdate: (_ev, source) => {
+      void fetchLiveCharacter(source === "soft_refresh");
     },
     refreshRouter: false,
   });

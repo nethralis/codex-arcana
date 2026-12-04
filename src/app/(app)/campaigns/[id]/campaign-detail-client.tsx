@@ -73,6 +73,7 @@ import { applyPartyRestAction } from "../story-actions";
 import { presentHandoutAction } from "@/app/(app)/handouts/actions";
 import { getShopForPack } from "@/game/adventures/shops";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -152,28 +153,19 @@ export function CampaignDetailClient({
   } | null>(null);
   const liveFetchSeqRef = useRef(0);
 
-  const syncLiveCampaignShop = useCallback(async () => {
+  const syncLiveCampaignShop = useCallback(async (force = false) => {
     const seq = ++liveFetchSeqRef.current;
-    try {
-      const res = await fetch(
-        `/api/campaign-live?campaignId=${encodeURIComponent(campaign.id)}`,
-        { cache: "no-store" },
-      );
-      if (!res.ok) return;
-      const json = (await res.json()) as { ok?: boolean; shopOpen?: boolean };
-      if (seq !== liveFetchSeqRef.current) return;
-      if (json.ok && typeof json.shopOpen === "boolean") {
-        setLiveShopOverride({
-          campaignId: campaign.id,
-          shopOpen: json.shopOpen,
-          propVal: campaign.shop_open,
-        });
-        if (!json.shopOpen) {
-          setPlayerShopOpen(false);
-        }
+    const json = await fetchCampaignLiveDeduped(campaign.id, { force });
+    if (seq !== liveFetchSeqRef.current || !json) return;
+    if (typeof json.shopOpen === "boolean") {
+      setLiveShopOverride({
+        campaignId: campaign.id,
+        shopOpen: json.shopOpen,
+        propVal: campaign.shop_open,
+      });
+      if (!json.shopOpen) {
+        setPlayerShopOpen(false);
       }
-    } catch {
-      // Quiet fallback to server props
     }
   }, [campaign.id, campaign.shop_open]);
 
@@ -188,9 +180,10 @@ export function CampaignDetailClient({
     campaignId: campaign.id,
     tables: ["campaigns", "characters"],
     events: ["shop", "rest", "campaign", "character"],
-    debounceMs: 60,
-    onUpdate: () => {
-      void syncLiveCampaignShop();
+    debounceMs: 250,
+    routerDebounceMs: 1800,
+    onUpdate: (_ev, source) => {
+      void syncLiveCampaignShop(source === "soft_refresh");
     },
     refreshRouter: true,
   });

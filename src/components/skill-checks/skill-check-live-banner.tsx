@@ -16,6 +16,7 @@ import type { SkillCheckRequestView } from "@/lib/data/skill-checks-data";
 import { formatCheckWithModifier } from "@/game/skills/check-engine";
 import { resolveSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -54,29 +55,17 @@ export function SkillCheckLiveBanner({
 
   const fetchSeqRef = useRef(0);
 
-  const fetchLiveRequests = useCallback(async () => {
+  const fetchLiveRequests = useCallback(async (force = false) => {
     if (!campaignId) return;
     const seq = ++fetchSeqRef.current;
-    try {
-      const res = await fetch(
-        `/api/campaign-live?campaignId=${encodeURIComponent(campaignId)}`,
-        { cache: "no-store" },
-      );
-      if (!res.ok) return;
-      const json = (await res.json()) as {
-        ok?: boolean;
-        skillCheckRequests?: SkillCheckRequestView[];
-      };
-      if (seq !== fetchSeqRef.current) return;
-      if (json.ok && Array.isArray(json.skillCheckRequests)) {
-        setLiveOverride({
-          campaignId,
-          requests: json.skillCheckRequests,
-          propSig,
-        });
-      }
-    } catch {
-      // Fall back quietly to server props
+    const json = await fetchCampaignLiveDeduped(campaignId, { force });
+    if (seq !== fetchSeqRef.current || !json) return;
+    if (Array.isArray(json.skillCheckRequests)) {
+      setLiveOverride({
+        campaignId,
+        requests: json.skillCheckRequests,
+        propSig,
+      });
     }
   }, [campaignId, propSig]);
 
@@ -92,16 +81,16 @@ export function SkillCheckLiveBanner({
     return requests;
   }, [liveOverride, campaignId, propSig, requests]);
 
-  // Live Supabase Realtime subscription (Broadcast + Postgres Changes)
+  // Live Supabase Realtime subscription (uses deduplicated /api/campaign-live — no redundant router.refresh!)
   const realtimeStatus = useCampaignRealtime({
     campaignId,
     tables: ["skill_check_requests"],
     events: ["skill_check", "campaign"],
-    debounceMs: 60,
-    onUpdate: () => {
-      void fetchLiveRequests();
+    debounceMs: 200,
+    onUpdate: (_ev, source) => {
+      void fetchLiveRequests(source === "soft_refresh");
     },
-    refreshRouter: true,
+    refreshRouter: false,
   });
 
   const pendingForMe = useMemo(

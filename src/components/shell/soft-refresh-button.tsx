@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { triggerLocalCampaignSoftRefresh } from "@/lib/realtime/campaign-realtime-bus";
+import { triggerImmediateGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { ActionTooltip } from "@/components/ui/help-tooltip";
 import { cn } from "@/lib/utils";
 
@@ -31,7 +32,7 @@ export function SoftRefreshButton({
     setSpinning(true);
     try {
       triggerLocalCampaignSoftRefresh(campaignId);
-      router.refresh();
+      triggerImmediateGlobalRouterRefresh(() => router.refresh());
       if (onAfterRefresh) {
         await onAfterRefresh();
       }

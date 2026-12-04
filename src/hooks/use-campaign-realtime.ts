@@ -8,6 +8,10 @@ import {
   type RealtimeStatus,
 } from "@/lib/realtime/campaign-realtime-bus";
 import type { CampaignRealtimeEventType } from "@/lib/realtime/campaign-broadcast";
+import {
+  DEFAULT_GLOBAL_REFRESH_DEBOUNCE_MS,
+  scheduleGlobalRouterRefresh,
+} from "@/lib/realtime/refresh-scheduler";
 
 export type { RealtimeStatus, CampaignRealtimeTable };
 
@@ -15,18 +19,24 @@ interface UseCampaignRealtimeOptions {
   campaignId: string | null | undefined;
   tables: CampaignRealtimeTable[];
   events?: CampaignRealtimeEventType[];
+  /** Debounce for lightweight client `onUpdate` callback (default: 250ms) */
   debounceMs?: number;
+  /** Minimum global debounce for full-page `router.refresh()` (enforced >= 1500ms) */
+  routerDebounceMs?: number;
   enabled?: boolean;
   /**
-   * Optional instant callback invoked when a matching Broadcast or Postgres event arrives.
-   * When provided, `router.refresh()` is only called if `refreshRouter` is also true.
+   * Optional lightweight client callback invoked when a matching Realtime event arrives.
+   * When provided, `router.refresh()` is NOT called unless `refreshRouter: true` is explicitly set.
    */
   onUpdate?: (
     eventType: CampaignRealtimeEventType,
     source: string,
     meta?: Record<string, unknown>,
   ) => void;
-  /** Whether to also trigger `router.refresh()`. Defaults to true when `onUpdate` is omitted. */
+  /**
+   * Whether to trigger a globally debounced & visibility-aware `router.refresh()`.
+   * Defaults to `true` only when `onUpdate` is omitted.
+   */
   refreshRouter?: boolean;
 }
 
@@ -35,7 +45,7 @@ const DEFAULT_TABLE_EVENTS: Record<
   CampaignRealtimeEventType[]
 > = {
   campaigns: ["campaign", "shop"],
-  characters: ["character", "campaign"],
+  characters: ["character", "rest", "campaign"],
   skill_check_requests: ["skill_check"],
   campaign_handouts: ["handout"],
   encounters: ["combat"],
@@ -45,16 +55,18 @@ const DEFAULT_TABLE_EVENTS: Record<
 };
 
 /**
- * Multiplexed Supabase Realtime hook combining:
- * 1. Instant Broadcast channel (`campaign:${campaignId}:events`) for <500ms updates
- * 2. Authoritative Postgres Changes (`REPLICA IDENTITY FULL`)
- * 3. Mobile visibility/online wake-up catch-up sync
+ * Ultra-lightweight Supabase Realtime hook optimized for Vercel + Supabase Free Tier:
+ * 1. Shares ONE single multiplexed Realtime channel per campaign per browser tab.
+ * 2. Routes all `router.refresh()` calls through a global singleton scheduler
+ *    (>=1500ms debounce + >=2500ms cooldown) so 3-5 components never cause refresh storms.
+ * 3. Automatically pauses refreshes when `document.hidden` and flushes 1x on tab return.
  */
 export function useCampaignRealtime({
   campaignId,
   tables,
   events,
-  debounceMs = 80,
+  debounceMs = 250,
+  routerDebounceMs = DEFAULT_GLOBAL_REFRESH_DEBOUNCE_MS,
   enabled = true,
   onUpdate,
   refreshRouter,
@@ -98,15 +110,21 @@ export function useCampaignRealtime({
       source: string,
       meta?: Record<string, unknown>,
     ) => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => {
-        if (onUpdateRef.current) {
-          onUpdateRef.current(eventType, source, meta);
-        }
-        if (shouldRefreshRouter) {
-          router.refresh();
-        }
-      }, debounceMs);
+      // Lightweight client callback (debounced per subscriber, shares deduped cache)
+      if (onUpdateRef.current) {
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => {
+          onUpdateRef.current?.(eventType, source, meta);
+        }, debounceMs);
+      }
+
+      // Full-route SSR refresh ALWAYS goes through global >=1500ms debounce + cooldown + visibility pause
+      if (shouldRefreshRouter) {
+        scheduleGlobalRouterRefresh(
+          () => router.refresh(),
+          Math.max(DEFAULT_GLOBAL_REFRESH_DEBOUNCE_MS, routerDebounceMs),
+        );
+      }
     };
 
     const sub = subscribeCampaignBus(campaignId, {
@@ -116,7 +134,6 @@ export function useCampaignRealtime({
       onStatus: (nextStatus) => setStatus(nextStatus),
     });
 
-    // Defer initial status sync to microtask to satisfy React 19 strict effect lint
     queueMicrotask(() => {
       setStatus(sub.initialStatus);
     });
@@ -125,7 +142,16 @@ export function useCampaignRealtime({
       if (timerRef.current) clearTimeout(timerRef.current);
       sub.unsubscribe();
     };
-  }, [campaignId, tablesKey, eventsKey, debounceMs, enabled, router, shouldRefreshRouter]);
+  }, [
+    campaignId,
+    tablesKey,
+    eventsKey,
+    debounceMs,
+    routerDebounceMs,
+    enabled,
+    router,
+    shouldRefreshRouter,
+  ]);
 
   return enabled && campaignId ? status : "idle";
 }

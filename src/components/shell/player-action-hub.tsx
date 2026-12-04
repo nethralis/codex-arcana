@@ -34,6 +34,7 @@ import type { VillageShopCatalog } from "@/game/adventures/shops";
 import { formatCheckWithModifier } from "@/game/skills/check-engine";
 import { resolveSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { usePlayerHubStore } from "@/stores/player-hub-store";
 import {
@@ -188,55 +189,39 @@ export function PlayerActionHub({
   }, [activeCheckModalId, pendingForMe, dismissedCheckModalIds]);
 
   const fetchLive = useCallback(
-    async (opts?: { checkShopPopup?: boolean }) => {
+    async (opts?: { checkShopPopup?: boolean; force?: boolean }) => {
       const seq = ++fetchSeqRef.current;
-      try {
-        const res = await fetch(
-          `/api/campaign-live?campaignId=${encodeURIComponent(campaignId)}`,
-          { cache: "no-store" },
-        );
-        if (!res.ok) return;
-        const json = (await res.json()) as {
-          ok?: boolean;
-          shopOpen?: boolean;
-          campaignShop?: VillageShopCatalog | null;
-          hasActiveCombat?: boolean;
-          activeEncounterName?: string | null;
-          skillCheckRequests?: SkillCheckRequestView[];
-          activeHandout?: ActiveCampaignHandout | null;
-          activePlayerCharacter?: PlayerCharacterHudSnapshot | null;
-        };
-        if (seq !== fetchSeqRef.current || !json.ok) return;
+      const json = await fetchCampaignLiveDeduped(campaignId, {
+        force: opts?.force,
+      });
+      if (seq !== fetchSeqRef.current || !json) return;
 
-        const nextShopOpen = Boolean(json.shopOpen);
-        if (
-          opts?.checkShopPopup &&
-          nextShopOpen &&
-          !prevShopOpenRef.current
-        ) {
-          setShopNoticeOpen(true);
-        }
-        if (!nextShopOpen) {
-          setShopNoticeOpen(false);
-          setShopModalOpen(false);
-        }
-        prevShopOpenRef.current = nextShopOpen;
-
-        setLiveState({
-          campaignId,
-          shopOpen: nextShopOpen,
-          campaignShop: json.campaignShop ?? null,
-          hasActiveCombat: Boolean(json.hasActiveCombat),
-          activeEncounterName: json.activeEncounterName ?? null,
-          skillCheckRequests: Array.isArray(json.skillCheckRequests)
-            ? json.skillCheckRequests
-            : [],
-          activeHandout: json.activeHandout ?? null,
-          activePlayerCharacter: json.activePlayerCharacter ?? null,
-        });
-      } catch {
-        // Quiet fallback
+      const nextShopOpen = Boolean(json.shopOpen);
+      if (
+        opts?.checkShopPopup &&
+        nextShopOpen &&
+        !prevShopOpenRef.current
+      ) {
+        setShopNoticeOpen(true);
       }
+      if (!nextShopOpen) {
+        setShopNoticeOpen(false);
+        setShopModalOpen(false);
+      }
+      prevShopOpenRef.current = nextShopOpen;
+
+      setLiveState({
+        campaignId,
+        shopOpen: nextShopOpen,
+        campaignShop: json.campaignShop ?? null,
+        hasActiveCombat: Boolean(json.hasActiveCombat),
+        activeEncounterName: json.activeEncounterName ?? null,
+        skillCheckRequests: Array.isArray(json.skillCheckRequests)
+          ? json.skillCheckRequests
+          : [],
+        activeHandout: json.activeHandout ?? null,
+        activePlayerCharacter: json.activePlayerCharacter ?? null,
+      });
     },
     [campaignId],
   );
@@ -251,7 +236,7 @@ export function PlayerActionHub({
       "encounters",
     ],
     events: ["skill_check", "handout", "shop", "rest", "combat", "character", "campaign"],
-    debounceMs: 60,
+    debounceMs: 200,
     onUpdate: (eventType, source, meta) => {
       if (eventType === "rest") {
         const restType =
@@ -260,7 +245,10 @@ export function PlayerActionHub({
           typeof meta?.restedCount === "number" ? meta.restedCount : 1;
         setRestNotice({ restType, restedCount });
       }
-      void fetchLive({ checkShopPopup: eventType === "shop" || eventType === "campaign" });
+      void fetchLive({
+        checkShopPopup: eventType === "shop" || eventType === "campaign",
+        force: source === "soft_refresh",
+      });
     },
     refreshRouter: false,
   });
@@ -937,7 +925,7 @@ export function PlayerActionHub({
         {!hubOpen && (
           <SoftRefreshButton
             campaignId={campaignId}
-            onAfterRefresh={() => fetchLive()}
+            onAfterRefresh={() => fetchLive({ force: true })}
           />
         )}
 

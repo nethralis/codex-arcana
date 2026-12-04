@@ -1,0 +1,190 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database, Json } from "@/types/database";
+import { getShopForPack, type VillageShopCatalog } from "@/game/adventures/shops";
+
+export interface PlayerCharacterHudCompanion {
+  name: string;
+  source: string;
+}
+
+export interface PlayerCharacterHudSnapshot {
+  id: string;
+  name: string;
+  level: number;
+  className: string | null;
+  classSlug: string | null;
+  speciesName: string | null;
+  speciesSlug: string | null;
+  portraitPath: string | null;
+  appearanceConfig: Json | null;
+  hpCurrent: number;
+  hpMax: number;
+  hpTemp: number;
+  armorClass: number;
+  pp: number;
+  gp: number;
+  sp: number;
+  cp: number;
+  abilities: {
+    str: number;
+    dex: number;
+    con: number;
+    int: number;
+    wis: number;
+    cha: number;
+  };
+  companion: PlayerCharacterHudCompanion | null;
+}
+
+export interface CampaignLiveExtras {
+  campaignShop: VillageShopCatalog | null;
+  hasActiveCombat: boolean;
+  activeEncounterName: string | null;
+}
+
+const COMPANION_REGEX =
+  /(companion|familiar|animal|beast|pendamping|hewan|steel defender|homunculus|drake|steed|mount)/i;
+
+/**
+ * Loads the compact HUD snapshot for a player's active character in a campaign.
+ * Checks `campaign_members.character_id` first, then falls back to `characters.campaign_id`.
+ */
+export async function getPlayerCharacterHudSnapshot(
+  supabase: SupabaseClient<Database>,
+  userId: string,
+  campaignId: string,
+): Promise<PlayerCharacterHudSnapshot | null> {
+  const { data: member } = await supabase
+    .from("campaign_members")
+    .select("character_id")
+    .eq("campaign_id", campaignId)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  let charId = member?.character_id ?? null;
+
+  if (!charId) {
+    const { data: fallback } = await supabase
+      .from("characters")
+      .select("id")
+      .eq("campaign_id", campaignId)
+      .eq("owner_id", userId)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    charId = fallback?.id ?? null;
+  }
+
+  if (!charId) return null;
+
+  const [charRes, abilRes, featRes] = await Promise.all([
+    supabase
+      .from("characters")
+      .select(
+        "id, name, level, class_name, class_slug, species_name, species_slug, portrait_path, appearance_config, hit_points_current, hit_points_max, hit_points_temp, armor_class, pp, gp, sp, cp",
+      )
+      .eq("id", charId)
+      .eq("owner_id", userId)
+      .maybeSingle(),
+    supabase
+      .from("character_abilities")
+      .select("str, dex, con, int, wis, cha")
+      .eq("character_id", charId)
+      .maybeSingle(),
+    supabase
+      .from("character_features")
+      .select("name, source")
+      .eq("character_id", charId)
+      .limit(25),
+  ]);
+
+  const c = charRes.data;
+  if (!c) return null;
+
+  const matchedFeature = (featRes.data ?? []).find((f) =>
+    COMPANION_REGEX.test(f.name),
+  );
+
+  return {
+    id: c.id,
+    name: c.name,
+    level: c.level,
+    className: c.class_name,
+    classSlug: c.class_slug,
+    speciesName: c.species_name,
+    speciesSlug: c.species_slug,
+    portraitPath: c.portrait_path,
+    appearanceConfig: c.appearance_config,
+    hpCurrent: c.hit_points_current,
+    hpMax: c.hit_points_max,
+    hpTemp: c.hit_points_temp,
+    armorClass: c.armor_class,
+    pp: c.pp,
+    gp: c.gp,
+    sp: c.sp,
+    cp: c.cp,
+    abilities: abilRes.data ?? {
+      str: 10,
+      dex: 10,
+      con: 10,
+      int: 10,
+      wis: 10,
+      cha: 10,
+    },
+    companion: matchedFeature
+      ? {
+          name: matchedFeature.name,
+          source: matchedFeature.source ?? "Companion",
+        }
+      : null,
+  };
+}
+
+/**
+ * Loads player-safe live campaign extras for the Floating Action Hub:
+ * - Campaign's shop catalog (so Players can open the shop from ANY page when DM opens it)
+ * - Active combat encounter indicator (so Players get a 1-tap jump to `/combat`)
+ */
+export async function getCampaignLiveExtras(
+  supabase: SupabaseClient<Database>,
+  campaignId: string,
+): Promise<CampaignLiveExtras> {
+  const [storyRes, activeEncRes] = await Promise.all([
+    supabase
+      .from("campaign_stories")
+      .select("base_pack_id, story_data")
+      .eq("campaign_id", campaignId)
+      .maybeSingle(),
+    supabase
+      .from("encounters")
+      .select("id, name")
+      .eq("campaign_id", campaignId)
+      .eq("status", "active")
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  let campaignShop: VillageShopCatalog | null = null;
+  const rawData = storyRes.data?.story_data;
+  if (rawData && typeof rawData === "object" && !Array.isArray(rawData)) {
+    const maybeShop = (rawData as Record<string, unknown>).shop;
+    if (
+      maybeShop &&
+      typeof maybeShop === "object" &&
+      Array.isArray((maybeShop as { items?: unknown }).items)
+    ) {
+      campaignShop = maybeShop as VillageShopCatalog;
+    }
+  }
+  if (!campaignShop && storyRes.data?.base_pack_id) {
+    campaignShop = getShopForPack(storyRes.data.base_pack_id);
+  }
+
+  return {
+    campaignShop,
+    hasActiveCombat: Boolean(activeEncRes.data),
+    activeEncounterName: activeEncRes.data?.name ?? null,
+  };
+}

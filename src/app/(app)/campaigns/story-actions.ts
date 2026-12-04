@@ -1,0 +1,1068 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { getAdventurePack } from "@/game/adventures/packs";
+import {
+  buildStoryFromAdventurePack,
+  campaignExportSchema,
+  createBlankCustomStory,
+  parseStoredCampaignStory,
+  type CampaignExportPayload,
+  type CustomCampaignStory,
+} from "@/game/adventures/custom-story";
+import { getShopById, type VillageShopCatalog } from "@/game/adventures/shops";
+import { extractLoadedPackIdFromNotes } from "@/game/adventures/story-parser";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
+import type { Json } from "@/types/database";
+
+export interface StoryActionResult<T = undefined> {
+  ok: boolean;
+  error?: string;
+  data?: T;
+}
+
+const saveProgressSchema = z.object({
+  campaignId: z.string().uuid(),
+  packId: z.string().trim().min(1).max(120),
+  lastSceneId: z.string().trim().max(120).nullable().optional(),
+  completedObjectives: z.array(z.string().trim().max(120)).max(200).optional(),
+  readScenes: z.array(z.string().trim().max(120)).max(60).optional(),
+});
+
+/**
+ * DM-only: Persists auto-bookmark (last opened chapter), completed chapter objectives,
+ * and read chapter flags per campaign & adventure pack.
+ */
+export async function saveStoryProgressAction(
+  input: z.infer<typeof saveProgressSchema>,
+): Promise<StoryActionResult> {
+  const parsed = saveProgressSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Data progres cerita tidak valid.",
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
+
+  const d = parsed.data;
+
+  const { data: existing } = await supabase
+    .from("campaign_story_progress")
+    .select("last_scene_id, completed_objectives, read_scenes")
+    .eq("campaign_id", d.campaignId)
+    .eq("pack_id", d.packId)
+    .maybeSingle();
+
+  const nextLastSceneId =
+    d.lastSceneId !== undefined
+      ? d.lastSceneId
+      : (existing?.last_scene_id ?? null);
+  const nextObjectives =
+    d.completedObjectives !== undefined
+      ? d.completedObjectives
+      : Array.isArray(existing?.completed_objectives)
+        ? (existing.completed_objectives as string[])
+        : [];
+  const nextReadScenes =
+    d.readScenes !== undefined
+      ? d.readScenes
+      : Array.isArray(existing?.read_scenes)
+        ? (existing.read_scenes as string[])
+        : [];
+
+  const { error } = await supabase.from("campaign_story_progress").upsert(
+    {
+      campaign_id: d.campaignId,
+      pack_id: d.packId,
+      last_scene_id: nextLastSceneId,
+      completed_objectives: nextObjectives as unknown as NonNullable<Json>,
+      read_scenes: nextReadScenes as unknown as NonNullable<Json>,
+    },
+    { onConflict: "campaign_id,pack_id" },
+  );
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * DM-only: Saves the full editable CustomCampaignStory JSONB document for a campaign
+ * and syncs campaigns.world_map_path when the custom world map URL changes.
+ */
+export async function saveCampaignStoryAction(input: {
+  campaignId: string;
+  storyData: CustomCampaignStory;
+  syncWorldMap?: boolean;
+}): Promise<StoryActionResult> {
+  const idCheck = z.string().uuid().safeParse(input.campaignId);
+  if (!idCheck.success) {
+    return { ok: false, error: "Campaign ID tidak valid." };
+  }
+  if (!input.storyData || !Array.isArray(input.storyData.scenes) || input.storyData.scenes.length === 0) {
+    return { ok: false, error: "Cerita harus memiliki minimal 1 babak." };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
+
+  const { error } = await supabase.from("campaign_stories").upsert(
+    {
+      campaign_id: input.campaignId,
+      base_pack_id: input.storyData.basePackId ?? null,
+      story_data: input.storyData as unknown as NonNullable<Json>,
+    },
+    { onConflict: "campaign_id" },
+  );
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  if (input.syncWorldMap && input.storyData.worldMapUrl) {
+    await supabase
+      .from("campaigns")
+      .update({ world_map_path: input.storyData.worldMapUrl })
+      .eq("id", input.campaignId);
+  }
+
+  revalidatePath(`/campaigns/${input.campaignId}`);
+  revalidatePath("/world");
+  return { ok: true };
+}
+
+const createCustomCampaignSchema = z.object({
+  name: z.string().trim().min(2, "Nama campaign minimal 2 karakter").max(120),
+  setting: z.string().trim().max(120).optional().default(""),
+  description: z.string().trim().max(2000).optional().default(""),
+  rulesetId: z.string().trim().max(40).optional().default("dnd5e-2024"),
+});
+
+/**
+ * Creates a brand-new Campaign + blank editable Custom Story from scratch ("+ Buat Cerita Custom").
+ */
+export async function createBlankCustomCampaignAction(
+  input: z.infer<typeof createCustomCampaignSchema>,
+): Promise<StoryActionResult<{ campaignId: string }>> {
+  const parsed = createCustomCampaignSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Data campaign tidak valid.",
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
+
+  const d = parsed.data;
+  const blankStory = createBlankCustomStory(d.name, d.setting || null);
+
+  const { data: created, error: cErr } = await supabase
+    .from("campaigns")
+    .insert({
+      owner_id: user.id,
+      name: d.name,
+      setting: d.setting || "Wilayah Kustom",
+      description: d.description || "Kampanye cerita kustom buatan DM.",
+      ruleset_id: d.rulesetId,
+      difficulty: "standard",
+      status: "active",
+      world_map_path: blankStory.worldMapUrl,
+    })
+    .select("id")
+    .single();
+
+  if (cErr || !created) {
+    return { ok: false, error: cErr?.message ?? "Gagal membuat campaign kustom." };
+  }
+
+  await supabase.from("campaign_stories").upsert(
+    {
+      campaign_id: created.id,
+      base_pack_id: null,
+      story_data: blankStory as unknown as NonNullable<Json>,
+    },
+    { onConflict: "campaign_id" },
+  );
+
+  await supabase
+    .from("profiles")
+    .update({ active_campaign_id: created.id })
+    .eq("id", user.id);
+
+  revalidatePath("/", "layout");
+  revalidatePath("/campaigns");
+  revalidatePath(`/campaigns/${created.id}`);
+  return { ok: true, data: { campaignId: created.id } };
+}
+
+/**
+ * 1-Click Full Duplicate Campaign: deep-clones campaign metadata, custom story JSON,
+ * world map, locations, factions, NPCs (+ DM secrets), quests (+ objectives),
+ * encounters (+ combatants), notes, and timeline events into a brand-new campaign.
+ */
+export async function duplicateCampaignAction(
+  sourceCampaignId: string,
+): Promise<StoryActionResult<{ campaignId: string; name: string }>> {
+  const idCheck = z.string().uuid().safeParse(sourceCampaignId);
+  if (!idCheck.success) {
+    return { ok: false, error: "Campaign ID tidak valid." };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
+
+  const { data: membership } = await supabase
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", sourceCampaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership || membership.role !== "dm") {
+    return {
+      ok: false,
+      error: "Hanya Dungeon Master yang dapat menduplikasi campaign.",
+    };
+  }
+
+  const [
+    campRes,
+    storyRes,
+    locRes,
+    facRes,
+    npcRes,
+    npcSecretsRes,
+    questRes,
+    questObjRes,
+    encRes,
+    combRes,
+    notesRes,
+    tlRes,
+  ] = await Promise.all([
+    supabase.from("campaigns").select("*").eq("id", sourceCampaignId).single(),
+    supabase
+      .from("campaign_stories")
+      .select("base_pack_id, story_data")
+      .eq("campaign_id", sourceCampaignId)
+      .maybeSingle(),
+    supabase.from("locations").select("*").eq("campaign_id", sourceCampaignId),
+    supabase.from("factions").select("*").eq("campaign_id", sourceCampaignId),
+    supabase.from("npcs").select("*").eq("campaign_id", sourceCampaignId),
+    supabase
+      .from("npc_dm_secrets")
+      .select("npc_id, secrets, plot_hooks, statblock_notes")
+      .eq("campaign_id", sourceCampaignId),
+    supabase.from("quests").select("*").eq("campaign_id", sourceCampaignId),
+    supabase
+      .from("quest_objectives")
+      .select("*")
+      .eq("campaign_id", sourceCampaignId)
+      .order("sort_order", { ascending: true }),
+    supabase.from("encounters").select("*").eq("campaign_id", sourceCampaignId),
+    supabase
+      .from("encounter_combatants")
+      .select("*")
+      .eq("campaign_id", sourceCampaignId),
+    supabase.from("campaign_notes").select("*").eq("campaign_id", sourceCampaignId),
+    supabase
+      .from("campaign_timeline_events")
+      .select("*")
+      .eq("campaign_id", sourceCampaignId),
+  ]);
+
+  const src = campRes.data;
+  if (!src) {
+    return { ok: false, error: "Campaign sumber tidak ditemukan." };
+  }
+
+  const copyName = `${src.name} (Salinan)`.slice(0, 120);
+  const { data: created, error: createErr } = await supabase
+    .from("campaigns")
+    .insert({
+      owner_id: user.id,
+      name: copyName,
+      setting: src.setting,
+      description: src.description,
+      cover_path: src.cover_path,
+      world_map_path: src.world_map_path,
+      ruleset_id: src.ruleset_id,
+      difficulty: src.difficulty,
+      status: "active",
+    })
+    .select("id")
+    .single();
+
+  if (createErr || !created) {
+    return {
+      ok: false,
+      error: createErr?.message ?? "Gagal membuat salinan campaign.",
+    };
+  }
+
+  const newCampaignId = created.id;
+
+  // 1. Copy campaign_stories (or synthesize from loaded pack marker if not stored yet)
+  if (storyRes.data) {
+    await supabase.from("campaign_stories").upsert(
+      {
+        campaign_id: newCampaignId,
+        base_pack_id: storyRes.data.base_pack_id,
+        story_data: storyRes.data.story_data,
+      },
+      { onConflict: "campaign_id" },
+    );
+  } else {
+    const packId = extractLoadedPackIdFromNotes(notesRes.data ?? []);
+    const pack = packId ? getAdventurePack(packId) : undefined;
+    if (pack) {
+      await supabase.from("campaign_stories").upsert(
+        {
+          campaign_id: newCampaignId,
+          base_pack_id: pack.id,
+          story_data: buildStoryFromAdventurePack(pack) as unknown as NonNullable<Json>,
+        },
+        { onConflict: "campaign_id" },
+      );
+    }
+  }
+
+  // 2. Copy locations (map oldId -> newId)
+  const locIdMap = new Map<string, string>();
+  for (const loc of locRes.data ?? []) {
+    const { data: ins } = await supabase
+      .from("locations")
+      .insert({
+        campaign_id: newCampaignId,
+        name: loc.name,
+        location_type: loc.location_type,
+        summary: loc.summary,
+        lore: loc.lore,
+        image_path: loc.image_path,
+        map_x: loc.map_x,
+        map_y: loc.map_y,
+        is_dm_only: loc.is_dm_only,
+        created_by: user.id,
+      })
+      .select("id")
+      .single();
+    if (ins) locIdMap.set(loc.id, ins.id);
+  }
+
+  // 3. Copy factions
+  const facIdMap = new Map<string, string>();
+  for (const fac of facRes.data ?? []) {
+    const { data: ins } = await supabase
+      .from("factions")
+      .insert({
+        campaign_id: newCampaignId,
+        name: fac.name,
+        alignment: fac.alignment,
+        standing: fac.standing,
+        description: fac.description,
+        goals: fac.goals,
+        headquarters_location_id: fac.headquarters_location_id
+          ? (locIdMap.get(fac.headquarters_location_id) ?? null)
+          : null,
+        is_dm_only: fac.is_dm_only,
+        created_by: user.id,
+      })
+      .select("id")
+      .single();
+    if (ins) facIdMap.set(fac.id, ins.id);
+  }
+
+  // 4. Copy NPCs + DM Secrets
+  const npcSecretByOldId = new Map(
+    (npcSecretsRes.data ?? []).map((s) => [s.npc_id, s]),
+  );
+  const npcIdMap = new Map<string, string>();
+  for (const npc of npcRes.data ?? []) {
+    const { data: ins } = await supabase
+      .from("npcs")
+      .insert({
+        campaign_id: newCampaignId,
+        name: npc.name,
+        title_role: npc.title_role,
+        species: npc.species,
+        alignment: npc.alignment,
+        disposition: npc.disposition,
+        location_id: npc.location_id ? (locIdMap.get(npc.location_id) ?? null) : null,
+        faction_id: npc.faction_id ? (facIdMap.get(npc.faction_id) ?? null) : null,
+        appearance: npc.appearance,
+        personality: npc.personality,
+        motivation: npc.motivation,
+        is_dm_only: npc.is_dm_only,
+        created_by: user.id,
+      })
+      .select("id")
+      .single();
+    if (ins) {
+      npcIdMap.set(npc.id, ins.id);
+      const sec = npcSecretByOldId.get(npc.id);
+      if (sec) {
+        await supabase.from("npc_dm_secrets").upsert({
+          npc_id: ins.id,
+          campaign_id: newCampaignId,
+          secrets: sec.secrets,
+          plot_hooks: sec.plot_hooks,
+          statblock_notes: sec.statblock_notes,
+        });
+      }
+    }
+  }
+
+  // 5. Copy Quests + Objectives
+  const objByOldQuest = new Map<string, typeof questObjRes.data>();
+  for (const obj of questObjRes.data ?? []) {
+    const arr = objByOldQuest.get(obj.quest_id) ?? [];
+    arr.push(obj);
+    objByOldQuest.set(obj.quest_id, arr);
+  }
+  for (const q of questRes.data ?? []) {
+    const { data: ins } = await supabase
+      .from("quests")
+      .insert({
+        campaign_id: newCampaignId,
+        title: q.title,
+        status: q.status,
+        priority: q.priority,
+        summary: q.summary,
+        reward_summary: q.reward_summary,
+        quest_giver_npc_id: q.quest_giver_npc_id
+          ? (npcIdMap.get(q.quest_giver_npc_id) ?? null)
+          : null,
+        location_id: q.location_id ? (locIdMap.get(q.location_id) ?? null) : null,
+        is_dm_only: q.is_dm_only,
+        created_by: user.id,
+      })
+      .select("id")
+      .single();
+    if (ins) {
+      const objs = objByOldQuest.get(q.id) ?? [];
+      if (objs.length > 0) {
+        await supabase.from("quest_objectives").insert(
+          objs.map((o) => ({
+            quest_id: ins.id,
+            campaign_id: newCampaignId,
+            title: o.title,
+            sort_order: o.sort_order,
+            is_completed: o.is_completed,
+          })),
+        );
+      }
+    }
+  }
+
+  // 6. Copy Encounters + Combatants (reset to 'prep')
+  const combByOldEnc = new Map<string, typeof combRes.data>();
+  for (const c of combRes.data ?? []) {
+    const arr = combByOldEnc.get(c.encounter_id) ?? [];
+    arr.push(c);
+    combByOldEnc.set(c.encounter_id, arr);
+  }
+  for (const enc of encRes.data ?? []) {
+    const { data: ins } = await supabase
+      .from("encounters")
+      .insert({
+        campaign_id: newCampaignId,
+        created_by: user.id,
+        name: enc.name,
+        description: enc.description,
+        status: "prep",
+        round_number: 1,
+        active_turn_index: 0,
+      })
+      .select("id")
+      .single();
+    if (ins) {
+      const combs = combByOldEnc.get(enc.id) ?? [];
+      if (combs.length > 0) {
+        await supabase.from("encounter_combatants").insert(
+          combs.map((c) => ({
+            encounter_id: ins.id,
+            campaign_id: newCampaignId,
+            kind: c.kind,
+            name: c.name,
+            initiative: c.initiative,
+            dex_tiebreaker: c.dex_tiebreaker,
+            armor_class: c.armor_class,
+            hp_max: c.hp_max,
+            hp_current: c.hp_max,
+            hp_temp: 0,
+            movement_max: c.movement_max,
+            is_hidden: c.is_hidden,
+            notes: c.notes,
+          })),
+        );
+      }
+    }
+  }
+
+  // 7. Copy Notes & Timeline
+  if ((notesRes.data ?? []).length > 0) {
+    await supabase.from("campaign_notes").insert(
+      (notesRes.data ?? []).map((n) => ({
+        campaign_id: newCampaignId,
+        author_id: user.id,
+        title: n.title,
+        category: n.category,
+        content: n.content,
+        is_dm_only: n.is_dm_only,
+      })),
+    );
+  }
+  if ((tlRes.data ?? []).length > 0) {
+    await supabase.from("campaign_timeline_events").insert(
+      (tlRes.data ?? []).map((ev) => ({
+        campaign_id: newCampaignId,
+        in_world_date: ev.in_world_date,
+        title: ev.title,
+        description: ev.description,
+        event_date: ev.event_date,
+        is_dm_only: ev.is_dm_only,
+        created_by: user.id,
+      })),
+    );
+  }
+
+  await supabase
+    .from("profiles")
+    .update({ active_campaign_id: newCampaignId })
+    .eq("id", user.id);
+
+  revalidatePath("/", "layout");
+  revalidatePath("/campaigns");
+  revalidatePath(`/campaigns/${newCampaignId}`);
+  return { ok: true, data: { campaignId: newCampaignId, name: copyName } };
+}
+
+/**
+ * DM-only: Exports full campaign metadata + editable CustomCampaignStory as portable JSON.
+ */
+export async function exportCampaignJsonAction(
+  campaignId: string,
+): Promise<StoryActionResult<CampaignExportPayload>> {
+  const idCheck = z.string().uuid().safeParse(campaignId);
+  if (!idCheck.success) return { ok: false, error: "Campaign ID tidak valid." };
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
+
+  const { data: membership } = await supabase
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership || membership.role !== "dm") {
+    return { ok: false, error: "Hanya DM yang dapat mengekspor campaign JSON." };
+  }
+
+  const [campRes, storyRes, notesRes] = await Promise.all([
+    supabase.from("campaigns").select("*").eq("id", campaignId).single(),
+    supabase
+      .from("campaign_stories")
+      .select("story_data")
+      .eq("campaign_id", campaignId)
+      .maybeSingle(),
+    supabase
+      .from("campaign_notes")
+      .select("content, is_dm_only")
+      .eq("campaign_id", campaignId),
+  ]);
+
+  const camp = campRes.data;
+  if (!camp) return { ok: false, error: "Campaign tidak ditemukan." };
+
+  let story = parseStoredCampaignStory(storyRes.data?.story_data);
+  if (!story) {
+    const packId = extractLoadedPackIdFromNotes(notesRes.data ?? []);
+    const pack = packId ? getAdventurePack(packId) : undefined;
+    story = pack
+      ? buildStoryFromAdventurePack(pack)
+      : createBlankCustomStory(camp.name, camp.setting);
+  }
+
+  return {
+    ok: true,
+    data: {
+      format: "codex-arcana-campaign-v1",
+      exportedAt: new Date().toISOString(),
+      campaign: {
+        name: camp.name,
+        setting: camp.setting ?? "",
+        description: camp.description ?? "",
+        rulesetId: camp.ruleset_id,
+        difficulty: camp.difficulty,
+        coverPath: camp.cover_path,
+        worldMapPath: camp.world_map_path ?? story.worldMapUrl,
+      },
+      story,
+    },
+  };
+}
+
+/**
+ * Imports a Codex Arcana campaign JSON backup into a new DM-owned campaign.
+ */
+export async function importCampaignJsonAction(
+  rawJson: string,
+): Promise<StoryActionResult<{ campaignId: string; name: string }>> {
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(rawJson);
+  } catch {
+    return { ok: false, error: "File JSON tidak valid atau rusak." };
+  }
+
+  const parsed = campaignExportSchema.safeParse(decoded);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error:
+        parsed.error.issues[0]?.message ??
+        "Format JSON campaign Codex Arcana tidak sesuai.",
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
+
+  const { campaign: cMeta, story } = parsed.data;
+  const importedName = cMeta.name.slice(0, 120);
+
+  const { data: created, error: createErr } = await supabase
+    .from("campaigns")
+    .insert({
+      owner_id: user.id,
+      name: importedName,
+      setting: cMeta.setting || null,
+      description: cMeta.description || null,
+      cover_path: cMeta.coverPath ?? null,
+      world_map_path: cMeta.worldMapPath ?? story.worldMapUrl ?? null,
+      ruleset_id: cMeta.rulesetId,
+      difficulty: cMeta.difficulty,
+      status: "active",
+    })
+    .select("id")
+    .single();
+
+  if (createErr || !created) {
+    return {
+      ok: false,
+      error: createErr?.message ?? "Gagal mengimpor campaign.",
+    };
+  }
+
+  await supabase.from("campaign_stories").upsert(
+    {
+      campaign_id: created.id,
+      base_pack_id: story.basePackId ?? null,
+      story_data: story as unknown as NonNullable<Json>,
+    },
+    { onConflict: "campaign_id" },
+  );
+
+  await supabase
+    .from("profiles")
+    .update({ active_campaign_id: created.id })
+    .eq("id", user.id);
+
+  revalidatePath("/", "layout");
+  revalidatePath("/campaigns");
+  revalidatePath(`/campaigns/${created.id}`);
+  return { ok: true, data: { campaignId: created.id, name: importedName } };
+}
+
+const partyRestSchema = z.object({
+  campaignId: z.string().uuid(),
+  restType: z.enum(["short", "long"]),
+  /** Optional character UUID subset; null/empty = all linked campaign characters */
+  characterIds: z.array(z.string().uuid()).nullable().optional(),
+});
+
+export interface PartyRestResultData {
+  restedCount: number;
+  restType: "short" | "long";
+  characters: {
+    id: string;
+    name: string;
+    hp: number;
+    hp_max: number;
+    healed: number;
+    hit_dice_used?: number;
+  }[];
+  skippedDead: {
+    id: string;
+    name: string;
+    reason: string;
+  }[];
+}
+
+/**
+ * DM-only 1-click Party Short Rest / Long Rest via permission-checked PostgreSQL RPC.
+ */
+export async function applyPartyRestAction(
+  input: z.infer<typeof partyRestSchema>,
+): Promise<StoryActionResult<PartyRestResultData>> {
+  const parsed = partyRestSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Permintaan istirahat tidak valid.",
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
+
+  const { campaignId, restType, characterIds } = parsed.data;
+  const targetIds =
+    characterIds && characterIds.length > 0 ? characterIds : undefined;
+  const { data, error } = await supabase.rpc("apply_party_rest", {
+    p_campaign_id: campaignId,
+    p_rest_type: restType,
+    p_character_ids: targetIds,
+  });
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  const raw = (data ?? {}) as {
+    rested_count?: number;
+    rest_type?: "short" | "long";
+    characters?: PartyRestResultData["characters"];
+    skipped_dead?: PartyRestResultData["skippedDead"];
+  };
+
+  const restedCount = raw.rested_count ?? 0;
+  const skippedDead = Array.isArray(raw.skipped_dead) ? raw.skipped_dead : [];
+  const restedNames = (Array.isArray(raw.characters) ? raw.characters : [])
+    .map((c) => c.name)
+    .join(", ");
+  const deadSuffix =
+    skippedDead.length > 0
+      ? ` (Dilewati karena gugur: ${skippedDead.map((d) => d.name).join(", ")})`
+      : "";
+
+  await supabase.from("activity_log").insert({
+    campaign_id: campaignId,
+    actor_id: user.id,
+    entity_type: "campaign",
+    entity_id: campaignId,
+    verb: restType === "long" ? "party_long_rest" : "party_short_rest",
+    summary:
+      restType === "long"
+        ? `DM mengaktifkan Long Rest untuk ${restedCount} karakter${restedNames ? ` (${restedNames})` : ""}.${deadSuffix}`
+        : `DM mengaktifkan Short Rest untuk ${restedCount} karakter${restedNames ? ` (${restedNames})` : ""}.${deadSuffix}`,
+  });
+
+  revalidatePath(`/campaigns/${campaignId}`);
+  revalidatePath("/party");
+  revalidatePath("/characters");
+  revalidatePath("/dashboard");
+
+  await broadcastCampaignEventServer(campaignId, "rest", restType, {
+    restType: raw.rest_type ?? restType,
+    restedCount,
+    skippedDead,
+  });
+  await broadcastCampaignEventServer(campaignId, "character", "party_rest");
+  await broadcastCampaignEventServer(campaignId, "combat", "party_rest");
+  revalidatePath("/combat");
+
+  return {
+    ok: true,
+    data: {
+      restedCount,
+      restType: raw.rest_type ?? restType,
+      characters: Array.isArray(raw.characters) ? raw.characters : [],
+      skippedDead,
+    },
+  };
+}
+
+const toggleCampaignShopSchema = z.object({
+  campaignId: z.string().uuid(),
+  isOpen: z.boolean(),
+});
+
+/**
+ * DM-only: Opens or closes the campaign's Village/Tavern Shop for players.
+ * Default is closed so players cannot self-shop outside DM scenes.
+ */
+export async function toggleCampaignShopAction(input: {
+  campaignId: string;
+  isOpen: boolean;
+  shopCatalog?: VillageShopCatalog;
+}): Promise<StoryActionResult<{ shopOpen: boolean }>> {
+  const parsed = toggleCampaignShopSchema.safeParse({
+    campaignId: input.campaignId,
+    isOpen: input.isOpen,
+  });
+  if (!parsed.success) {
+    return { ok: false, error: "Parameter kontrol toko tidak valid." };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
+
+  const { data: membership } = await supabase
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", parsed.data.campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership || membership.role !== "dm") {
+    return {
+      ok: false,
+      error: "Hanya Dungeon Master yang dapat membuka atau menutup toko.",
+    };
+  }
+
+  // Ensure the campaign_stories row has an authoritative shop catalog in DB when opening
+  if (parsed.data.isOpen && input.shopCatalog) {
+    const { data: existingStory } = await supabase
+      .from("campaign_stories")
+      .select("story_data, base_pack_id")
+      .eq("campaign_id", parsed.data.campaignId)
+      .maybeSingle();
+
+    const currentData =
+      existingStory?.story_data &&
+      typeof existingStory.story_data === "object" &&
+      !Array.isArray(existingStory.story_data)
+        ? (existingStory.story_data as Record<string, unknown>)
+        : null;
+
+    if (!currentData || !currentData.shop) {
+      await supabase.from("campaign_stories").upsert(
+        {
+          campaign_id: parsed.data.campaignId,
+          base_pack_id: existingStory?.base_pack_id ?? null,
+          story_data: {
+            ...(currentData ?? {}),
+            shop: input.shopCatalog,
+          } as unknown as NonNullable<Json>,
+        },
+        { onConflict: "campaign_id" },
+      );
+    }
+  }
+
+  const { error } = await supabase
+    .from("campaigns")
+    .update({ shop_open: parsed.data.isOpen })
+    .eq("id", parsed.data.campaignId);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  await supabase.from("activity_log").insert({
+    campaign_id: parsed.data.campaignId,
+    actor_id: user.id,
+    entity_type: "campaign",
+    entity_id: parsed.data.campaignId,
+    verb: parsed.data.isOpen ? "shop_opened" : "shop_closed",
+    summary: parsed.data.isOpen
+      ? "DM membuka Toko Desa / Kedai untuk seluruh party."
+      : "DM menutup Toko Desa / Kedai.",
+  });
+
+  await broadcastCampaignEventServer(
+    parsed.data.campaignId,
+    "shop",
+    parsed.data.isOpen ? "opened" : "closed",
+  );
+
+  revalidatePath(`/campaigns/${parsed.data.campaignId}`);
+  revalidatePath("/party");
+  return { ok: true, data: { shopOpen: parsed.data.isOpen } };
+}
+
+const purchaseShopItemSchema = z.object({
+  campaignId: z.string().uuid(),
+  characterId: z.string().uuid(),
+  shopId: z.string().trim().min(1).max(80),
+  itemId: z.string().trim().min(1).max(80),
+  quantity: z.number().int().min(1).max(20).default(1),
+});
+
+export interface ShopPurchaseResultData {
+  characterName: string;
+  itemName: string;
+  quantity: number;
+  spentCp: number;
+  pp: number;
+  gp: number;
+  sp: number;
+  cp: number;
+}
+
+/**
+ * Character Owner (when DM opened the shop) or Campaign DM:
+ * Authoritatively buys an item via PostgreSQL RPC using row locking (`FOR UPDATE`)
+ * and DB-stored catalog pricing (zero client-supplied prices trusted!).
+ */
+export async function purchaseShopItemAction(
+  input: z.infer<typeof purchaseShopItemSchema>,
+): Promise<StoryActionResult<ShopPurchaseResultData>> {
+  const parsed = purchaseShopItemSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Data pembelian toko tidak valid.",
+    };
+  }
+
+  const { campaignId, characterId, shopId, itemId, quantity } = parsed.data;
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
+
+  // If the DM buys from a starter pack before saving campaign_stories, seed the authoritative shop catalog first
+  const { data: membership } = await supabase
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (membership?.role === "dm") {
+    const { data: existingStory } = await supabase
+      .from("campaign_stories")
+      .select("story_data, base_pack_id")
+      .eq("campaign_id", campaignId)
+      .maybeSingle();
+    const storyObj =
+      existingStory?.story_data &&
+      typeof existingStory.story_data === "object" &&
+      !Array.isArray(existingStory.story_data)
+        ? (existingStory.story_data as Record<string, unknown>)
+        : null;
+    if (!storyObj?.shop) {
+      const builtInShop = getShopById(shopId);
+      if (builtInShop) {
+        await supabase.from("campaign_stories").upsert(
+          {
+            campaign_id: campaignId,
+            base_pack_id: existingStory?.base_pack_id ?? null,
+            story_data: {
+              ...(storyObj ?? {}),
+              shop: builtInShop,
+            } as unknown as NonNullable<Json>,
+          },
+          { onConflict: "campaign_id" },
+        );
+      }
+    }
+  }
+
+  const { data, error } = await supabase.rpc("purchase_shop_item", {
+    p_campaign_id: campaignId,
+    p_character_id: characterId,
+    p_item_id: itemId,
+    p_quantity: quantity,
+  });
+
+  if (error) {
+    if (error.message.includes("SHOP_CLOSED")) {
+      return {
+        ok: false,
+        error: "Toko sedang ditutup. Tunggu Dungeon Master membuka toko terlebih dahulu.",
+      };
+    }
+    if (error.message.includes("ITEM_NOT_FOUND")) {
+      return {
+        ok: false,
+        error: "Item tidak ditemukan di katalog toko campaign ini.",
+      };
+    }
+    if (error.message.includes("INSUFFICIENT_FUNDS")) {
+      return {
+        ok: false,
+        error: "Koin (GP/SP/CP) karakter tidak cukup untuk membeli item ini.",
+      };
+    }
+    return { ok: false, error: error.message };
+  }
+
+  const raw = (data ?? {}) as {
+    character_name?: string;
+    item_name?: string;
+    quantity?: number;
+    spent_cp?: number;
+    pp?: number;
+    gp?: number;
+    sp?: number;
+    cp?: number;
+  };
+
+  await supabase.from("activity_log").insert({
+    campaign_id: campaignId,
+    actor_id: user.id,
+    entity_type: "character",
+    entity_id: characterId,
+    verb: "shop_purchase",
+    summary: `${raw.character_name ?? "Karakter"} membeli ${quantity}× ${raw.item_name ?? itemId} di toko campaign.`,
+  });
+
+  await broadcastCampaignEventServer(campaignId, "character", "shop_purchase");
+
+  revalidatePath(`/campaigns/${campaignId}`);
+  revalidatePath(`/characters/${characterId}`);
+  revalidatePath("/party");
+
+  return {
+    ok: true,
+    data: {
+      characterName: raw.character_name ?? "Karakter",
+      itemName: raw.item_name ?? itemId,
+      quantity: raw.quantity ?? quantity,
+      spentCp: raw.spent_cp ?? 0,
+      pp: raw.pp ?? 0,
+      gp: raw.gp ?? 0,
+      sp: raw.sp ?? 0,
+      cp: raw.cp ?? 0,
+    },
+  };
+}

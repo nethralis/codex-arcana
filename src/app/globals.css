@@ -1,26 +1,242 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+@custom-variant dark (&:is(.dark *));
+
+:root,
+.dark {
+  color-scheme: dark;
+
+  /* Core palette — Section 3 Design System */
+  --bg-abyss: #0d0f12;
+  --bg-obsidian: #14171b;
+  --bg-slate: #1b1e23;
+  --surface-1: #22262c;
+  --surface-2: #292d34;
+
+  --gold: #c6a76b;
+  --gold-bright: #d9be86;
+  --bronze: #8e7650;
+  --emerald: #3f7d5c;
+  --emerald-soft: #59a47c;
+  --crimson: #9e3b3b;
+  --crimson-soft: #cf5c5c;
+
+  --text-parchment: #e8e4dc;
+  --text-secondary: #aaa69d;
+  --text-muted: #777c83;
+
+  /* shadcn/ui semantic tokens mapped to the dark-fantasy palette */
+  --background: #0d0f12;
+  --foreground: #e8e4dc;
+
+  --card: #14171b;
+  --card-foreground: #e8e4dc;
+
+  --popover: #1b1e23;
+  --popover-foreground: #e8e4dc;
+
+  --primary: #c6a76b;
+  --primary-foreground: #0d0f12;
+
+  --secondary: #22262c;
+  --secondary-foreground: #e8e4dc;
+
+  --muted: #1b1e23;
+  --muted-foreground: #777c83;
+
+  --accent: #292d34;
+  --accent-foreground: #e8e4dc;
+
+  --destructive: #9e3b3b;
+  --destructive-foreground: #e8e4dc;
+
+  --border: #2a2f37;
+  --border-gold: rgba(198, 167, 107, 0.24);
+  --input: #22262c;
+  --ring: #c6a76b;
+
+  --radius: 0.375rem;
+
+  /* Sidebar tokens */
+  --sidebar: #14171b;
+  --sidebar-foreground: #e8e4dc;
+  --sidebar-primary: #c6a76b;
+  --sidebar-primary-foreground: #0d0f12;
+  --sidebar-accent: #22262c;
+  --sidebar-accent-foreground: #e8e4dc;
+  --sidebar-border: #242931;
+  --sidebar-ring: #c6a76b;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-abyss: var(--bg-abyss);
+  --color-obsidian: var(--bg-obsidian);
+  --color-slate-deep: var(--bg-slate);
+  --color-surface: var(--surface-1);
+  --color-surface-elevated: var(--surface-2);
+  --color-gold: var(--gold);
+  --color-gold-bright: var(--gold-bright);
+  --color-bronze: var(--bronze);
+  --color-emerald-rpg: var(--emerald);
+  --color-emerald-soft: var(--emerald-soft);
+  --color-crimson-rpg: var(--crimson);
+  --color-crimson-soft: var(--crimson-soft);
+  --color-parchment: var(--text-parchment);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+
+  --font-sans: var(--font-sans-ui), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-serif-display), Georgia, Cambria, "Times New Roman", serif;
+  --font-mono: var(--font-mono-tech), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 4px);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    background-color: var(--bg-abyss);
+    color: var(--text-parchment);
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    min-height: 100dvh;
+    overflow-x: clip;
+    background-color: var(--bg-abyss);
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -15%, rgba(198, 167, 107, 0.06), transparent 65%),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.022'/%3E%3C/svg%3E");
+    color: var(--text-parchment);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-serif);
+    letter-spacing: 0.02em;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  /* Subtle dark-stone scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #0d0f12;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #292d34;
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #383e48;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* Manuscript rule divider with subtle gold taper */
+.manuscript-divider {
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(142, 118, 80, 0.35) 20%,
+    rgba(198, 167, 107, 0.5) 50%,
+    rgba(142, 118, 80, 0.35) 80%,
+    transparent 100%
+  );
+}
+
+/* Subtle stone panel surface */
+.panel-stone {
+  background-color: #14171b;
+  border: 1px solid #262b33;
+  box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.02) inset, 0 8px 24px -12px rgba(0, 0, 0, 0.65);
+}
+
+.panel-parchment-edge {
+  background-color: #14171b;
+  border: 1px solid rgba(198, 167, 107, 0.22);
+  box-shadow: 0 1px 0 0 rgba(198, 167, 107, 0.06) inset, 0 10px 28px -14px rgba(0, 0, 0, 0.75);
+}
+
+/* Hide scrollbars for horizontal mobile tab/filter strips */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Sleek visible horizontal slider/scrollbar for chapter & workspace tab strips */
+.chapter-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(198, 167, 107, 0.45) rgba(20, 23, 27, 0.9);
+  -webkit-overflow-scrolling: touch;
+}
+.chapter-scrollbar::-webkit-scrollbar {
+  height: 6px;
+}
+.chapter-scrollbar::-webkit-scrollbar-track {
+  background: rgba(20, 23, 27, 0.9);
+  border-radius: 9999px;
+}
+.chapter-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(198, 167, 107, 0.42);
+  border-radius: 9999px;
+}
+.chapter-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(217, 190, 134, 0.78);
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #111827 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  @page {
+    margin: 10mm;
+  }
 }

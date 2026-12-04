@@ -1,0 +1,1543 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { roll } from "@/game/dice";
+import { abilityModifier } from "@/game/rules/core";
+import {
+  advanceCombatTurn,
+  applyCombatantHpDelta,
+  computeAuthoritativePlayerAttack,
+  previousCombatTurn,
+  resolveCombatAttack,
+  sortCombatantsByInitiative,
+  type CombatAttackResolution,
+  type CombatantState,
+} from "@/game/combat/engine";
+import {
+  createAdminSupabaseClient,
+  createServerSupabaseClient,
+} from "@/lib/supabase/server";
+import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
+
+async function broadcastEncounterUpdate(
+  encounterId: string,
+  action: string,
+  alsoCharacter = false,
+) {
+  const admin = createAdminSupabaseClient();
+  const { data } = await admin
+    .from("encounters")
+    .select("campaign_id")
+    .eq("id", encounterId)
+    .maybeSingle();
+  if (!data?.campaign_id) return;
+  await broadcastCampaignEventServer(data.campaign_id, "combat", action);
+  if (alsoCharacter) {
+    await broadcastCampaignEventServer(data.campaign_id, "character", action);
+  }
+}
+import type {
+  CombatantKindEnum,
+  Database,
+  EncounterCombatantRow,
+  EncounterStatusEnum,
+  Json,
+} from "@/types/database";
+
+export interface CombatActionResult<T = undefined> {
+  ok: boolean;
+  error?: string;
+  data?: T;
+}
+
+function rowToCombatantState(r: EncounterCombatantRow): CombatantState {
+  return {
+    id: r.id,
+    name: r.name,
+    kind: r.kind,
+    initiative: r.initiative,
+    dexTiebreaker: r.dex_tiebreaker,
+    armorClass: r.armor_class,
+    hpMax: r.hp_max,
+    hpCurrent: r.hp_current,
+    hpTemp: r.hp_temp,
+    conditions: r.conditions,
+    isConcentrating: r.is_concentrating,
+    deathSaveSuccesses: r.death_save_successes,
+    deathSaveFailures: r.death_save_failures,
+    actionUsed: r.action_used,
+    bonusActionUsed: r.bonus_action_used,
+    reactionUsed: r.reaction_used,
+    movementUsed: r.movement_used,
+    movementMax: r.movement_max,
+    isHidden: r.is_hidden,
+  };
+}
+
+// =============================================================================
+// Custom Monster Creation
+// =============================================================================
+
+const customMonsterSchema = z.object({
+  name: z.string().trim().min(2, "Monster name must be at least 2 characters").max(120),
+  creatureType: z.string().trim().min(2).max(60),
+  size: z.enum(["Tiny", "Small", "Medium", "Large", "Huge", "Gargantuan"]),
+  alignment: z.string().trim().max(60),
+  armorClass: z.number().int().min(1).max(35),
+  hitPoints: z.number().int().min(1).max(2000),
+  hitDice: z.string().trim().max(30),
+  speed: z.string().trim().max(80),
+  str: z.number().int().min(1).max(30),
+  dex: z.number().int().min(1).max(30),
+  con: z.number().int().min(1).max(30),
+  int: z.number().int().min(1).max(30),
+  wis: z.number().int().min(1).max(30),
+  cha: z.number().int().min(1).max(30),
+  challengeRating: z.number().min(0).max(30),
+  xp: z.number().int().min(0).max(200000),
+  actionName: z.string().trim().max(80).optional(),
+  actionDesc: z.string().trim().max(600).optional(),
+  description: z.string().trim().max(2000).optional(),
+});
+
+export type CustomMonsterInput = z.infer<typeof customMonsterSchema>;
+
+export async function createCustomMonsterAction(
+  input: CustomMonsterInput,
+): Promise<CombatActionResult<{ id: string }>> {
+  const parsed = customMonsterSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid monster fields.",
+    };
+  }
+  const d = parsed.data;
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "You must be signed in." };
+
+  const slug =
+    d.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 48) + `-${Date.now().toString(36)}`;
+
+  const actions =
+    d.actionName && d.actionDesc
+      ? [{ name: d.actionName, desc: d.actionDesc }]
+      : [];
+
+  const { data: created, error } = await supabase
+    .from("monsters")
+    .insert({
+      ruleset_id: "dnd5e-2024",
+      source_id: "homebrew",
+      owner_id: user.id,
+      slug,
+      name: d.name,
+      creature_type: d.creatureType,
+      size: d.size,
+      alignment: d.alignment || "Unaligned",
+      armor_class: d.armorClass,
+      hit_points: d.hitPoints,
+      hit_dice: d.hitDice || "4d8",
+      speed: d.speed || "30 ft.",
+      str: d.str,
+      dex: d.dex,
+      con: d.con,
+      int: d.int,
+      wis: d.wis,
+      cha: d.cha,
+      challenge_rating: d.challengeRating,
+      xp: d.xp,
+      actions: actions as unknown as NonNullable<Json>,
+      description: d.description || "",
+    })
+    .select("id")
+    .single();
+
+  if (error || !created) {
+    return { ok: false, error: error?.message ?? "Failed to create monster." };
+  }
+
+  revalidatePath("/compendium");
+  revalidatePath("/monsters");
+  revalidatePath("/combat");
+  return { ok: true, data: { id: created.id } };
+}
+
+// =============================================================================
+// Encounter Creation & Management
+// =============================================================================
+
+const createEncounterSchema = z.object({
+  campaignId: z.uuid(),
+  name: z.string().trim().min(2, "Enter an encounter name").max(140),
+  description: z.string().trim().max(4000).optional(),
+  characterIds: z.array(z.uuid()).max(20),
+  monsters: z
+    .array(
+      z.object({
+        monsterId: z.uuid(),
+        quantity: z.number().int().min(1).max(20),
+      }),
+    )
+    .max(30),
+});
+
+export type CreateEncounterInput = z.infer<typeof createEncounterSchema>;
+
+export async function createEncounterAction(
+  input: CreateEncounterInput,
+): Promise<CombatActionResult<{ id: string }>> {
+  const parsed = createEncounterSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid encounter data.",
+    };
+  }
+  const d = parsed.data;
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "You must be signed in." };
+
+  const { data: encounter, error: encErr } = await supabase
+    .from("encounters")
+    .insert({
+      campaign_id: d.campaignId,
+      created_by: user.id,
+      name: d.name,
+      description: d.description || null,
+      status: "prep",
+      round_number: 1,
+      active_turn_index: 0,
+    })
+    .select("id")
+    .single();
+
+  if (encErr || !encounter) {
+    return {
+      ok: false,
+      error: encErr?.message ?? "Only the Dungeon Master can create encounters.",
+    };
+  }
+
+  const inserts: Database["public"]["Tables"]["encounter_combatants"]["Insert"][] =
+    [];
+
+  if (d.characterIds.length > 0) {
+    const [charsRes, abilsRes] = await Promise.all([
+      supabase
+        .from("characters")
+        .select(
+          "id, name, armor_class, hit_points_max, hit_points_current, hit_points_temp, speed",
+        )
+        .in("id", d.characterIds),
+      supabase
+        .from("character_abilities")
+        .select("character_id, dex")
+        .in("character_id", d.characterIds),
+    ]);
+
+    const dexMap = new Map((abilsRes.data ?? []).map((a) => [a.character_id, a.dex]));
+    for (const c of charsRes.data ?? []) {
+      const dexMod = abilityModifier(dexMap.get(c.id) ?? 10);
+      const initRoll = roll("1d20").total + dexMod;
+      inserts.push({
+        encounter_id: encounter.id,
+        campaign_id: d.campaignId,
+        kind: "pc",
+        character_id: c.id,
+        name: c.name,
+        initiative: initRoll,
+        dex_tiebreaker: dexMod,
+        armor_class: c.armor_class,
+        hp_max: c.hit_points_max,
+        hp_current: Math.max(0, c.hit_points_current),
+        hp_temp: c.hit_points_temp,
+        movement_max: c.speed,
+      });
+    }
+  }
+
+  if (d.monsters.length > 0) {
+    const monsterIds = d.monsters.map((m) => m.monsterId);
+    const { data: monsterRows } = await supabase
+      .from("monsters")
+      .select("id, name, armor_class, hit_points, dex")
+      .in("id", monsterIds);
+    const mMap = new Map((monsterRows ?? []).map((m) => [m.id, m]));
+
+    for (const pick of d.monsters) {
+      const mon = mMap.get(pick.monsterId);
+      if (!mon) continue;
+      const dexMod = abilityModifier(mon.dex);
+      for (let i = 1; i <= pick.quantity; i++) {
+        const initRoll = roll("1d20").total + dexMod;
+        inserts.push({
+          encounter_id: encounter.id,
+          campaign_id: d.campaignId,
+          kind: "monster",
+          monster_id: mon.id,
+          name: pick.quantity > 1 ? `${mon.name} #${i}` : mon.name,
+          initiative: initRoll,
+          dex_tiebreaker: dexMod,
+          armor_class: mon.armor_class,
+          hp_max: mon.hit_points,
+          hp_current: mon.hit_points,
+          hp_temp: 0,
+          movement_max: 30,
+        });
+      }
+    }
+  }
+
+  if (inserts.length > 0) {
+    await supabase.from("encounter_combatants").insert(inserts);
+  }
+
+  revalidatePath("/combat");
+  revalidatePath("/compendium");
+  return { ok: true, data: { id: encounter.id } };
+}
+
+export async function addPartyToEncounterAction(
+  encounterId: string,
+): Promise<CombatActionResult<{ addedCount: number; names: string[] }>> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const { data: encounter } = await supabase
+    .from("encounters")
+    .select("id, campaign_id")
+    .eq("id", encounterId)
+    .maybeSingle();
+
+  if (!encounter) {
+    return { ok: false, error: "Encounter tidak ditemukan." };
+  }
+
+  const { data: membership } = await supabase
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", encounter.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership || membership.role !== "dm") {
+    return {
+      ok: false,
+      error: "Hanya Dungeon Master yang dapat memasukkan party ke encounter.",
+    };
+  }
+
+  const admin = createAdminSupabaseClient();
+
+  const [existingRes, membersRes, linkedCharsRes] = await Promise.all([
+    admin
+      .from("encounter_combatants")
+      .select("character_id, kind")
+      .eq("encounter_id", encounter.id),
+    admin
+      .from("campaign_members")
+      .select("character_id")
+      .eq("campaign_id", encounter.campaign_id)
+      .not("character_id", "is", null),
+    admin
+      .from("characters")
+      .select("id")
+      .eq("campaign_id", encounter.campaign_id),
+  ]);
+
+  const existingCharIds = new Set(
+    (existingRes.data ?? [])
+      .map((r) => r.character_id)
+      .filter((id): id is string => Boolean(id)),
+  );
+  const existingPcCount = (existingRes.data ?? []).filter(
+    (r) => r.kind === "pc",
+  ).length;
+
+  const candidateIds = new Set<string>();
+  for (const m of membersRes.data ?? []) {
+    if (m.character_id) candidateIds.add(m.character_id);
+  }
+  for (const c of linkedCharsRes.data ?? []) {
+    candidateIds.add(c.id);
+  }
+
+  const missingIds = Array.from(candidateIds).filter(
+    (id) => !existingCharIds.has(id),
+  );
+
+  if (missingIds.length === 0) {
+    return { ok: true, data: { addedCount: 0, names: [] } };
+  }
+
+  const [charsRes, abilsRes] = await Promise.all([
+    admin
+      .from("characters")
+      .select(
+        "id, name, armor_class, hit_points_max, hit_points_current, hit_points_temp, speed",
+      )
+      .in("id", missingIds),
+    admin
+      .from("character_abilities")
+      .select("character_id, dex")
+      .in("character_id", missingIds),
+  ]);
+
+  const chars = charsRes.data ?? [];
+  if (chars.length === 0) {
+    return { ok: true, data: { addedCount: 0, names: [] } };
+  }
+
+  const dexMap = new Map(
+    (abilsRes.data ?? []).map((a) => [a.character_id, a.dex]),
+  );
+
+  const inserts: Database["public"]["Tables"]["encounter_combatants"]["Insert"][] =
+    chars.map((c, idx) => {
+      const slot = existingPcCount + idx;
+      const dexMod = abilityModifier(dexMap.get(c.id) ?? 10);
+      const initRoll = roll("1d20").total + dexMod;
+      const col = slot % 2;
+      const row = Math.floor(slot / 2);
+      const tokenX = 16 + col * 10;
+      const tokenY = Math.max(16, Math.min(84, 24 + row * 18));
+
+      return {
+        encounter_id: encounter.id,
+        campaign_id: encounter.campaign_id,
+        kind: "pc",
+        character_id: c.id,
+        name: c.name,
+        initiative: initRoll,
+        dex_tiebreaker: dexMod,
+        armor_class: c.armor_class,
+        hp_max: c.hit_points_max,
+        hp_current: Math.max(0, c.hit_points_current),
+        hp_temp: c.hit_points_temp,
+        movement_max: c.speed,
+        token_x: tokenX,
+        token_y: tokenY,
+      };
+    });
+
+  const { error: insertErr } = await admin
+    .from("encounter_combatants")
+    .insert(inserts);
+
+  if (insertErr) {
+    return { ok: false, error: insertErr.message };
+  }
+
+  await broadcastCampaignEventServer(
+    encounter.campaign_id,
+    "combat",
+    "party_added",
+  );
+  revalidatePath("/combat");
+
+  return {
+    ok: true,
+    data: {
+      addedCount: inserts.length,
+      names: chars.map((c) => c.name),
+    },
+  };
+}
+
+export async function addMonsterToEncounterAction(
+  encounterId: string,
+  monsterId: string,
+  quantity = 1,
+): Promise<CombatActionResult> {
+  const qty = Math.min(Math.max(Math.trunc(quantity), 1), 12);
+  const supabase = await createServerSupabaseClient();
+
+  const [encRes, monRes] = await Promise.all([
+    supabase
+      .from("encounters")
+      .select("id, campaign_id")
+      .eq("id", encounterId)
+      .maybeSingle(),
+    supabase
+      .from("monsters")
+      .select("id, name, armor_class, hit_points, dex")
+      .eq("id", monsterId)
+      .maybeSingle(),
+  ]);
+
+  if (!encRes.data || !monRes.data) {
+    return { ok: false, error: "Encounter or monster not found." };
+  }
+
+  const mon = monRes.data;
+  const dexMod = abilityModifier(mon.dex);
+  const inserts: Database["public"]["Tables"]["encounter_combatants"]["Insert"][] =
+    [];
+
+  for (let i = 1; i <= qty; i++) {
+    inserts.push({
+      encounter_id: encRes.data.id,
+      campaign_id: encRes.data.campaign_id,
+      kind: "monster",
+      monster_id: mon.id,
+      name: qty > 1 ? `${mon.name} #${i}` : mon.name,
+      initiative: roll("1d20").total + dexMod,
+      dex_tiebreaker: dexMod,
+      armor_class: mon.armor_class,
+      hp_max: mon.hit_points,
+      hp_current: mon.hit_points,
+      hp_temp: 0,
+      movement_max: 30,
+    });
+  }
+
+  const { error } = await supabase.from("encounter_combatants").insert(inserts);
+  if (error) return { ok: false, error: error.message };
+  await broadcastEncounterUpdate(encounterId, "monster_added");
+  revalidatePath("/combat");
+  return { ok: true };
+}
+
+export async function addAdHocCombatantAction(input: {
+  encounterId: string;
+  campaignId: string;
+  name: string;
+  kind: CombatantKindEnum;
+  initiative: number;
+  armorClass: number;
+  hpMax: number;
+  tokenImage?: string | null;
+  tokenSize?: "small" | "medium" | "large" | "huge";
+  tokenX?: number | null;
+  tokenY?: number | null;
+}): Promise<CombatActionResult> {
+  const name = input.name.trim();
+  if (name.length < 1 || name.length > 120) {
+    return { ok: false, error: "Enter a combatant name." };
+  }
+  const supabase = await createServerSupabaseClient();
+  const { error } = await supabase.from("encounter_combatants").insert({
+    encounter_id: input.encounterId,
+    campaign_id: input.campaignId,
+    kind: input.kind,
+    name,
+    initiative: Math.trunc(input.initiative),
+    armor_class: Math.min(Math.max(Math.trunc(input.armorClass), 1), 40),
+    hp_max: Math.max(1, Math.trunc(input.hpMax)),
+    hp_current: Math.max(1, Math.trunc(input.hpMax)),
+    token_image: input.tokenImage?.trim() || null,
+    token_size: input.tokenSize ?? "medium",
+    token_x:
+      typeof input.tokenX === "number"
+        ? Math.max(4, Math.min(96, Math.round(input.tokenX * 100) / 100))
+        : null,
+    token_y:
+      typeof input.tokenY === "number"
+        ? Math.max(4, Math.min(96, Math.round(input.tokenY * 100) / 100))
+        : null,
+  });
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/combat");
+  return { ok: true };
+}
+
+export async function updateEncounterMapAction(input: {
+  encounterId: string;
+  battleMapUrl?: string | null;
+  showGrid?: boolean;
+}): Promise<CombatActionResult> {
+  const supabase = await createServerSupabaseClient();
+  const patch: Database["public"]["Tables"]["encounters"]["Update"] = {};
+  if (input.battleMapUrl !== undefined) {
+    patch.battle_map_url = input.battleMapUrl?.trim() || null;
+  }
+  if (input.showGrid !== undefined) {
+    patch.show_grid = input.showGrid;
+  }
+  const { error } = await supabase
+    .from("encounters")
+    .update(patch)
+    .eq("id", input.encounterId);
+  if (error) return { ok: false, error: error.message };
+  await broadcastEncounterUpdate(input.encounterId, "map_updated");
+  revalidatePath("/combat");
+  return { ok: true };
+}
+
+export async function updateCombatantPositionAction(input: {
+  combatantId: string;
+  x: number;
+  y: number;
+}): Promise<CombatActionResult> {
+  const clampedX = Math.max(3, Math.min(97, Math.round(input.x * 100) / 100));
+  const clampedY = Math.max(4, Math.min(96, Math.round(input.y * 100) / 100));
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: comb } = await admin
+    .from("encounter_combatants")
+    .select("id, encounter_id, campaign_id, kind, character_id")
+    .eq("id", input.combatantId)
+    .maybeSingle();
+
+  if (!comb) return { ok: false, error: "Token peserta tidak ditemukan." };
+
+  // Authorize: Campaign DM may move ANY token; Player may move ONLY their own PC token!
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", comb.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership) {
+    return { ok: false, error: "Kamu bukan anggota campaign ini." };
+  }
+
+  const isDm = membership.role === "dm";
+  if (!isDm) {
+    if (comb.kind !== "pc" || !comb.character_id) {
+      return { ok: false, error: "Pemain hanya dapat memindahkan token karakternya sendiri." };
+    }
+    const { data: ownedChar } = await admin
+      .from("characters")
+      .select("id")
+      .eq("id", comb.character_id)
+      .eq("owner_id", user.id)
+      .maybeSingle();
+    if (!ownedChar) {
+      return { ok: false, error: "Kamu hanya dapat memindahkan token karakter milikmu." };
+    }
+  }
+
+  const { error } = await admin
+    .from("encounter_combatants")
+    .update({ token_x: clampedX, token_y: clampedY })
+    .eq("id", comb.id);
+
+  if (error) return { ok: false, error: error.message };
+
+  await broadcastCampaignEventServer(comb.campaign_id, "combat", "token_moved");
+  revalidatePath("/combat");
+  return { ok: true };
+}
+
+function nextCloneName(baseName: string, existingNames: string[]): string {
+  // Strip trailing " #N" or " N"
+  const cleanBase = baseName.replace(/\s+#?\d+$/, "").trim() || baseName;
+  const escaped = cleanBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`^${escaped}\\s+#?(\\d+)$`, "i");
+  let maxNum = 1;
+  for (const n of existingNames) {
+    const match = n.match(re);
+    if (match?.[1]) {
+      maxNum = Math.max(maxNum, Number(match[1]));
+    }
+  }
+  return `${cleanBase} #${maxNum + 1}`;
+}
+
+export async function duplicateCombatantAction(
+  combatantId: string,
+): Promise<CombatActionResult<{ id: string; name: string }>> {
+  const supabase = await createServerSupabaseClient();
+  const { data: source } = await supabase
+    .from("encounter_combatants")
+    .select("*")
+    .eq("id", combatantId)
+    .maybeSingle();
+
+  if (!source) {
+    return { ok: false, error: "Peserta tidak ditemukan." };
+  }
+
+  const { data: siblings } = await supabase
+    .from("encounter_combatants")
+    .select("name")
+    .eq("encounter_id", source.encounter_id);
+
+  const clonedName = nextCloneName(
+    source.name,
+    (siblings ?? []).map((s) => s.name),
+  );
+
+  const baseX = typeof source.token_x === "number" ? source.token_x : 65;
+  const baseY = typeof source.token_y === "number" ? source.token_y : 45;
+  const nextX = baseX + 6 > 93 ? Math.max(8, baseX - 6) : baseX + 6;
+  const nextY = baseY + 5 > 90 ? Math.max(10, baseY - 5) : baseY + 5;
+
+  const { data: created, error } = await supabase
+    .from("encounter_combatants")
+    .insert({
+      encounter_id: source.encounter_id,
+      campaign_id: source.campaign_id,
+      kind: source.kind === "pc" ? "npc" : source.kind,
+      monster_id: source.monster_id,
+      character_id: null,
+      name: clonedName,
+      initiative: source.initiative,
+      dex_tiebreaker: source.dex_tiebreaker,
+      armor_class: source.armor_class,
+      hp_max: source.hp_max,
+      hp_current: source.hp_max,
+      hp_temp: 0,
+      movement_max: source.movement_max,
+      is_hidden: source.is_hidden,
+      notes: source.notes,
+      token_image: source.token_image,
+      token_size: source.token_size,
+      token_x: Math.round(nextX * 100) / 100,
+      token_y: Math.round(nextY * 100) / 100,
+    })
+    .select("id, name")
+    .single();
+
+  if (error || !created) {
+    return { ok: false, error: error?.message ?? "Gagal menduplikat peserta." };
+  }
+
+  await broadcastEncounterUpdate(source.encounter_id, "combatant_duplicated");
+  revalidatePath("/combat");
+  return { ok: true, data: { id: created.id, name: created.name } };
+}
+
+export async function duplicateEncounterAction(
+  encounterId: string,
+): Promise<CombatActionResult<{ id: string; name: string }>> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const [encRes, combRes] = await Promise.all([
+    supabase
+      .from("encounters")
+      .select("*")
+      .eq("id", encounterId)
+      .maybeSingle(),
+    supabase
+      .from("encounter_combatants")
+      .select("*")
+      .eq("encounter_id", encounterId),
+  ]);
+
+  if (!encRes.data) {
+    return { ok: false, error: "Encounter tidak ditemukan." };
+  }
+
+  const src = encRes.data;
+  const copyName = `${src.name} (Salinan)`.slice(0, 140);
+
+  const { data: createdEnc, error: encErr } = await supabase
+    .from("encounters")
+    .insert({
+      campaign_id: src.campaign_id,
+      created_by: user.id,
+      name: copyName,
+      description: src.description,
+      status: "prep",
+      round_number: 1,
+      active_turn_index: 0,
+      battle_map_url: src.battle_map_url,
+      show_grid: src.show_grid,
+    })
+    .select("id, name")
+    .single();
+
+  if (encErr || !createdEnc) {
+    return {
+      ok: false,
+      error: encErr?.message ?? "Gagal menduplikat encounter.",
+    };
+  }
+
+  const rows = combRes.data ?? [];
+  if (rows.length > 0) {
+    const inserts: Database["public"]["Tables"]["encounter_combatants"]["Insert"][] =
+      rows.map((c) => ({
+        encounter_id: createdEnc.id,
+        campaign_id: src.campaign_id,
+        kind: c.kind,
+        character_id: c.character_id,
+        monster_id: c.monster_id,
+        name: c.name,
+        initiative: c.initiative,
+        dex_tiebreaker: c.dex_tiebreaker,
+        armor_class: c.armor_class,
+        hp_max: c.hp_max,
+        hp_current: c.hp_max,
+        hp_temp: 0,
+        movement_max: c.movement_max,
+        is_hidden: c.is_hidden,
+        notes: c.notes,
+        token_image: c.token_image,
+        token_size: c.token_size,
+        token_x: c.token_x,
+        token_y: c.token_y,
+      }));
+    await supabase.from("encounter_combatants").insert(inserts);
+  }
+
+  revalidatePath("/combat");
+  return { ok: true, data: { id: createdEnc.id, name: createdEnc.name } };
+}
+
+export async function removeCombatantAction(
+  combatantId: string,
+): Promise<CombatActionResult> {
+  const supabase = await createServerSupabaseClient();
+  const { error } = await supabase
+    .from("encounter_combatants")
+    .delete()
+    .eq("id", combatantId);
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/combat");
+  return { ok: true };
+}
+
+export async function updateEncounterStatusAction(
+  encounterId: string,
+  status: EncounterStatusEnum,
+): Promise<CombatActionResult> {
+  const supabase = await createServerSupabaseClient();
+  const patch: Database["public"]["Tables"]["encounters"]["Update"] = { status };
+  if (status === "active") {
+    patch.round_number = 1;
+    patch.active_turn_index = 0;
+  }
+  const { error } = await supabase
+    .from("encounters")
+    .update(patch)
+    .eq("id", encounterId);
+  if (error) return { ok: false, error: error.message };
+  await broadcastEncounterUpdate(encounterId, "status_changed");
+  revalidatePath("/combat");
+  return { ok: true };
+}
+
+export async function rerollMonsterInitiativesAction(
+  encounterId: string,
+): Promise<CombatActionResult> {
+  const supabase = await createServerSupabaseClient();
+  const { data: rows } = await supabase
+    .from("encounter_combatants")
+    .select("id, dex_tiebreaker, kind")
+    .eq("encounter_id", encounterId)
+    .neq("kind", "pc");
+
+  for (const row of rows ?? []) {
+    const rolled = roll("1d20").total + row.dex_tiebreaker;
+    await supabase
+      .from("encounter_combatants")
+      .update({ initiative: rolled })
+      .eq("id", row.id);
+  }
+
+  revalidatePath("/combat");
+  return { ok: true };
+}
+
+export async function stepEncounterTurnAction(
+  encounterId: string,
+  direction: "next" | "prev" | "next_round",
+): Promise<CombatActionResult> {
+  const supabase = await createServerSupabaseClient();
+  const [encRes, combRes] = await Promise.all([
+    supabase.from("encounters").select("*").eq("id", encounterId).maybeSingle(),
+    supabase
+      .from("encounter_combatants")
+      .select("*")
+      .eq("encounter_id", encounterId),
+  ]);
+
+  if (!encRes.data) return { ok: false, error: "Encounter not found." };
+  const sorted = sortCombatantsByInitiative(
+    (combRes.data ?? []).map(rowToCombatantState),
+  );
+  if (sorted.length === 0) return { ok: false, error: "No combatants in encounter." };
+
+  const currentState = {
+    roundNumber: encRes.data.round_number,
+    activeTurnIndex: Math.min(encRes.data.active_turn_index, sorted.length - 1),
+    combatants: sorted,
+  };
+
+  let nextState = currentState;
+  if (direction === "next") {
+    nextState = advanceCombatTurn(currentState);
+  } else if (direction === "prev") {
+    nextState = previousCombatTurn(currentState);
+  } else {
+    nextState = {
+      roundNumber: currentState.roundNumber + 1,
+      activeTurnIndex: 0,
+      combatants: currentState.combatants.map((c) => ({
+        ...c,
+        actionUsed: false,
+        bonusActionUsed: false,
+        reactionUsed: false,
+        movementUsed: 0,
+      })),
+    };
+  }
+
+  const { error } = await supabase
+    .from("encounters")
+    .update({
+      round_number: nextState.roundNumber,
+      active_turn_index: nextState.activeTurnIndex,
+    })
+    .eq("id", encounterId);
+  if (error) return { ok: false, error: error.message };
+
+  if (direction === "next_round") {
+    await supabase
+      .from("encounter_combatants")
+      .update({
+        action_used: false,
+        bonus_action_used: false,
+        reaction_used: false,
+        movement_used: 0,
+      })
+      .eq("encounter_id", encounterId);
+  } else if (direction === "next") {
+    const activeComb = nextState.combatants[nextState.activeTurnIndex];
+    if (activeComb) {
+      await supabase
+        .from("encounter_combatants")
+        .update({
+          action_used: false,
+          bonus_action_used: false,
+          reaction_used: false,
+          movement_used: 0,
+        })
+        .eq("id", activeComb.id);
+    }
+  }
+
+  await broadcastEncounterUpdate(encounterId, `turn_${direction}`);
+  revalidatePath("/combat");
+  return { ok: true };
+}
+
+async function syncPcCombatantToCharacter(
+  characterId: string | null,
+  fields: {
+    hit_points_current?: number;
+    hit_points_temp?: number;
+    death_save_successes?: number;
+    death_save_failures?: number;
+  },
+) {
+  if (!characterId) return;
+  const admin = createAdminSupabaseClient();
+  await admin.from("characters").update(fields).eq("id", characterId);
+  revalidatePath(`/characters/${characterId}`);
+  revalidatePath("/party");
+}
+
+export async function applyCombatantHpAction(
+  combatantId: string,
+  delta: number,
+): Promise<
+  CombatActionResult<{
+    concentrationCheckDc: number | null;
+    instantDeath: boolean;
+  }>
+> {
+  const supabase = await createServerSupabaseClient();
+  const { data: row } = await supabase
+    .from("encounter_combatants")
+    .select("*")
+    .eq("id", combatantId)
+    .maybeSingle();
+
+  if (!row) return { ok: false, error: "Combatant not found." };
+
+  const computed = applyCombatantHpDelta(rowToCombatantState(row), delta);
+
+  const { error } = await supabase
+    .from("encounter_combatants")
+    .update({
+      hp_current: computed.hpCurrent,
+      hp_temp: computed.hpTemp,
+      is_concentrating: computed.isConcentrating,
+      death_save_successes: computed.deathSaveSuccesses,
+      death_save_failures: computed.deathSaveFailures,
+    })
+    .eq("id", combatantId);
+
+  if (error) return { ok: false, error: error.message };
+
+  if (row.kind === "pc" && row.character_id) {
+    await syncPcCombatantToCharacter(row.character_id, {
+      hit_points_current: computed.hpCurrent,
+      hit_points_temp: computed.hpTemp,
+      death_save_successes: computed.deathSaveSuccesses,
+      death_save_failures: computed.deathSaveFailures,
+    });
+  }
+
+  await broadcastEncounterUpdate(
+    row.encounter_id,
+    "hp_updated",
+    row.kind === "pc" && Boolean(row.character_id),
+  );
+  revalidatePath("/combat");
+  return {
+    ok: true,
+    data: {
+      concentrationCheckDc: computed.concentrationCheckDc,
+      instantDeath: computed.instantDeath,
+    },
+  };
+}
+
+export async function updateCombatantFieldsAction(
+  combatantId: string,
+  patch: Database["public"]["Tables"]["encounter_combatants"]["Update"],
+): Promise<CombatActionResult> {
+  const supabase = await createServerSupabaseClient();
+  const { data: updated, error } = await supabase
+    .from("encounter_combatants")
+    .update(patch)
+    .eq("id", combatantId)
+    .select("kind, character_id, hp_current, hp_temp, death_save_successes, death_save_failures")
+    .maybeSingle();
+  if (error) return { ok: false, error: error.message };
+
+  if (
+    updated?.kind === "pc" &&
+    updated.character_id &&
+    (patch.hp_current !== undefined ||
+      patch.hp_temp !== undefined ||
+      patch.death_save_successes !== undefined ||
+      patch.death_save_failures !== undefined)
+  ) {
+    await syncPcCombatantToCharacter(updated.character_id, {
+      hit_points_current: updated.hp_current,
+      hit_points_temp: updated.hp_temp,
+      death_save_successes: updated.death_save_successes,
+      death_save_failures: updated.death_save_failures,
+    });
+  }
+
+  revalidatePath("/combat");
+  return { ok: true };
+}
+
+export async function deleteEncounterAction(
+  encounterId: string,
+): Promise<CombatActionResult> {
+  const supabase = await createServerSupabaseClient();
+  const { error } = await supabase
+    .from("encounters")
+    .delete()
+    .eq("id", encounterId);
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/combat");
+  return { ok: true };
+}
+
+// =============================================================================
+// Attack Resolution ("Serang Target" — Auto Hit / Miss / Evade / Crit)
+// =============================================================================
+
+const resolveAttackSchema = z.object({
+  encounterId: z.uuid(),
+  attackerCombatantId: z.uuid(),
+  targetCombatantId: z.uuid(),
+  attackBonus: z.number().int().min(-10).max(30).optional().default(0),
+  damageDice: z.string().trim().max(40).optional().default("1d4"),
+  mode: z.enum(["normal", "advantage", "disadvantage"]).default("normal"),
+  weaponName: z.string().trim().max(80).optional(),
+  inventoryItemId: z.uuid().nullable().optional(),
+});
+
+export type ResolveAttackInput = z.input<typeof resolveAttackSchema>;
+
+export interface ResolveAttackActionData {
+  attackerName: string;
+  targetName: string;
+  weaponName: string | null;
+  resolution: CombatAttackResolution;
+  targetHpBefore: number;
+  targetHpAfter: number;
+  targetHpMax: number;
+  concentrationCheckDc: number | null;
+  instantDeath: boolean;
+  summary: string;
+}
+
+export async function resolveAttackAction(
+  input: ResolveAttackInput,
+): Promise<CombatActionResult<ResolveAttackActionData>> {
+  const parsed = resolveAttackSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Data serangan tidak valid.",
+    };
+  }
+  const d = parsed.data;
+  if (d.attackerCombatantId === d.targetCombatantId) {
+    return { ok: false, error: "Target tidak boleh sama dengan penyerang." };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const [encRes, combRes] = await Promise.all([
+    supabase
+      .from("encounters")
+      .select("*")
+      .eq("id", d.encounterId)
+      .maybeSingle(),
+    supabase
+      .from("encounter_combatants")
+      .select("*")
+      .eq("encounter_id", d.encounterId),
+  ]);
+
+  const encounter = encRes.data;
+  if (!encounter) {
+    return { ok: false, error: "Encounter tidak ditemukan atau akses ditolak." };
+  }
+
+  const combatants = combRes.data ?? [];
+  const attacker = combatants.find((c) => c.id === d.attackerCombatantId);
+  const target = combatants.find((c) => c.id === d.targetCombatantId);
+  if (!attacker || !target) {
+    return { ok: false, error: "Penyerang atau target tidak ditemukan." };
+  }
+
+  // Verify role: DM may act for any combatant; Player may act ONLY for their own character on ACTIVE TURN
+  const { data: membership } = await supabase
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", encounter.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership) {
+    return { ok: false, error: "Kamu bukan anggota campaign ini." };
+  }
+
+  const admin = createAdminSupabaseClient();
+  const isDm = membership.role === "dm";
+  let effectiveAttackBonus = d.attackBonus;
+  let effectiveDamageDice = d.damageDice.trim() || "1d4";
+  let effectiveWeaponName: string | null = d.weaponName || null;
+
+  if (!isDm) {
+    if (encounter.status !== "active") {
+      return {
+        ok: false,
+        error: "Serangan pemain hanya dapat dilakukan saat pertarungan aktif.",
+      };
+    }
+    if (attacker.action_used) {
+      return {
+        ok: false,
+        error: "Aksi giliranmu sudah terpakai! Tunggu giliran berikutnya.",
+      };
+    }
+    const sorted = sortCombatantsByInitiative(
+      combatants.map(rowToCombatantState),
+    );
+    const activeTurn =
+      sorted[Math.min(encounter.active_turn_index, Math.max(0, sorted.length - 1))];
+    if (!activeTurn || activeTurn.id !== attacker.id) {
+      return {
+        ok: false,
+        error: "Kamu hanya bisa menyerang saat giliran aktif karaktermu.",
+      };
+    }
+    if (!attacker.character_id) {
+      return {
+        ok: false,
+        error: "Hanya DM yang dapat mengendalikan monster atau NPC.",
+      };
+    }
+    const [ownedCharRes, abilRes, invRes] = await Promise.all([
+      supabase
+        .from("characters")
+        .select("id, level, class_slug")
+        .eq("id", attacker.character_id)
+        .eq("owner_id", user.id)
+        .maybeSingle(),
+      supabase
+        .from("character_abilities")
+        .select("str, dex")
+        .eq("character_id", attacker.character_id)
+        .maybeSingle(),
+      supabase
+        .from("character_inventory")
+        .select(
+          "id, name, category, equipped, damage_dice, damage_type, weapon_finesse, weapon_ranged, magic_bonus",
+        )
+        .eq("character_id", attacker.character_id)
+        .eq("category", "weapon"),
+    ]);
+
+    if (!ownedCharRes.data) {
+      return {
+        ok: false,
+        error: "Kamu hanya dapat menyerang menggunakan karakter milikmu sendiri.",
+      };
+    }
+    if (target.is_hidden) {
+      return { ok: false, error: "Target tidak terlihat." };
+    }
+
+    // Server-authoritative weapon & stat calculation (anti-cheat: ignores client-forged bonus/dice!)
+    const weapons = (invRes.data ?? []).filter(
+      (w) => Boolean(w.damage_dice && w.damage_dice.trim().length > 0),
+    );
+    const chosenWeapon =
+      (d.inventoryItemId
+        ? weapons.find((w) => w.id === d.inventoryItemId)
+        : null) ??
+      weapons.find((w) => w.equipped) ??
+      weapons[0] ??
+      null;
+
+    const computedAttack = computeAuthoritativePlayerAttack({
+      level: ownedCharRes.data.level,
+      classSlug: ownedCharRes.data.class_slug,
+      abilities: {
+        str: abilRes.data?.str ?? 10,
+        dex: abilRes.data?.dex ?? 10,
+      },
+      weapon: chosenWeapon
+        ? {
+            name: chosenWeapon.name,
+            damageDice: chosenWeapon.damage_dice!,
+            damageType: chosenWeapon.damage_type ?? "slashing",
+            finesse: chosenWeapon.weapon_finesse,
+            ranged: chosenWeapon.weapon_ranged,
+            magicBonus: chosenWeapon.magic_bonus,
+          }
+        : null,
+    });
+
+    effectiveAttackBonus = computedAttack.attackBonus;
+    effectiveDamageDice = computedAttack.damageDice;
+    effectiveWeaponName = computedAttack.weaponName;
+
+    // Atomic conditional lock on action_used = false -> blocks rapid double-click multi-attack exploit!
+    const { data: actionClaimed } = await admin
+      .from("encounter_combatants")
+      .update({ action_used: true })
+      .eq("id", attacker.id)
+      .eq("action_used", false)
+      .select("id")
+      .maybeSingle();
+
+    if (!actionClaimed) {
+      return {
+        ok: false,
+        error: "Aksi giliranmu sudah terpakai! Tunggu giliran berikutnya.",
+      };
+    }
+  }
+
+  let resolution: CombatAttackResolution;
+  try {
+    resolution = resolveCombatAttack({
+      attackBonus: effectiveAttackBonus,
+      targetAc: target.armor_class,
+      damageDice: effectiveDamageDice,
+      mode: d.mode,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? `Rumus dadu damage tidak valid: ${err.message}`
+          : "Rumus dadu damage tidak valid (cth. 1d8+3).",
+    };
+  }
+
+  // Strictly after server-side role & active-turn verification, apply authoritative HP update + activity_log
+  let targetHpAfter = target.hp_current;
+  let concentrationCheckDc: number | null = null;
+  let instantDeath = false;
+
+  if (resolution.isHit && resolution.damageTotal > 0) {
+    const computed = applyCombatantHpDelta(
+      rowToCombatantState(target),
+      -resolution.damageTotal,
+      { isCriticalHit: resolution.isCrit },
+    );
+    targetHpAfter = computed.hpCurrent;
+    concentrationCheckDc = computed.concentrationCheckDc;
+    instantDeath = computed.instantDeath;
+
+    const { error: hpErr } = await admin
+      .from("encounter_combatants")
+      .update({
+        hp_current: computed.hpCurrent,
+        hp_temp: computed.hpTemp,
+        is_concentrating: computed.isConcentrating,
+        death_save_successes: computed.deathSaveSuccesses,
+        death_save_failures: computed.deathSaveFailures,
+      })
+      .eq("id", target.id);
+    if (hpErr) {
+      return { ok: false, error: hpErr.message };
+    }
+
+    if (target.kind === "pc" && target.character_id) {
+      await syncPcCombatantToCharacter(target.character_id, {
+        hit_points_current: computed.hpCurrent,
+        hit_points_temp: computed.hpTemp,
+        death_save_successes: computed.deathSaveSuccesses,
+        death_save_failures: computed.deathSaveFailures,
+      });
+    }
+  }
+
+  // Mark DM attacker's Action used (also triggers Realtime refresh for all clients even on Miss!)
+  if (isDm) {
+    await admin
+      .from("encounter_combatants")
+      .update({ action_used: true })
+      .eq("id", attacker.id);
+  }
+
+  const weaponPart = effectiveWeaponName ? ` (${effectiveWeaponName})` : "";
+  const sign = resolution.attackBonus >= 0 ? "+" : "";
+  const rollNote = `d20=${resolution.naturalD20}${sign}${resolution.attackBonus}=${resolution.attackTotal} vs AC ${resolution.targetAc}`;
+  const outcomeTag =
+    resolution.outcome === "critical_hit"
+      ? `CRITICAL HIT! -${resolution.damageTotal} HP`
+      : resolution.outcome === "hit"
+        ? `HIT! -${resolution.damageTotal} HP`
+        : resolution.outcome === "critical_miss"
+          ? "CRITICAL MISS! (Nat 1)"
+          : "MISS / DIHINDARI";
+
+  const summary = `${attacker.name}${weaponPart} → ${target.name}: ${outcomeTag} [${rollNote}]`;
+
+  await admin.from("activity_log").insert({
+    campaign_id: encounter.campaign_id,
+    actor_id: user.id,
+    verb: "combat.attack",
+    entity_type: "encounter",
+    entity_id: encounter.id,
+    summary: summary.slice(0, 300),
+    visibility: attacker.is_hidden || target.is_hidden ? "dm" : "party",
+  });
+
+  await broadcastCampaignEventServer(
+    encounter.campaign_id,
+    "combat",
+    "attack_resolved",
+  );
+  if (target.kind === "pc" && target.character_id) {
+    await broadcastCampaignEventServer(
+      encounter.campaign_id,
+      "character",
+      "pc_damaged",
+    );
+  }
+
+  revalidatePath("/combat");
+  return {
+    ok: true,
+    data: {
+      attackerName: attacker.name,
+      targetName: target.name,
+      weaponName: effectiveWeaponName,
+      resolution,
+      targetHpBefore: target.hp_current,
+      targetHpAfter,
+      targetHpMax: target.hp_max,
+      concentrationCheckDc,
+      instantDeath,
+      summary,
+    },
+  };
+}
+
+const distributeRewardsSchema = z.object({
+  encounterId: z.string().uuid(),
+  characterIds: z.array(z.string().uuid()).max(20),
+  totalXp: z.number().int().min(0).max(500000).default(0),
+  totalGp: z.number().int().min(0).max(1000000).default(0),
+  totalSp: z.number().int().min(0).max(1000000).default(0),
+  totalCp: z.number().int().min(0).max(1000000).default(0),
+  completeEncounter: z.boolean().default(true),
+  lootItems: z
+    .array(
+      z.object({
+        characterId: z.string().uuid(),
+        name: z.string().trim().min(1).max(140),
+        category: z
+          .enum([
+            "weapon",
+            "armor",
+            "shield",
+            "gear",
+            "tool",
+            "consumable",
+            "magic",
+            "treasure",
+            "custom",
+          ])
+          .default("treasure"),
+        rarity: z
+          .enum([
+            "common",
+            "uncommon",
+            "rare",
+            "very_rare",
+            "legendary",
+            "artifact",
+          ])
+          .default("common"),
+        quantity: z.number().int().min(1).max(999).default(1),
+        description: z.string().trim().max(1000).optional().default(""),
+      }),
+    )
+    .max(30)
+    .default([]),
+});
+
+export interface CombatRewardsResultData {
+  recipientCount: number;
+  xpEach: number;
+  copperEach: number;
+  lootCount: number;
+}
+
+/**
+ * DM-only atomic post-combat reward distribution:
+ * Splits XP & Coins evenly among selected campaign characters, assigns optional loot items,
+ * marks the encounter completed, logs party activity, and broadcasts realtime updates.
+ */
+export async function distributeCombatRewardsAction(
+  input: z.infer<typeof distributeRewardsSchema>,
+): Promise<CombatActionResult<CombatRewardsResultData>> {
+  const parsed = distributeRewardsSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Data hadiah combat tidak valid.",
+    };
+  }
+
+  const d = parsed.data;
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const { data, error } = await supabase.rpc("distribute_combat_rewards", {
+    p_encounter_id: d.encounterId,
+    p_character_ids: d.characterIds,
+    p_total_xp: d.totalXp,
+    p_total_gp: d.totalGp,
+    p_total_sp: d.totalSp,
+    p_total_cp: d.totalCp,
+    p_loot_items: d.lootItems as unknown as NonNullable<Json>,
+    p_complete_encounter: d.completeEncounter,
+  });
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  const raw = (data ?? {}) as {
+    campaign_id?: string;
+    recipient_count?: number;
+    xp_each?: number;
+    copper_each?: number;
+    loot_count?: number;
+  };
+
+  const recipientCount = raw.recipient_count ?? 0;
+  const xpEach = raw.xp_each ?? 0;
+  const copperEach = raw.copper_each ?? 0;
+  const lootCount = raw.loot_count ?? 0;
+
+  if (raw.campaign_id) {
+    const parts: string[] = [];
+    if (d.totalXp > 0 && recipientCount > 0) {
+      parts.push(`${d.totalXp} XP (+${xpEach} XP/pemain)`);
+    }
+    const coinBits: string[] = [];
+    if (d.totalGp > 0) coinBits.push(`${d.totalGp} GP`);
+    if (d.totalSp > 0) coinBits.push(`${d.totalSp} SP`);
+    if (d.totalCp > 0) coinBits.push(`${d.totalCp} CP`);
+    if (coinBits.length > 0) {
+      parts.push(coinBits.join(" "));
+    }
+    if (lootCount > 0) {
+      parts.push(`${lootCount} item loot`);
+    }
+
+    const summary =
+      parts.length > 0
+        ? `Hadiah Pertarungan dibagikan ke ${recipientCount} karakter: ${parts.join(" · ")}.`
+        : "Pertarungan diselesaikan oleh DM.";
+
+    const admin = createAdminSupabaseClient();
+    await admin.from("activity_log").insert({
+      campaign_id: raw.campaign_id,
+      actor_id: user.id,
+      verb: "combat.rewards",
+      entity_type: "encounter",
+      entity_id: d.encounterId,
+      summary: summary.slice(0, 300),
+      visibility: "party",
+    });
+
+    await broadcastCampaignEventServer(raw.campaign_id, "combat", "rewards");
+    await broadcastCampaignEventServer(raw.campaign_id, "character", "rewards");
+    revalidatePath(`/campaigns/${raw.campaign_id}`);
+  }
+
+  for (const cid of d.characterIds) {
+    revalidatePath(`/characters/${cid}`);
+  }
+  revalidatePath("/combat");
+  revalidatePath("/party");
+  revalidatePath("/dashboard");
+
+  return {
+    ok: true,
+    data: {
+      recipientCount,
+      xpEach,
+      copperEach,
+      lootCount,
+    },
+  };
+}

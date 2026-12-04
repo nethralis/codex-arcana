@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" width="1200" height="750">
+  <defs>
+    <radialGradient id="cityBg" cx="55%" cy="45%" r="70%">
+      <stop offset="0%" stop-color="#221e28"/>
+      <stop offset="60%" stop-color="#15131a"/>
+      <stop offset="100%" stop-color="#0b0a0e"/>
+    </radialGradient>
+    <radialGradient id="crimsonAura" cx="66%" cy="24%" r="32%">
+      <stop offset="0%" stop-color="#9e2a3b" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#9e2a3b" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="cityGrid" width="50" height="50" patternUnits="userSpaceOnUse">
+      <path d="M 50 0 L 0 0 0 50" fill="none" stroke="#c6a76b" stroke-opacity="0.07" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="750" fill="url(#cityBg)"/>
+  <rect width="1200" height="750" fill="url(#cityGrid)"/>
+
+  <!-- River Canal Winding Through Valdoria -->
+  <path d="M 0 310 C 180 340, 260 240, 440 270 C 610 298, 700 410, 910 385 C 1030 370, 1120 330, 1200 355 L 1200 415 C 1100 390, 1020 430, 900 445 C 680 470, 590 360, 425 330 C 250 300, 175 400, 0 370 Z"
+        fill="#132231" stroke="#486e8a" stroke-opacity="0.45" stroke-width="2"/>
+
+  <!-- Outer Gothic City Wall Polygon -->
+  <polygon points="150,590 120,380 260,150 610,95 975,140 1075,380 995,620 560,670"
+           fill="#1d1a22" fill-opacity="0.65" stroke="#c6a76b" stroke-opacity="0.55" stroke-width="4"/>
+
+  <!-- City District Blocks (Stylized Rooftops) -->
+  <g fill="#292430" stroke="#463e52" stroke-width="1.2">
+    <!-- West Gate Quarter (22%, 70% -> 264, 525) -->
+    <rect x="210" y="485" width="44" height="32" rx="2"/>
+    <rect x="268" y="495" width="52" height="36" rx="2"/>
+    <rect x="225" y="535" width="48" height="30" rx="2"/>
+    <rect x="295" y="542" width="42" height="28" rx="2"/>
+    <!-- Tavern District (34%, 44% -> 408, 330) -->
+    <rect x="355" y="295" width="45" height="30" rx="2"/>
+    <rect x="415" y="305" width="50" height="35" rx="2"/>
+    <rect x="370" y="345" width="42" height="28" rx="2"/>
+    <!-- Black Market (56%, 68% -> 672, 510) -->
+    <rect x="615" y="475" width="46" height="30" rx="2"/>
+    <rect x="675" y="480" width="54" height="34" rx="2"/>
+    <rect x="630" y="520" width="48" height="32" rx="2"/>
+    <rect x="692" y="530" width="44" height="28" rx="2"/>
+    <!-- Upper Ward & Catacombs (76%, 58% -> 912, 435) -->
+    <rect x="865" y="415" width="45" height="28" rx="2"/>
+    <rect x="920" y="435" width="50" height="34" rx="2"/>
+    <rect x="880" y="465" width="46" height="30" rx="2"/>
+  </g>
+
+  <!-- Crimson Blood-Moon Aura over Obsidian Tower (66%, 24% -> 792, 180) -->
+  <rect width="1200" height="750" fill="url(#crimsonAura)"/>
+
+  <!-- Main Roads & Secret Passages -->
+  <g fill="none" stroke="#c6a76b" stroke-opacity="0.55" stroke-width="2.4" stroke-dasharray="8 6">
+    <!-- Gate (264,525) to Tavern (408,330) -->
+    <path d="M 264 525 Q 320 430 408 330"/>
+    <!-- Tavern (408,330) to Black Market (672,510) -->
+    <path d="M 408 330 Q 530 420 672 510"/>
+    <!-- Black Market (672,510) to Catacombs (912,435) -->
+    <path d="M 672 510 Q 800 485 912 435"/>
+    <!-- Catacombs (912,435) to Obsidian Tower (792,180) -->
+    <path d="M 912 435 Q 880 295 792 180" stroke="#e0566b" stroke-opacity="0.65"/>
+    <!-- Tavern (408,330) to Tower (792,180) -->
+    <path d="M 408 330 Q 600 225 792 180"/>
+  </g>
+
+  <!-- Landmark Icons -->
+  <!-- Obsidian Tower Spire (792, 180) -->
+  <g transform="translate(792,180)">
+    <circle r="34" fill="#1b121c" stroke="#d9536f" stroke-width="2"/>
+    <polygon points="0,-28 11,14 -11,14" fill="#2f2738" stroke="#e5c88a" stroke-width="1.5"/>
+    <circle cx="0" cy="-16" r="4" fill="#ff5c77"/>
+  </g>
+  <!-- Catacombs Arch (912, 435) -->
+  <g transform="translate(912,435)" fill="#120f17" stroke="#c6a76b" stroke-width="2">
+    <path d="M -14 10 A 14 14 0 0 1 14 10 Z"/>
+  </g>
+
+  <!-- Compass Rose -->
+  <g transform="translate(1095,640)" stroke="#c6a76b" stroke-opacity="0.55" fill="none">
+    <circle r="34" stroke-width="1.2"/>
+    <polygon points="0,-38 5,-5 0,-10 -5,-5" fill="#d9536f" fill-opacity="0.8"/>
+    <polygon points="0,38 5,5 0,10 -5,5" fill="#c6a76b" fill-opacity="0.3"/>
+    <text x="0" y="-44" text-anchor="middle" fill="#c6a76b" font-size="13" font-family="serif" font-weight="bold">U</text>
+  </g>
+
+  <!-- Title Cartouche -->
+  <g transform="translate(40,655)">
+    <rect width="365" height="62" rx="4" fill="#0b0a0e" fill-opacity="0.85" stroke="#c6a76b" stroke-opacity="0.55" stroke-width="1.5"/>
+    <text x="18" y="27" fill="#e5c88a" font-family="serif" font-size="17" font-weight="bold" letter-spacing="1.5">IBU KOTA VALDORIA</text>
+    <text x="18" y="48" fill="#d98292" font-family="sans-serif" font-size="11" letter-spacing="1">MAHKOTA DARAH DI MENARA OBSIDIAN · LEVEL 3–5</text>
+  </g>
+</svg>

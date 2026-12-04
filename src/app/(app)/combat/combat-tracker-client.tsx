@@ -1,0 +1,2760 @@
+"use client";
+
+import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  ArrowLeft,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CopyPlus,
+  Crosshair,
+  Dices,
+  Eye,
+  EyeOff,
+  Flame,
+  Footprints,
+  Heart,
+  Loader2,
+  Minus,
+  MoreHorizontal,
+  Pencil,
+  Play,
+  Plus,
+  RotateCw,
+  Shield,
+  ShieldCheck,
+  Skull,
+  Sparkles,
+  Square,
+  Swords,
+  Trash2,
+  Trophy,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import type { CombatWorkspaceData } from "@/lib/data/combat-data";
+import type { CombatantKindEnum, EncounterCombatantRow } from "@/types/database";
+import type { RollMode } from "@/game/dice";
+import {
+  addAdHocCombatantAction,
+  addMonsterToEncounterAction,
+  addPartyToEncounterAction,
+  applyCombatantHpAction,
+  createEncounterAction,
+  deleteEncounterAction,
+  duplicateCombatantAction,
+  duplicateEncounterAction,
+  removeCombatantAction,
+  rerollMonsterInitiativesAction,
+  resolveAttackAction,
+  stepEncounterTurnAction,
+  updateCombatantFieldsAction,
+  updateCombatantPositionAction,
+  updateEncounterMapAction,
+  updateEncounterStatusAction,
+  type ResolveAttackActionData,
+} from "./actions";
+import { DND_CONDITIONS } from "@/game/character/calculations";
+import {
+  estimateEncounterDifficulty,
+  formatChallengeRating,
+  formatEnemyHealthForPlayer,
+  getFilteredAttackTargets,
+} from "@/game/combat/engine";
+import { CharacterAvatar } from "@/components/characters/character-avatar";
+import { resolveCombatantVisual } from "@/components/monsters/monster-sprites";
+import { BattleMapPanel } from "@/components/combat/battle-map-panel";
+import { CombatRewardsDialog } from "@/components/combat/combat-rewards-dialog";
+import { StoryAssetPicker } from "@/components/campaigns/story-asset-picker";
+import {
+  DmSkillCheckDialog,
+  DmSkillCheckQueuePanel,
+  type DmSkillCheckTarget,
+} from "@/components/skill-checks/dm-skill-check-dialog";
+import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
+import { useI18n } from "@/lib/i18n/use-i18n";
+import { FantasySelect } from "@/components/ui/fantasy-select";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { ActionTooltip } from "@/components/ui/help-tooltip";
+import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
+import { cn } from "@/lib/utils";
+
+const COMBAT_CONDITIONS = DND_CONDITIONS.slice(0, 12);
+
+const DIFFICULTY_LABELS: Record<string, string> = {
+  trivial: "Sangat Mudah",
+  easy: "Mudah",
+  medium: "Sedang",
+  hard: "Sulit",
+  deadly: "Mematikan",
+  low: "Rendah (Low · 2024)",
+  moderate: "Sedang (Moderate · 2024)",
+  high: "Tinggi (High · 2024)",
+};
+
+const QUICK_DAMAGE_PRESETS = ["1d4+2", "1d6+3", "1d8+3", "1d10+3", "2d6+4"];
+
+export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
+  const router = useRouter();
+  const { t } = useI18n();
+  const [isPending, startTransition] = useTransition();
+
+  // Phase 6: Live Supabase Realtime sync across connected DM & players
+  const realtimeStatus = useCampaignRealtime({
+    campaignId: data.activeCampaignId,
+    tables: ["encounters", "encounter_combatants", "skill_check_requests"],
+  });
+
+  const [selectedEncId, setSelectedEncId] = useState<string>(
+    data.encounters[0]?.id ?? "",
+  );
+  const activeEncounter =
+    data.encounters.find((e) => e.id === selectedEncId) ??
+    data.encounters[0] ??
+    null;
+
+  // Map party characters by id so PC combatants display their pixel-art portraits
+  const partyCharMap = useMemo(
+    () => new Map(data.partyCharacters.map((c) => [c.id, c])),
+    [data.partyCharacters],
+  );
+  const ownedCharSet = useMemo(
+    () => new Set(data.ownedCharacterIds),
+    [data.ownedCharacterIds],
+  );
+  const monsterSlugMap = useMemo(
+    () => new Map(data.monsters.map((m) => [m.id, m.slug])),
+    [data.monsters],
+  );
+
+  // Per-row quick damage/heal input values
+  const [hpAmounts, setHpAmounts] = useState<Record<string, string>>({});
+
+  // "Serang Target" Attack Dialog + Latest Result Banner State
+  const [attackAttacker, setAttackAttacker] =
+    useState<EncounterCombatantRow | null>(null);
+  const [attackTargetId, setAttackTargetId] = useState<string>("");
+  const [attackMode, setAttackMode] = useState<RollMode>("normal");
+  const [attackBonus, setAttackBonus] = useState<number>(5);
+  const [attackDamageDice, setAttackDamageDice] = useState<string>("1d8+3");
+  const [attackWeaponName, setAttackWeaponName] = useState<string>("");
+  const [attackInventoryItemId, setAttackInventoryItemId] = useState<string>("");
+  const [lastAttackResult, setLastAttackResult] =
+    useState<ResolveAttackActionData | null>(null);
+
+  // DM-Approved Skill Check modal state
+  const [skillCheckOpen, setSkillCheckOpen] = useState(false);
+  const [skillCheckMode, setSkillCheckMode] = useState<"single" | "all">("single");
+  const [skillCheckTarget, setSkillCheckTarget] =
+    useState<DmSkillCheckTarget | null>(null);
+  const [rewardsDialogOpen, setRewardsDialogOpen] = useState(false);
+
+  const allMonstersDefeated = useMemo(() => {
+    if (!activeEncounter) return false;
+    const monstersInEnc = activeEncounter.combatants.filter(
+      (c) => c.kind === "monster",
+    );
+    return (
+      monstersInEnc.length > 0 &&
+      monstersInEnc.every((m) => m.hp_current <= 0)
+    );
+  }, [activeEncounter]);
+
+  function openSkillCheckForPc(pc: NonNullable<ReturnType<typeof partyCharMap.get>>) {
+    setSkillCheckMode("single");
+    setSkillCheckTarget({
+      userId: pc.owner_id,
+      displayName: pc.name,
+      characterId: pc.id,
+      characterName: pc.name,
+    });
+    setSkillCheckOpen(true);
+  }
+
+  function openSkillCheckForParty() {
+    setSkillCheckMode("all");
+    setSkillCheckTarget(null);
+    setSkillCheckOpen(true);
+  }
+
+  // Encounter Builder Modal State
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [encName, setEncName] = useState("");
+  const [encDesc, setEncDesc] = useState("");
+  const [pickedCharIds, setPickedCharIds] = useState<string[]>(() =>
+    data.partyCharacters.map((c) => c.id),
+  );
+  const [monsterQuantities, setMonsterQuantities] = useState<
+    Record<string, number>
+  >({});
+  const [builderMonsterSearch, setBuilderMonsterSearch] = useState("");
+
+  // Add Combatant to Active Encounter Modal
+  const [addCombOpen, setAddCombOpen] = useState(false);
+  const [addMonsterId, setAddMonsterId] = useState(data.monsters[0]?.id ?? "");
+  const [addMonsterQty, setAddMonsterQty] = useState(1);
+  const [adHocName, setAdHocName] = useState("");
+  const [adHocKind, setAdHocKind] = useState<CombatantKindEnum>("monster");
+  const [adHocInit, setAdHocInit] = useState(12);
+  const [adHocAc, setAdHocAc] = useState(13);
+  const [adHocHp, setAdHocHp] = useState(20);
+  const [adHocTokenImage, setAdHocTokenImage] = useState("/sprites/monsters/goblin.png");
+  const [adHocTokenSize, setAdHocTokenSize] = useState<
+    "small" | "medium" | "large" | "huge"
+  >("medium");
+
+  // Edit Combatant Modal State (Full CRUD: Name, HP, AC, Initiative, Token Image, Size, Notes)
+  const [editingComb, setEditingComb] = useState<EncounterCombatantRow | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editHpCurrent, setEditHpCurrent] = useState(10);
+  const [editHpMax, setEditHpMax] = useState(10);
+  const [editAc, setEditAc] = useState(12);
+  const [editInit, setEditInit] = useState(10);
+  const [editTokenImage, setEditTokenImage] = useState("");
+  const [editTokenSize, setEditTokenSize] = useState<
+    "small" | "medium" | "large" | "huge"
+  >("medium");
+  const [editNotes, setEditNotes] = useState("");
+
+  function openEditCombatantDialog(comb: EncounterCombatantRow) {
+    setEditingComb(comb);
+    setEditName(comb.name);
+    setEditHpCurrent(comb.hp_current);
+    setEditHpMax(comb.hp_max);
+    setEditAc(comb.armor_class);
+    setEditInit(comb.initiative);
+    setEditTokenImage(comb.token_image ?? "");
+    const sz = comb.token_size;
+    setEditTokenSize(
+      sz === "small" || sz === "large" || sz === "huge" ? sz : "medium",
+    );
+    setEditNotes(comb.notes ?? "");
+  }
+
+  function handleSaveCombatantEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingComb) return;
+    const trimmed = editName.trim();
+    if (!trimmed) {
+      toast.error("Nama peserta wajib diisi.");
+      return;
+    }
+    const safeMax = Math.max(1, Math.trunc(editHpMax) || 1);
+    const safeCur = Math.max(0, Math.min(safeMax, Math.trunc(editHpCurrent) || 0));
+    startTransition(async () => {
+      const res = await updateCombatantFieldsAction(editingComb.id, {
+        name: trimmed,
+        hp_max: safeMax,
+        hp_current: safeCur,
+        armor_class: Math.min(40, Math.max(1, Math.trunc(editAc) || 10)),
+        initiative: Math.trunc(editInit) || 0,
+        token_image: editTokenImage.trim() || null,
+        token_size: editTokenSize,
+        notes: editNotes.trim(),
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal memperbarui data peserta.");
+        return;
+      }
+      toast.success(`"${trimmed}" berhasil diperbarui!`);
+      setEditingComb(null);
+      router.refresh();
+    });
+  }
+
+  function handleDuplicateCombatant(comb: EncounterCombatantRow) {
+    startTransition(async () => {
+      const res = await duplicateCombatantAction(comb.id);
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal menduplikat peserta.");
+        return;
+      }
+      toast.success(`"${res.data.name}" berhasil diduplikat ke Battle Map!`);
+      router.refresh();
+    });
+  }
+
+  function handleDuplicateEncounter() {
+    if (!activeEncounter) return;
+    startTransition(async () => {
+      const res = await duplicateEncounterAction(activeEncounter.id);
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal menduplikat encounter.");
+        return;
+      }
+      toast.success(`Encounter "${res.data.name}" berhasil dibuat!`);
+      setSelectedEncId(res.data.id);
+      router.refresh();
+    });
+  }
+
+  function handleMoveToken(combatantId: string, x: number, y: number) {
+    startTransition(async () => {
+      const res = await updateCombatantPositionAction({ combatantId, x, y });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal menyimpan posisi token.");
+      }
+    });
+  }
+
+  function handleUpdateBattleMap(patch: {
+    battleMapUrl?: string | null;
+    showGrid?: boolean;
+  }) {
+    if (!activeEncounter) return;
+    startTransition(async () => {
+      const res = await updateEncounterMapAction({
+        encounterId: activeEncounter.id,
+        battleMapUrl: patch.battleMapUrl,
+        showGrid: patch.showGrid,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal memperbarui Battle Map.");
+        return;
+      }
+      if (patch.battleMapUrl !== undefined) {
+        toast.success("Gambar Battle Map berhasil diperbarui!");
+      }
+      router.refresh();
+    });
+  }
+
+  // Encounter Difficulty Preview inside Builder
+  const difficultyPreview = useMemo(() => {
+    const partyLevels = data.partyCharacters
+      .filter((c) => pickedCharIds.includes(c.id))
+      .map((c) => c.level);
+    const xpList: number[] = [];
+    for (const [mId, qty] of Object.entries(monsterQuantities)) {
+      if (qty <= 0) continue;
+      const mon = data.monsters.find((m) => m.id === mId);
+      if (mon) {
+        for (let i = 0; i < qty; i++) xpList.push(mon.xp);
+      }
+    }
+    return estimateEncounterDifficulty(
+      partyLevels,
+      xpList,
+      data.activeCampaignRulesetId,
+    );
+  }, [
+    data.partyCharacters,
+    data.monsters,
+    data.activeCampaignRulesetId,
+    pickedCharIds,
+    monsterQuantities,
+  ]);
+
+  const filteredBuilderMonsters = useMemo(() => {
+    const q = builderMonsterSearch.trim().toLowerCase();
+    if (!q) return data.monsters;
+    return data.monsters.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.creature_type.toLowerCase().includes(q),
+    );
+  }, [data.monsters, builderMonsterSearch]);
+
+  function handleCreateEncounter(e: React.FormEvent) {
+    e.preventDefault();
+    if (!data.activeCampaignId) return;
+    const monsters = Object.entries(monsterQuantities)
+      .filter(([, q]) => q > 0)
+      .map(([monsterId, quantity]) => ({ monsterId, quantity }));
+
+    startTransition(async () => {
+      const res = await createEncounterAction({
+        campaignId: data.activeCampaignId!,
+        name: encName,
+        description: encDesc,
+        characterIds: pickedCharIds,
+        monsters,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal membuat encounter");
+        return;
+      }
+      toast.success(`Encounter "${encName}" dibuat beserta hasil Initiative`);
+      setSelectedEncId(res.data.id);
+      setEncName("");
+      setEncDesc("");
+      setMonsterQuantities({});
+      setBuilderOpen(false);
+      router.refresh();
+    });
+  }
+
+  function handleHpDelta(comb: EncounterCombatantRow, sign: 1 | -1) {
+    const raw = Number(hpAmounts[comb.id] ?? "5") || 1;
+    const delta = Math.max(1, raw) * sign;
+    startTransition(async () => {
+      const res = await applyCombatantHpAction(comb.id, delta);
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal memperbarui HP");
+        return;
+      }
+      if (res.data?.instantDeath) {
+        toast.error(
+          `MASSIVE DAMAGE! ${comb.name} langsung gugur seketika (Death Saves 3/3)!`,
+        );
+      } else if (res.data?.concentrationCheckDc) {
+        toast.warning(
+          `${comb.name} wajib melakukan Constitution Saving Throw DC ${res.data.concentrationCheckDc} untuk menjaga Konsentrasi!`,
+        );
+      }
+      router.refresh();
+    });
+  }
+
+  function handleStepTurn(direction: "next" | "prev" | "next_round") {
+    if (!activeEncounter) return;
+    startTransition(async () => {
+      const res = await stepEncounterTurnAction(activeEncounter.id, direction);
+      if (!res.ok) toast.error(res.error ?? "Gagal mengubah giliran");
+      else router.refresh();
+    });
+  }
+
+  function handleStatusToggle(status: "prep" | "active" | "completed") {
+    if (!activeEncounter) return;
+    startTransition(async () => {
+      const res = await updateEncounterStatusAction(activeEncounter.id, status);
+      if (res.ok) {
+        toast.success(
+          status === "active"
+            ? "Pertarungan dimulai — Ronde 1!"
+            : status === "completed"
+              ? "Pertarungan selesai"
+              : "Dikembalikan ke mode persiapan",
+        );
+        router.refresh();
+      } else {
+        toast.error(res.error ?? "Gagal mengubah status");
+      }
+    });
+  }
+
+  function handleRerollMonsters() {
+    if (!activeEncounter) return;
+    startTransition(async () => {
+      const res = await rerollMonsterInitiativesAction(activeEncounter.id);
+      if (res.ok) {
+        toast.success("Initiative seluruh monster dilempar ulang");
+        router.refresh();
+      }
+    });
+  }
+
+  function toggleCondition(comb: EncounterCombatantRow, cond: string) {
+    const next = comb.conditions.includes(cond)
+      ? comb.conditions.filter((c) => c !== cond)
+      : [...comb.conditions, cond];
+    startTransition(async () => {
+      await updateCombatantFieldsAction(comb.id, { conditions: next });
+      router.refresh();
+    });
+  }
+
+  function handleAddMonsterNow() {
+    if (!activeEncounter || !addMonsterId) return;
+    startTransition(async () => {
+      const res = await addMonsterToEncounterAction(
+        activeEncounter.id,
+        addMonsterId,
+        addMonsterQty,
+      );
+      if (res.ok) {
+        toast.success("Monster ditambahkan ke urutan Initiative");
+        setAddCombOpen(false);
+        router.refresh();
+      } else {
+        toast.error(res.error ?? "Gagal menambahkan monster");
+      }
+    });
+  }
+
+  function handleAddAdHoc(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeEncounter || !data.activeCampaignId) return;
+    startTransition(async () => {
+      const res = await addAdHocCombatantAction({
+        encounterId: activeEncounter.id,
+        campaignId: data.activeCampaignId!,
+        name: adHocName,
+        kind: adHocKind,
+        initiative: adHocInit,
+        armorClass: adHocAc,
+        hpMax: adHocHp,
+        tokenImage: adHocTokenImage || null,
+        tokenSize: adHocTokenSize,
+      });
+      if (res.ok) {
+        toast.success(`${adHocName} berhasil ditambahkan`);
+        setAdHocName("");
+        setAddCombOpen(false);
+        router.refresh();
+      } else {
+        toast.error(res.error ?? "Gagal menambahkan peserta");
+      }
+    });
+  }
+
+  function handleAddPartyToEncounter() {
+    if (!activeEncounter) return;
+    startTransition(async () => {
+      const res = await addPartyToEncounterAction(activeEncounter.id);
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal memasukkan party ke encounter.");
+        return;
+      }
+      if (res.data.addedCount === 0) {
+        toast.info("Semua anggota party sudah ada di encounter ini.");
+        return;
+      }
+      toast.success(
+        `${res.data.addedCount} anggota party masuk ke encounter (${res.data.names.join(", ")})!`,
+      );
+      router.refresh();
+    });
+  }
+
+  function openAttackDialog(attacker: EncounterCombatantRow) {
+    if (!activeEncounter) return;
+    const { defaultTarget } = getFilteredAttackTargets(
+      attacker,
+      activeEncounter.combatants,
+      data.isDm,
+    );
+    setAttackAttacker(attacker);
+    setAttackTargetId(defaultTarget?.id ?? "");
+    setAttackMode("normal");
+    setAttackWeaponName("");
+    const pc = attacker.character_id
+      ? partyCharMap.get(attacker.character_id)
+      : null;
+    const defaultWeapon =
+      pc?.weapons.find((w) => w.equipped) ?? pc?.weapons[0] ?? null;
+    setAttackInventoryItemId(defaultWeapon?.id ?? "");
+  }
+
+  function handleResolveAttack(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeEncounter || !attackAttacker || !attackTargetId) {
+      toast.error("Pilih target serangan terlebih dahulu.");
+      return;
+    }
+    startTransition(async () => {
+      const res = await resolveAttackAction({
+        encounterId: activeEncounter.id,
+        attackerCombatantId: attackAttacker.id,
+        targetCombatantId: attackTargetId,
+        attackBonus: data.isDm ? Number(attackBonus) || 0 : undefined,
+        damageDice: data.isDm ? attackDamageDice.trim() || "1d8+3" : undefined,
+        mode: attackMode,
+        weaponName: data.isDm ? attackWeaponName.trim() || undefined : undefined,
+        inventoryItemId:
+          !data.isDm && attackInventoryItemId ? attackInventoryItemId : null,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Serangan gagal diproses.");
+        return;
+      }
+      setLastAttackResult(res.data);
+      setAttackAttacker(null);
+
+      // Trigger dramatic center-screen d20 roll overlay with exact server result
+      const r = res.data.resolution;
+      const weaponSuffix = res.data.weaponName ? ` · ${res.data.weaponName}` : "";
+      useDiceOverlayStore.getState().triggerRoll({
+        title: `Serangan${weaponSuffix}`,
+        subtitle: `${res.data.attackerName} → ${res.data.targetName} (AC ${r.targetAc})`,
+        naturalD20: r.naturalD20,
+        d20Rolls: r.d20Rolls,
+        mode: r.mode,
+        modifier: r.attackBonus,
+        total: r.attackTotal,
+        outcomeLabel:
+          r.outcome === "critical_hit"
+            ? "CRITICAL HIT!"
+            : r.outcome === "hit"
+              ? "HIT!"
+              : r.outcome === "critical_miss"
+                ? "CRITICAL MISS!"
+                : "MISS / DIHINDARI",
+        outcomeTone:
+          r.outcome === "critical_hit"
+            ? "crit"
+            : r.outcome === "hit"
+              ? "success"
+              : r.outcome === "critical_miss"
+                ? "fumble"
+                : "fail",
+        extraLine:
+          r.outcome === "critical_hit" || r.outcome === "hit"
+            ? `Damage: ${r.damageTotal} (${r.damageBreakdown})`
+            : `vs AC ${r.targetAc}`,
+      });
+
+      if (res.data.resolution.outcome === "critical_hit") {
+        toast.success(
+          `CRITICAL HIT! ${res.data.targetName} menerima ${res.data.resolution.damageTotal} damage!`,
+        );
+      } else if (res.data.resolution.outcome === "hit") {
+        toast.success(
+          `HIT! ${res.data.targetName} menerima ${res.data.resolution.damageTotal} damage.`,
+        );
+      } else if (res.data.resolution.outcome === "critical_miss") {
+        toast.error(`CRITICAL MISS! Serangan ${res.data.attackerName} meleset fatal (Nat 1).`);
+      } else {
+        toast.info(
+          `MISS / DIHINDARI! (${res.data.resolution.attackTotal} vs AC ${res.data.resolution.targetAc})`,
+        );
+      }
+      if (res.data.instantDeath) {
+        toast.error(
+          `MASSIVE DAMAGE! ${res.data.targetName} langsung gugur seketika (Instant Death)!`,
+        );
+      } else if (res.data.concentrationCheckDc) {
+        toast.warning(
+          `${res.data.targetName} wajib melakukan Constitution Save DC ${res.data.concentrationCheckDc} untuk Konsentrasi!`,
+        );
+      }
+      router.refresh();
+    });
+  }
+
+  const activeEncounterLogs = useMemo(() => {
+    if (!activeEncounter) return [];
+    return data.combatLogs.filter(
+      (l) => !l.entity_id || l.entity_id === activeEncounter.id,
+    );
+  }, [data.combatLogs, activeEncounter]);
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6">
+      {/* Back to Active Campaign Bar */}
+      {data.activeCampaignId && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Link
+            href={`/campaigns/${data.activeCampaignId}`}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-gold hover:text-gold-bright hover:underline"
+          >
+            <ArrowLeft className="size-3.5" /> Kembali ke Campaign{" "}
+            {data.activeCampaignName ? `(${data.activeCampaignName})` : "Aktif"}
+          </Link>
+          {data.isDm && (
+            <Link
+              href={`/campaigns/${data.activeCampaignId}?tab=story`}
+              className="inline-flex items-center gap-1.5 rounded border border-gold/35 bg-obsidian px-2.5 py-1 text-[11px] font-medium text-gold-bright hover:bg-gold/15"
+            >
+              <BookOpen className="size-3" /> Panduan Cerita DM
+            </Link>
+          )}
+        </div>
+      )}
+
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-xs font-medium tracking-widest text-gold uppercase">
+            {t.combat.eyebrow}
+          </p>
+          <div className="flex items-center gap-2">
+            <h1 className="font-display text-2xl font-semibold text-parchment sm:text-3xl truncate">
+              {t.combat.title}
+            </h1>
+            <PageHelpTooltip
+              pageKey="combat"
+              role={data.isDm ? "dm" : "player"}
+            />
+          </div>
+          <p className="text-sm text-ink-secondary">
+            {data.activeCampaignName
+              ? `${t.combat.subtitle} (${data.activeCampaignName})`
+              : t.combat.noCampaignTitle}
+          </p>
+        </div>
+
+        {/* Mobile Header Actions: 1 primary CTA + Dropdown */}
+        <div className="flex items-center gap-2 sm:hidden">
+          {data.isDm && data.activeCampaignId ? (
+            <>
+              <Button
+                size="sm"
+                onClick={() => setBuilderOpen(true)}
+                className="flex-1 bg-gold text-abyss font-semibold hover:bg-gold-bright"
+              >
+                <Plus className="size-4" /> {t.combat.newEncounter}
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="border-border bg-surface text-parchment"
+                  >
+                    Alat DM <ChevronDown className="size-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-56 border-border bg-popover text-parchment"
+                >
+                  <DropdownMenuItem
+                    onClick={openSkillCheckForParty}
+                    className="gap-2 cursor-pointer text-gold-bright"
+                  >
+                    <ShieldCheck className="size-4" /> Cek Skill Semua Party
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild className="cursor-pointer">
+                    <Link href="/monsters" className="gap-2">
+                      <Skull className="size-4 text-gold" /> Bestiarium Monster
+                    </Link>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          ) : (
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="w-full border-border bg-surface text-parchment"
+            >
+              <Link href="/monsters">
+                <Skull className="size-4 text-gold" /> Bestiarium Monster
+              </Link>
+            </Button>
+          )}
+        </div>
+
+        {/* Desktop Header Actions with Beginner Tooltips */}
+        <div className="hidden sm:flex flex-wrap items-center gap-2">
+          <ActionTooltip
+            title="Bestiarium Monster"
+            content="Lihat daftar stat monster D&D (HP, AC, serangan, dan aksi spesial)."
+          >
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="border-border bg-surface text-parchment"
+            >
+              <Link href="/monsters">
+                <Skull className="size-4 text-gold" /> Bestiarium Monster
+              </Link>
+            </Button>
+          </ActionTooltip>
+          {data.isDm && data.activeCampaignId && (
+            <>
+              <ActionTooltip
+                title="Izin Cek Skill Serentak"
+                content="Kirim permintaan lempar skill (mis. Perception / Stealth) ke HP semua pemain sekaligus."
+              >
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={openSkillCheckForParty}
+                  className="border-gold/40 bg-gold/10 text-gold-bright hover:bg-gold/20"
+                >
+                  <ShieldCheck className="size-4" /> Cek Skill Semua Party
+                </Button>
+              </ActionTooltip>
+              <ActionTooltip
+                title="Susun Pertarungan Baru"
+                content="Pilih monster & hero party untuk membuat encounter baru dengan kalkulasi tingkat kesulitan otomatis."
+              >
+                <Button
+                  size="sm"
+                  onClick={() => setBuilderOpen(true)}
+                  className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                >
+                  <Plus className="size-4" /> {t.combat.newEncounter}
+                </Button>
+              </ActionTooltip>
+            </>
+          )}
+        </div>
+      </div>
+
+      {data.isDm && data.activeCampaignId && (
+        <DmSkillCheckQueuePanel requests={data.skillCheckRequests} />
+      )}
+
+      {!data.activeCampaignId ? (
+        <div className="panel-stone rounded-md p-10 text-center space-y-2">
+          <Swords className="mx-auto size-8 text-gold" />
+          <p className="text-sm text-ink-secondary">
+            Buat atau gabung ke campaign terlebih dahulu untuk menjalankan pertarungan.
+          </p>
+        </div>
+      ) : data.encounters.length === 0 ? (
+        <div className="panel-stone rounded-md p-10 text-center space-y-3">
+          <Swords className="mx-auto size-8 text-gold" />
+          <h2 className="font-display text-lg font-semibold text-parchment">
+            Belum Ada Encounter Disiapkan
+          </h2>
+          <p className="mx-auto max-w-md text-sm text-ink-secondary">
+            {data.isDm
+              ? "Buat encounter pertamamu dengan menambahkan hero party dan monster SRD beserta kalkulasi XP otomatis."
+              : "Dungeon Master belum mengaktifkan pertarungan."}
+          </p>
+          {data.isDm && (
+            <Button
+              onClick={() => setBuilderOpen(true)}
+              className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+            >
+              <Plus className="size-4" /> Buka Penyusun Encounter
+            </Button>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {/* Encounter Switcher Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {data.encounters.map((enc) => (
+                <button
+                  key={enc.id}
+                  type="button"
+                  onClick={() => setSelectedEncId(enc.id)}
+                  className={cn(
+                    "inline-flex items-center gap-2 rounded border px-3 py-1.5 text-xs font-medium transition-colors",
+                    activeEncounter?.id === enc.id
+                      ? "border-gold bg-gold/15 text-gold-bright"
+                      : "border-border bg-obsidian text-ink-secondary hover:text-parchment",
+                  )}
+                >
+                  <span>{enc.name}</span>
+                  <span className="font-mono text-[10px] uppercase text-ink-muted">
+                    {enc.status === "prep" ? "Siap" : enc.status === "active" ? "Aktif" : "Selesai"}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {data.isDm && activeEncounter && (
+              <div className="flex items-center gap-1.5">
+                <ActionTooltip
+                  title={{ id: "Duplikat Encounter", en: "Duplicate Encounter" }}
+                  content={{
+                    id: "1-klik menyalin seluruh encounter ini beserta gambar Battle Map, grid, dan seluruh susunan monster & posisi tokennya.",
+                    en: "1-click clone this entire encounter including Battle Map, grid, monsters, and token positions.",
+                  }}
+                >
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={isPending}
+                    onClick={handleDuplicateEncounter}
+                    className="border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15"
+                  >
+                    <CopyPlus className="size-3.5" /> Duplikat Encounter
+                  </Button>
+                </ActionTooltip>
+                <ActionTooltip
+                  content={{
+                    id: `Hapus encounter "${activeEncounter.name}" secara permanen`,
+                    en: `Permanently delete encounter "${activeEncounter.name}"`,
+                  }}
+                >
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    disabled={isPending}
+                    onClick={() => {
+                      if (!window.confirm(`Hapus encounter "${activeEncounter.name}"?`)) return;
+                      startTransition(async () => {
+                        await deleteEncounterAction(activeEncounter.id);
+                        router.refresh();
+                      });
+                    }}
+                    className="text-crimson-soft hover:bg-crimson-rpg/15"
+                  >
+                    <Trash2 className="size-3.5" /> Hapus Encounter
+                  </Button>
+                </ActionTooltip>
+              </div>
+            )}
+          </div>
+
+          {/* Active Combat Control Bar */}
+          {activeEncounter && (
+            <section className="panel-parchment-edge rounded-md p-4 sm:p-5 space-y-4">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-xl font-semibold text-parchment">
+                      {activeEncounter.name}
+                    </h2>
+                    <Badge
+                      className={cn(
+                        "uppercase text-[10px]",
+                        activeEncounter.status === "active"
+                          ? "bg-emerald-rpg text-parchment"
+                          : activeEncounter.status === "completed"
+                            ? "bg-surface text-ink-muted"
+                            : "bg-gold/20 text-gold-bright border border-gold/40",
+                      )}
+                    >
+                      {activeEncounter.status === "prep"
+                        ? "Persiapan"
+                        : activeEncounter.status === "active"
+                          ? "Aktif"
+                          : "Selesai"}
+                    </Badge>
+                    <Badge
+                      variant="outline"
+                      className="border-gold/40 font-mono text-gold"
+                    >
+                      {t.combat.roundLabel} {activeEncounter.round_number}
+                    </Badge>
+                    {realtimeStatus === "live" && (
+                      <Badge
+                        variant="outline"
+                        className="border-emerald-500/40 bg-emerald-500/10 text-[10px] text-emerald-300"
+                      >
+                        <span className="mr-1.5 inline-block size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        {t.combat.liveSync}
+                      </Badge>
+                    )}
+                  </div>
+                  {activeEncounter.description && (
+                    <p className="text-xs text-ink-secondary">
+                      {activeEncounter.description}
+                    </p>
+                  )}
+                </div>
+
+                {data.isDm && (
+                  <>
+                    {/* Mobile Compact DM Turn Controls + Dropdown */}
+                    <div className="flex items-center gap-1.5 sm:hidden">
+                      {activeEncounter.status !== "active" ? (
+                        <Button
+                          size="sm"
+                          disabled={isPending}
+                          onClick={() => handleStatusToggle("active")}
+                          className="bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90 px-2.5"
+                        >
+                          <Play className="size-3.5" /> Mulai
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isPending}
+                          onClick={() => handleStatusToggle("completed")}
+                          className="border-crimson-rpg/60 bg-crimson-rpg/15 text-crimson-soft px-2.5"
+                        >
+                          <Square className="size-3.5" /> Akhiri
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        disabled={isPending}
+                        onClick={() => handleStepTurn("next")}
+                        className="flex-1 bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                      >
+                        Giliran Berikut <ChevronRight className="size-4" />
+                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="outline"
+                            aria-label="Kontrol Giliran Lainnya"
+                            className="shrink-0 border-border bg-surface text-parchment"
+                          >
+                            <MoreHorizontal className="size-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="end"
+                          className="w-56 border-border bg-popover text-parchment"
+                        >
+                          <DropdownMenuLabel className="text-[10px] uppercase text-ink-muted">
+                            Kontrol Pertarungan
+                          </DropdownMenuLabel>
+                          <DropdownMenuItem
+                            disabled={isPending}
+                            onClick={() => handleStepTurn("prev")}
+                            className="gap-2 cursor-pointer"
+                          >
+                            <ChevronLeft className="size-4" /> Giliran Sebelumnya
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={isPending}
+                            onClick={() => handleStepTurn("next_round")}
+                            className="gap-2 cursor-pointer"
+                          >
+                            <RotateCw className="size-4 text-gold" /> Lompat Ronde Berikut
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={isPending}
+                            onClick={handleRerollMonsters}
+                            className="gap-2 cursor-pointer"
+                          >
+                            <Dices className="size-4 text-gold" /> Kocok Inisiatif Musuh
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            disabled={isPending}
+                            onClick={handleAddPartyToEncounter}
+                            className="gap-2 cursor-pointer text-emerald-soft"
+                          >
+                            <Users className="size-4" /> + Masukkan Party
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => setAddCombOpen(true)}
+                            className="gap-2 cursor-pointer text-gold-bright"
+                          >
+                            <UserPlus className="size-4" /> Tambah Peserta / Monster
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onClick={() => setRewardsDialogOpen(true)}
+                            className="gap-2 cursor-pointer text-gold-bright font-semibold"
+                          >
+                            <Trophy className="size-4 text-gold" /> Selesaikan &amp; Bagi Hadiah
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+
+                    {/* Desktop Full DM Turn Controls with Beginner Tooltips */}
+                    <div className="hidden sm:flex flex-wrap items-center gap-2">
+                      {activeEncounter.status !== "active" ? (
+                        <ActionTooltip
+                          title="Mulai Pertarungan"
+                          content="Aktifkan giliran pertama agar pemain bisa memakai tombol Serang saat giliran mereka tiba."
+                        >
+                          <Button
+                            size="sm"
+                            disabled={isPending}
+                            onClick={() => handleStatusToggle("active")}
+                            className="bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90"
+                          >
+                            <Play className="size-3.5" /> Mulai Pertarungan
+                          </Button>
+                        </ActionTooltip>
+                      ) : (
+                        <ActionTooltip
+                          title="Akhiri Pertarungan"
+                          content="Tandai encounter selesai setelah musuh kalah atau party mundur."
+                        >
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={isPending}
+                            onClick={() => handleStatusToggle("completed")}
+                            className="border-crimson-rpg/60 bg-crimson-rpg/15 text-crimson-soft"
+                          >
+                            <Square className="size-3.5" /> Akhiri Pertarungan
+                          </Button>
+                        </ActionTooltip>
+                      )}
+
+                      <ActionTooltip content="Mundur satu giliran jika sebelumnya terlewat">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isPending}
+                          onClick={() => handleStepTurn("prev")}
+                          className="border-border bg-surface text-parchment"
+                        >
+                          <ChevronLeft className="size-4" /> Sebelum
+                        </Button>
+                      </ActionTooltip>
+                      <ActionTooltip
+                        title="Lanjut Giliran Berikut"
+                        content="Pindahkan sorotan giliran aktif ke peserta berikutnya (otomatis reset Aksi & Gerak)."
+                      >
+                        <Button
+                          size="sm"
+                          disabled={isPending}
+                          onClick={() => handleStepTurn("next")}
+                          className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                        >
+                          Giliran Berikut <ChevronRight className="size-4" />
+                        </Button>
+                      </ActionTooltip>
+                      <ActionTooltip content="Langsung naikkan nomor ronde dan mulai dari urutan teratas">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isPending}
+                          onClick={() => handleStepTurn("next_round")}
+                          className="border-border bg-surface text-parchment"
+                        >
+                          <RotateCw className="size-3.5 text-gold" /> Ronde Berikut
+                        </Button>
+                      </ActionTooltip>
+                      <ActionTooltip
+                        title="Kocok Inisiatif Musuh"
+                        content="Lempar ulang 1d20 inisiatif untuk semua monster agar urutan pertarungan otomatis diurutkan."
+                      >
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isPending}
+                          onClick={handleRerollMonsters}
+                          className="border-border bg-surface text-parchment"
+                        >
+                          <Dices className="size-3.5 text-gold" /> Kocok Musuh
+                        </Button>
+                      </ActionTooltip>
+                      <ActionTooltip
+                        title="Masukkan Party ke Encounter"
+                        content="Otomatis menambahkan semua karakter pemain (PC) di campaign ini yang belum ada di encounter (lengkap dengan HP, AC, Inisiatif & posisi Battle Map)."
+                      >
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isPending}
+                          onClick={handleAddPartyToEncounter}
+                          className="border-emerald-rpg/55 bg-emerald-950/30 text-emerald-soft hover:bg-emerald-rpg/25"
+                        >
+                          <Users className="size-3.5" /> + Masukkan Party
+                        </Button>
+                      </ActionTooltip>
+                      <ActionTooltip content="Tambahkan monster, NPC, atau bala bantuan baru di tengah pertarungan">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setAddCombOpen(true)}
+                          className="border-gold/40 bg-obsidian text-gold-bright"
+                        >
+                          <UserPlus className="size-3.5" /> Tambah
+                        </Button>
+                      </ActionTooltip>
+                      <ActionTooltip
+                        title="Selesaikan & Bagi Hadiah"
+                        content="Akhiri pertarungan dan bagikan XP (otomatis dari monster kalah), Gold/Koin, dan Item Loot langsung ke Character Sheet party."
+                      >
+                        <Button
+                          size="sm"
+                          onClick={() => setRewardsDialogOpen(true)}
+                          className={cn(
+                            "font-semibold shadow-sm",
+                            allMonstersDefeated
+                              ? "bg-gradient-to-r from-gold via-amber-400 to-gold-bright text-abyss ring-2 ring-gold/60 animate-pulse"
+                              : "border border-gold/50 bg-gold/15 text-gold-bright hover:bg-gold hover:text-abyss",
+                          )}
+                        >
+                          <Trophy className="size-3.5" /> Selesaikan &amp; Bagi Hadiah
+                        </Button>
+                      </ActionTooltip>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Victory Banner when all monsters are defeated (DM Only) */}
+              {data.isDm &&
+                allMonstersDefeated &&
+                activeEncounter.status !== "completed" && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border-2 border-gold/75 bg-gradient-to-r from-[#2c2210] via-[#1c1a15] to-[#112018] px-4 py-3 shadow-lg">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Trophy className="size-5 shrink-0 text-gold-bright" />
+                      <div className="min-w-0">
+                        <p className="font-display text-sm font-bold text-gold-bright">
+                          Semua Monster Telah Dikalahkan!
+                        </p>
+                        <p className="text-xs text-ink-secondary">
+                          Bagikan XP, koin (GP/SP/CP), dan item loot langsung ke party sekarang.
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => setRewardsDialogOpen(true)}
+                      className="bg-gold text-abyss font-bold hover:bg-gold-bright shrink-0"
+                    >
+                      <Trophy className="size-4" /> Selesaikan &amp; Bagi Hadiah
+                    </Button>
+                  </div>
+                )}
+
+              {/* Mobile-Friendly Attack Outcome Banner */}
+              {lastAttackResult && (
+                <div
+                  className={cn(
+                    "relative rounded-md border-2 p-3.5 sm:p-4 shadow-lg",
+                    lastAttackResult.resolution.outcome === "critical_hit"
+                      ? "border-gold bg-gradient-to-r from-gold/25 via-amber-950/60 to-obsidian"
+                      : lastAttackResult.resolution.outcome === "hit"
+                        ? "border-emerald-rpg/70 bg-gradient-to-r from-emerald-950/60 via-obsidian to-obsidian"
+                        : lastAttackResult.resolution.outcome === "critical_miss"
+                          ? "border-crimson-soft bg-gradient-to-r from-crimson-rpg/30 via-obsidian to-obsidian"
+                          : "border-sky-500/50 bg-gradient-to-r from-sky-950/50 via-obsidian to-obsidian",
+                  )}
+                >
+                  <button
+                    type="button"
+                    aria-label="Tutup hasil serangan"
+                    onClick={() => setLastAttackResult(null)}
+                    className="absolute top-2.5 right-2.5 rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
+                  >
+                    <X className="size-4" />
+                  </button>
+                  <div className="flex flex-col gap-2 pr-7 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge
+                          className={cn(
+                            "font-mono text-xs font-bold uppercase tracking-wider",
+                            lastAttackResult.resolution.outcome === "critical_hit"
+                              ? "bg-gold text-abyss"
+                              : lastAttackResult.resolution.outcome === "hit"
+                                ? "bg-emerald-rpg text-parchment"
+                                : lastAttackResult.resolution.outcome === "critical_miss"
+                                  ? "bg-crimson-rpg text-parchment"
+                                  : "bg-sky-700 text-parchment",
+                          )}
+                        >
+                          {lastAttackResult.resolution.outcome === "critical_hit"
+                            ? "CRITICAL HIT (2× DADU)"
+                            : lastAttackResult.resolution.outcome === "hit"
+                              ? "HIT"
+                              : lastAttackResult.resolution.outcome === "critical_miss"
+                                ? "CRITICAL MISS"
+                                : "MISS / DIHINDARI"}
+                        </Badge>
+                        <span className="text-sm font-semibold text-parchment">
+                          {lastAttackResult.attackerName}
+                          {lastAttackResult.weaponName
+                            ? ` (${lastAttackResult.weaponName})`
+                            : ""}{" "}
+                          → {lastAttackResult.targetName}
+                        </span>
+                      </div>
+                      <p className="font-mono text-xs text-ink-secondary">
+                        Lemparan d20:{" "}
+                        <span className="font-bold text-gold-bright">
+                          [{lastAttackResult.resolution.d20Rolls.join(", ")}]
+                        </span>{" "}
+                        → {lastAttackResult.resolution.naturalD20}{" "}
+                        {lastAttackResult.resolution.attackBonus >= 0 ? "+" : ""}
+                        {lastAttackResult.resolution.attackBonus} ={" "}
+                        <span className="font-bold text-parchment">
+                          {lastAttackResult.resolution.attackTotal}
+                        </span>{" "}
+                        vs AC {lastAttackResult.resolution.targetAc}
+                      </p>
+                      {lastAttackResult.resolution.isHit && (
+                        <p className="font-mono text-xs text-emerald-soft">
+                          Damage ({lastAttackResult.resolution.damageFormula}):{" "}
+                          {lastAttackResult.resolution.damageBreakdown} ·{" "}
+                          {data.isDm ||
+                          activeEncounter.combatants.find(
+                            (c) => c.name === lastAttackResult.targetName,
+                          )?.kind !== "monster" ? (
+                            <>
+                              HP {lastAttackResult.targetName}:{" "}
+                              {lastAttackResult.targetHpBefore} →{" "}
+                              <span className="font-bold text-parchment">
+                                {lastAttackResult.targetHpAfter}/
+                                {lastAttackResult.targetHpMax}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              Kondisi {lastAttackResult.targetName}:{" "}
+                              <span className="font-bold text-parchment">
+                                {
+                                  formatEnemyHealthForPlayer(
+                                    lastAttackResult.targetHpAfter,
+                                    lastAttackResult.targetHpMax,
+                                  ).label
+                                }
+                              </span>
+                            </>
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Live Synced Combat Attack Feed */}
+              {activeEncounterLogs.length > 0 && (
+                <div className="rounded border border-border bg-abyss/70 px-3 py-2 space-y-1">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gold">
+                    Log Serangan Terkini (Sinkron Live)
+                  </p>
+                  <div className="space-y-0.5 max-h-24 overflow-y-auto">
+                    {activeEncounterLogs.slice(0, 4).map((entry) => (
+                      <p
+                        key={entry.id}
+                        className="font-mono text-[11px] text-ink-secondary truncate"
+                        title={entry.summary}
+                      >
+                        • {entry.summary}
+                      </p>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Interactive Visual Battle Map (Free-form Drag Tokens + Optional Square Grid + Live Sync) */}
+              <BattleMapPanel
+                key={activeEncounter.id}
+                encounter={activeEncounter}
+                campaignWorldMapPath={data.activeCampaignWorldMapPath}
+                userId={data.userId}
+                isDm={data.isDm}
+                isPending={isPending}
+                partyCharMap={partyCharMap}
+                ownedCharSet={ownedCharSet}
+                monsterSlugMap={monsterSlugMap}
+                onMoveToken={handleMoveToken}
+                onUpdateMap={handleUpdateBattleMap}
+                onEditCombatant={openEditCombatantDialog}
+                onDuplicateCombatant={handleDuplicateCombatant}
+                onDeleteCombatant={(comb) => {
+                  startTransition(async () => {
+                    await removeCombatantAction(comb.id);
+                    router.refresh();
+                  });
+                }}
+                onOpenAddCombatant={() => setAddCombOpen(true)}
+                onQuickAttack={openAttackDialog}
+              />
+
+              {/* Initiative Order Combatant List */}
+              {activeEncounter.combatants.length === 0 ? (
+                <p className="rounded border border-dashed border-border py-8 text-center text-xs text-ink-muted">
+                  Belum ada peserta di dalam encounter ini.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {activeEncounter.combatants.map((comb, idx) => {
+                    const isTurn =
+                      activeEncounter.status === "active" &&
+                      idx ===
+                        Math.min(
+                          activeEncounter.active_turn_index,
+                          activeEncounter.combatants.length - 1,
+                        );
+                    const hpPct = Math.max(
+                      0,
+                      Math.min(
+                        100,
+                        Math.round((comb.hp_current / comb.hp_max) * 100),
+                      ),
+                    );
+                    const pc = comb.character_id
+                      ? partyCharMap.get(comb.character_id)
+                      : null;
+                    const monsterSlug = comb.monster_id
+                      ? monsterSlugMap.get(comb.monster_id)
+                      : null;
+                    const combatantVisual = resolveCombatantVisual({
+                      customTokenImage: comb.token_image,
+                      slug: monsterSlug,
+                      name: comb.name,
+                      kind: comb.kind,
+                    });
+                    const canAttackThisTurn =
+                      isTurn &&
+                      activeEncounter.combatants.length > 1 &&
+                      (data.isDm ||
+                        (!comb.action_used &&
+                          comb.character_id !== null &&
+                          ownedCharSet.has(comb.character_id)));
+
+                    return (
+                      <article
+                        key={comb.id}
+                        className={cn(
+                          "rounded-md border-2 p-3.5 sm:p-4 transition-all space-y-3",
+                          isTurn
+                            ? "border-gold bg-gradient-to-r from-[#231f16] via-[#171a21] to-[#14171b] shadow-[0_0_24px_-10px_rgba(198,167,107,0.55)]"
+                            : "border-border bg-abyss/75",
+                          comb.hp_current === 0 && "opacity-75",
+                        )}
+                      >
+                        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                          {/* Left: Initiative + Avatar + Identity */}
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex flex-col items-center shrink-0">
+                              <span className="text-[9px] uppercase text-ink-muted">
+                                Init
+                              </span>
+                              {data.isDm ? (
+                                <Input
+                                  type="number"
+                                  defaultValue={comb.initiative}
+                                  onBlur={(e) => {
+                                    const val = Number(e.target.value);
+                                    if (!Number.isNaN(val) && val !== comb.initiative) {
+                                      startTransition(async () => {
+                                        await updateCombatantFieldsAction(comb.id, {
+                                          initiative: Math.trunc(val),
+                                        });
+                                        router.refresh();
+                                      });
+                                    }
+                                  }}
+                                  className="h-9 w-14 bg-obsidian border-gold/40 px-1 text-center font-mono text-base font-bold text-gold-bright"
+                                />
+                              ) : (
+                                <span className="flex h-9 w-12 items-center justify-center rounded border border-gold/40 bg-obsidian font-mono text-base font-bold text-gold-bright">
+                                  {comb.initiative}
+                                </span>
+                              )}
+                            </div>
+
+                            {pc ? (
+                              <CharacterAvatar
+                                config={pc.appearance_config}
+                                portraitUrl={pc.portrait_path}
+                                speciesSlug={pc.species_slug}
+                                classSlug={pc.class_slug}
+                                name={pc.name}
+                                size="sm"
+                              />
+                            ) : (
+                              <div
+                                className={cn(
+                                  "flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-md border",
+                                  combatantVisual.isPixelSprite ? "p-1" : "p-0",
+                                  combatantVisual.isBoss
+                                    ? "border-amber-400/80 bg-crimson-rpg/25 ring-1 ring-gold/40"
+                                    : comb.kind === "monster"
+                                      ? "border-crimson-rpg/60 bg-crimson-rpg/15"
+                                      : "border-gold/40 bg-obsidian",
+                                )}
+                              >
+                                {combatantVisual.src ? (
+                                  /* eslint-disable-next-line @next/next/no-img-element */
+                                  <img
+                                    src={combatantVisual.src}
+                                    alt={comb.name}
+                                    className={cn(
+                                      "size-full",
+                                      combatantVisual.isPixelSprite
+                                        ? "object-contain [image-rendering:pixelated]"
+                                        : "object-cover",
+                                    )}
+                                  />
+                                ) : (
+                                  <Skull className="size-5 text-crimson-soft" />
+                                )}
+                              </div>
+                            )}
+
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-display text-base font-semibold text-parchment truncate">
+                                  {comb.name}
+                                </span>
+                                {isTurn && (
+                                  <Badge className="bg-gold text-abyss font-bold text-[10px] uppercase">
+                                    Giliran Aktif
+                                  </Badge>
+                                )}
+                                <Badge
+                                  variant="outline"
+                                  className="border-border text-[10px] uppercase text-ink-muted"
+                                >
+                                  {comb.kind === "pc"
+                                    ? "Pemain"
+                                    : comb.kind === "monster"
+                                      ? "Monster"
+                                      : "NPC"}
+                                </Badge>
+                                <span className="inline-flex items-center gap-1 font-mono text-xs text-gold">
+                                  <Shield className="size-3" /> AC {comb.armor_class}
+                                </span>
+                                {comb.is_concentrating && (
+                                  <Badge className="bg-[#2755c4]/30 border border-[#56a0ff]/50 text-[#89c4ff] text-[10px]">
+                                    <Sparkles className="mr-1 size-2.5" /> Kons.
+                                  </Badge>
+                                )}
+                              </div>
+
+                              {/* Amber-gold JRPG HP bar */}
+                              <div className="flex items-center gap-2 max-w-xs">
+                                <div className="h-2.5 flex-1 overflow-hidden rounded-xs bg-[#1e2430]">
+                                  <div
+                                    className={cn(
+                                      "h-full transition-all",
+                                      hpPct > 35
+                                        ? "bg-gradient-to-r from-[#d4821a] to-[#f4c64f]"
+                                        : "bg-gradient-to-r from-[#9e2b2b] to-[#df5656]",
+                                    )}
+                                    style={{ width: `${hpPct}%` }}
+                                  />
+                                </div>
+                                <span className="font-mono text-xs text-parchment shrink-0">
+                                  <Heart className="inline size-3 text-emerald-soft mr-0.5" />
+                                  {!data.isDm && comb.kind === "monster" ? (
+                                    <span className="text-gold-bright">
+                                      {
+                                        formatEnemyHealthForPlayer(
+                                          comb.hp_current,
+                                          comb.hp_max,
+                                        ).label
+                                      }
+                                    </span>
+                                  ) : (
+                                    <>
+                                      {comb.hp_current}/{comb.hp_max}
+                                      {comb.hp_temp > 0 ? ` (+${comb.hp_temp})` : ""}
+                                    </>
+                                  )}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Right: Active-Turn Attack Button + Inline DM Damage / Heal & Compact Mobile Menu */}
+                          {(canAttackThisTurn || data.isDm) && (
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              {canAttackThisTurn && (
+                                <ActionTooltip
+                                  title="Serang Target Otomatis"
+                                  content="Pilih musuh & dadu serangan — sistem otomatis menghitung 1d20 + Bonus vs AC (Hit, Miss, atau Critical Hit 2× dadu!)."
+                                >
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    disabled={isPending}
+                                    onClick={() => openAttackDialog(comb)}
+                                    className="bg-gold text-abyss font-bold hover:bg-gold-bright shadow-sm"
+                                  >
+                                    <Crosshair className="size-3.5" /> Serang
+                                  </Button>
+                                </ActionTooltip>
+                              )}
+
+                              {data.isDm && (
+                                <>
+                                  <Input
+                                    type="number"
+                                    min={1}
+                                    value={hpAmounts[comb.id] ?? "5"}
+                                    onChange={(e) =>
+                                      setHpAmounts((prev) => ({
+                                        ...prev,
+                                        [comb.id]: e.target.value,
+                                      }))
+                                    }
+                                    aria-label={`Jumlah HP untuk ${comb.name}`}
+                                    className="h-8 w-14 sm:w-16 bg-surface border-border font-mono text-xs text-center"
+                                  />
+                                  <ActionTooltip content="Kurangi HP peserta sesuai angka di samping">
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      disabled={isPending}
+                                      onClick={() => handleHpDelta(comb, -1)}
+                                      className="bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90"
+                                    >
+                                      {t.combat.damageBtn}
+                                    </Button>
+                                  </ActionTooltip>
+                                  <ActionTooltip content="Pulihkan HP peserta sesuai angka di samping">
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      disabled={isPending}
+                                      onClick={() => handleHpDelta(comb, 1)}
+                                      className="bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90"
+                                    >
+                                      {t.combat.healBtn}
+                                    </Button>
+                                  </ActionTooltip>
+
+                                  {/* Desktop Secondary DM Buttons */}
+                                  <div className="hidden sm:flex items-center gap-1.5">
+                                    {pc && (
+                                      <ActionTooltip
+                                        title="Beri Izin Cek Skill"
+                                        content="Munculkan tombol lempar dadu skill secara live di HP pemain ini (terkunci setelah 1× lempar)."
+                                      >
+                                        <Button
+                                          type="button"
+                                          size="xs"
+                                          variant="outline"
+                                          disabled={isPending}
+                                          onClick={() => openSkillCheckForPc(pc)}
+                                          className="border-gold/45 bg-gold/10 text-gold-bright hover:bg-gold/20"
+                                        >
+                                          <Dices className="size-3.5" /> Cek Skill
+                                        </Button>
+                                      </ActionTooltip>
+                                    )}
+                                    <ActionTooltip
+                                      title="Konsentrasi Mantra"
+                                      content="Tandai jika peserta sedang menjaga mantra Concentration (harus cek Constitution saat terkena damage)."
+                                    >
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        variant="outline"
+                                        onClick={() => {
+                                          startTransition(async () => {
+                                            await updateCombatantFieldsAction(comb.id, {
+                                              is_concentrating: !comb.is_concentrating,
+                                            });
+                                            router.refresh();
+                                          });
+                                        }}
+                                        className={cn(
+                                          "border-border text-xs",
+                                          comb.is_concentrating
+                                            ? "bg-[#2755c4]/25 border-[#56a0ff]/50 text-[#89c4ff]"
+                                            : "bg-surface text-ink-muted",
+                                        )}
+                                      >
+                                        Kons.
+                                      </Button>
+                                    </ActionTooltip>
+                                    <ActionTooltip
+                                      content={
+                                        comb.is_hidden
+                                          ? "Sedang tersembunyi dari layar pemain — klik untuk menampilkan"
+                                          : "Terlihat di layar pemain — klik untuk menyembunyikan"
+                                      }
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          startTransition(async () => {
+                                            await updateCombatantFieldsAction(comb.id, {
+                                              is_hidden: !comb.is_hidden,
+                                            });
+                                            router.refresh();
+                                          });
+                                        }}
+                                        className="rounded p-1.5 text-ink-muted hover:bg-surface hover:text-parchment"
+                                      >
+                                        {comb.is_hidden ? (
+                                          <EyeOff className="size-3.5 text-gold" />
+                                        ) : (
+                                          <Eye className="size-3.5" />
+                                        )}
+                                      </button>
+                                    </ActionTooltip>
+                                    <ActionTooltip
+                                      title={{ id: "Edit Peserta / Token", en: "Edit Combatant / Token" }}
+                                      content={{
+                                        id: "Ubah nama, HP, AC, Inisiatif, gambar token, atau ukuran token peserta ini.",
+                                        en: "Edit name, HP, AC, Initiative, token image, or token size.",
+                                      }}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditCombatantDialog(comb)}
+                                        className="rounded p-1.5 text-ink-muted hover:bg-surface hover:text-gold-bright"
+                                        aria-label={`Edit ${comb.name}`}
+                                      >
+                                        <Pencil className="size-3.5" />
+                                      </button>
+                                    </ActionTooltip>
+                                    <ActionTooltip
+                                      title={{ id: "Duplikat Peserta (1-Klik)", en: "Duplicate Combatant" }}
+                                      content={{
+                                        id: "Kloning peserta ini di Battle Map & urutan Inisiatif (mis. Goblin #1 → Goblin #2).",
+                                        en: "Clone this combatant on the Battle Map & Initiative order.",
+                                      }}
+                                    >
+                                      <button
+                                        type="button"
+                                        disabled={isPending}
+                                        onClick={() => handleDuplicateCombatant(comb)}
+                                        className="rounded p-1.5 text-ink-muted hover:bg-surface hover:text-sky-300"
+                                        aria-label={`Duplikat ${comb.name}`}
+                                      >
+                                        <CopyPlus className="size-3.5" />
+                                      </button>
+                                    </ActionTooltip>
+                                    <ActionTooltip content={`Hapus ${comb.name} dari encounter`}>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          startTransition(async () => {
+                                            await removeCombatantAction(comb.id);
+                                            router.refresh();
+                                          });
+                                        }}
+                                        className="rounded p-1.5 text-ink-muted hover:text-crimson-soft"
+                                        aria-label={`Hapus ${comb.name}`}
+                                      >
+                                        <Trash2 className="size-3.5" />
+                                      </button>
+                                    </ActionTooltip>
+                                  </div>
+
+                                  {/* Mobile Compact Overflow Menu for Secondary DM Controls */}
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <Button
+                                        type="button"
+                                        size="icon-xs"
+                                        variant="outline"
+                                        aria-label={`Opsi lainnya untuk ${comb.name}`}
+                                        className="sm:hidden border-border bg-surface text-ink-secondary"
+                                      >
+                                        <MoreHorizontal className="size-3.5" />
+                                      </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent
+                                      align="end"
+                                      className="w-52 border-border bg-popover text-parchment"
+                                    >
+                                      {pc && (
+                                        <DropdownMenuItem
+                                          onClick={() => openSkillCheckForPc(pc)}
+                                          className="gap-2 cursor-pointer text-gold-bright"
+                                        >
+                                          <Dices className="size-3.5" /> Beri Izin Cek Skill
+                                        </DropdownMenuItem>
+                                      )}
+                                      <DropdownMenuItem
+                                        onClick={() => {
+                                          startTransition(async () => {
+                                            await updateCombatantFieldsAction(comb.id, {
+                                              is_concentrating: !comb.is_concentrating,
+                                            });
+                                            router.refresh();
+                                          });
+                                        }}
+                                        className="gap-2 cursor-pointer"
+                                      >
+                                        <Sparkles className="size-3.5 text-[#89c4ff]" />
+                                        {comb.is_concentrating
+                                          ? "Matikan Konsentrasi"
+                                          : "Tandai Konsentrasi"}
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => {
+                                          startTransition(async () => {
+                                            await updateCombatantFieldsAction(comb.id, {
+                                              is_hidden: !comb.is_hidden,
+                                            });
+                                            router.refresh();
+                                          });
+                                        }}
+                                        className="gap-2 cursor-pointer"
+                                      >
+                                        {comb.is_hidden ? (
+                                          <Eye className="size-3.5 text-gold" />
+                                        ) : (
+                                          <EyeOff className="size-3.5" />
+                                        )}
+                                        {comb.is_hidden
+                                          ? "Tampilkan ke Pemain"
+                                          : "Sembunyikan dari Pemain"}
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => openEditCombatantDialog(comb)}
+                                        className="gap-2 cursor-pointer text-gold-bright"
+                                      >
+                                        <Pencil className="size-3.5" /> Edit Stat &amp; Token
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => handleDuplicateCombatant(comb)}
+                                        className="gap-2 cursor-pointer text-sky-300"
+                                      >
+                                        <CopyPlus className="size-3.5" /> Duplikat Peserta
+                                      </DropdownMenuItem>
+                                      <DropdownMenuSeparator />
+                                      <DropdownMenuItem
+                                        onClick={() => {
+                                          startTransition(async () => {
+                                            await removeCombatantAction(comb.id);
+                                            router.refresh();
+                                          });
+                                        }}
+                                        className="gap-2 cursor-pointer text-crimson-soft focus:text-crimson-soft"
+                                      >
+                                        <Trash2 className="size-3.5" /> Hapus Peserta
+                                      </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Turn Action Economy + Movement + Conditions Row */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(
+                              [
+                                ["action_used", "Aksi", comb.action_used, "Aksi utama per giliran (menyerang, sihir, lari, menolong)."],
+                                ["bonus_action_used", "Bonus", comb.bonus_action_used, "Aksi bonus cepat jika fitur/mantra memperbolehkannya."],
+                                ["reaction_used", "Reaksi", comb.reaction_used, "Tindakan instan di luar giliran (mis. Opportunity Attack / Shield)."],
+                              ] as const
+                            ).map(([field, label, used, tip]) => (
+                              <ActionTooltip key={field} title={label} content={tip}>
+                                <button
+                                  type="button"
+                                  disabled={!data.isDm}
+                                  onClick={() => {
+                                    startTransition(async () => {
+                                      await updateCombatantFieldsAction(comb.id, {
+                                        [field]: !used,
+                                      });
+                                      router.refresh();
+                                    });
+                                  }}
+                                  className={cn(
+                                    "rounded border px-2 py-0.5 font-medium transition-colors",
+                                    used
+                                      ? "border-border bg-obsidian text-ink-muted line-through"
+                                      : "border-gold/40 bg-gold/10 text-gold-bright",
+                                  )}
+                                >
+                                  {label}
+                                </button>
+                              </ActionTooltip>
+                            ))}
+
+                            <ActionTooltip
+                              title="Jarak Gerak (Movement)"
+                              content="Jarak langkah yang sudah terpakai di giliran ini (1 kotak peta biasanya = 5 kaki)."
+                            >
+                              <span className="inline-flex items-center gap-1 rounded border border-border bg-obsidian px-2 py-0.5 font-mono text-ink-secondary">
+                                <Footprints className="size-3 text-gold" />
+                                {comb.movement_used}/{comb.movement_max} ft
+                                {data.isDm && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextMove =
+                                        comb.movement_used + 5 > comb.movement_max
+                                          ? 0
+                                          : comb.movement_used + 5;
+                                      startTransition(async () => {
+                                        await updateCombatantFieldsAction(comb.id, {
+                                          movement_used: nextMove,
+                                        });
+                                        router.refresh();
+                                      });
+                                    }}
+                                    className="ml-1 text-gold hover:underline"
+                                  >
+                                    +5
+                                  </button>
+                                )}
+                              </span>
+                            </ActionTooltip>
+                          </div>
+
+                          {/* Conditions: Dropdown on mobile (decluttered!), pill strip on sm+ */}
+                          <div className="flex flex-wrap items-center gap-1 sm:hidden">
+                            {comb.conditions.map((cond) => (
+                              <Badge
+                                key={cond}
+                                className="border border-crimson-soft bg-crimson-rpg/25 px-1.5 py-0 text-[10px] font-semibold text-parchment"
+                              >
+                                {cond}
+                              </Badge>
+                            ))}
+                            {data.isDm && (
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <button
+                                    type="button"
+                                    className="inline-flex items-center gap-1 rounded border border-border bg-obsidian px-2 py-0.5 text-[10px] text-ink-secondary hover:border-gold/40 hover:text-parchment"
+                                  >
+                                    Kondisi{comb.conditions.length > 0 ? ` (${comb.conditions.length})` : ""}
+                                    <ChevronDown className="size-3" />
+                                  </button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent
+                                  align="end"
+                                  className="w-48 border-border bg-popover text-parchment max-h-60 overflow-y-auto"
+                                >
+                                  <DropdownMenuLabel className="text-[10px] uppercase text-ink-muted">
+                                    Status / Efek Kondisi
+                                  </DropdownMenuLabel>
+                                  {COMBAT_CONDITIONS.map((cond) => {
+                                    const active = comb.conditions.includes(cond);
+                                    return (
+                                      <DropdownMenuItem
+                                        key={cond}
+                                        onClick={() => toggleCondition(comb, cond)}
+                                        className="flex items-center justify-between gap-2 cursor-pointer text-xs"
+                                      >
+                                        <span>{cond}</span>
+                                        {active && <Check className="size-3.5 text-crimson-soft" />}
+                                      </DropdownMenuItem>
+                                    );
+                                  })}
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            )}
+                          </div>
+
+                          <div className="hidden sm:flex flex-wrap gap-1">
+                            {COMBAT_CONDITIONS.slice(0, 8).map((cond) => {
+                              const active = comb.conditions.includes(cond);
+                              if (!data.isDm && !active) return null;
+                              return (
+                                <button
+                                  key={cond}
+                                  type="button"
+                                  disabled={!data.isDm}
+                                  onClick={() => toggleCondition(comb, cond)}
+                                  className={cn(
+                                    "rounded border px-1.5 py-0.5 text-[10px]",
+                                    active
+                                      ? "border-crimson-soft bg-crimson-rpg/25 text-parchment font-semibold"
+                                      : "border-border/70 bg-obsidian text-ink-muted hover:text-ink-secondary",
+                                  )}
+                                >
+                                  {cond}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Monster defeated badge at 0 HP (NO Death Saving Throws for monsters!) */}
+                        {comb.hp_current === 0 && comb.kind === "monster" && (
+                          <div className="flex items-center justify-between rounded border border-crimson-rpg/45 bg-crimson-rpg/10 px-3 py-1.5 text-xs">
+                            <span className="font-semibold text-crimson-soft inline-flex items-center gap-1.5">
+                              <Skull className="size-3.5" /> Tewas / Kalah
+                            </span>
+                            <Badge className="bg-crimson-rpg/30 border border-crimson-soft/50 text-red-200 text-[10px] uppercase">
+                              0% · Gugur
+                            </Badge>
+                          </div>
+                        )}
+
+                        {/* Death Saves strip ONLY for Player Characters (pc) at 0 HP */}
+                        {comb.hp_current === 0 && comb.kind === "pc" && (
+                          <div className="flex items-center justify-between rounded border border-crimson-rpg/50 bg-crimson-rpg/10 px-3 py-1.5 text-xs">
+                            <span className="font-semibold text-crimson-soft inline-flex items-center gap-1.5">
+                              <Skull className="size-3.5" /> Tumbang — Death Saving Throw
+                            </span>
+                            <div className="flex items-center gap-3">
+                              <div className="flex items-center gap-1">
+                                <span className="text-[10px] text-emerald-soft">Sukses</span>
+                                {[1, 2, 3].map((n) => (
+                                  <button
+                                    key={n}
+                                    type="button"
+                                    disabled={!data.isDm}
+                                    onClick={() => {
+                                      startTransition(async () => {
+                                        await updateCombatantFieldsAction(comb.id, {
+                                          death_save_successes:
+                                            comb.death_save_successes === n
+                                              ? n - 1
+                                              : n,
+                                        });
+                                        router.refresh();
+                                      });
+                                    }}
+                                    className={cn(
+                                      "size-3.5 rounded-full border",
+                                      n <= comb.death_save_successes
+                                        ? "border-emerald-soft bg-emerald-soft"
+                                        : "border-border bg-surface",
+                                    )}
+                                  />
+                                ))}
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <span className="text-[10px] text-crimson-soft">Gagal</span>
+                                {[1, 2, 3].map((n) => (
+                                  <button
+                                    key={n}
+                                    type="button"
+                                    disabled={!data.isDm}
+                                    onClick={() => {
+                                      startTransition(async () => {
+                                        await updateCombatantFieldsAction(comb.id, {
+                                          death_save_failures:
+                                            comb.death_save_failures === n
+                                              ? n - 1
+                                              : n,
+                                        });
+                                        router.refresh();
+                                      });
+                                    }}
+                                    className={cn(
+                                      "size-3.5 rounded-full border",
+                                      n <= comb.death_save_failures
+                                        ? "border-crimson-soft bg-crimson-soft"
+                                        : "border-border bg-surface",
+                                    )}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* Encounter Builder Modal */}
+      <Dialog open={builderOpen} onOpenChange={setBuilderOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto border-border bg-obsidian text-parchment sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl text-gold-bright flex items-center gap-2">
+              <Flame className="size-5" /> Penyusun Encounter
+            </DialogTitle>
+            <DialogDescription className="text-ink-secondary">
+              Gabungkan karakter party &amp; monster — tingkat kesulitan dan Initiative monster dihitung otomatis.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleCreateEncounter} className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="eb-name">Nama Encounter *</Label>
+                <Input
+                  id="eb-name"
+                  required
+                  value={encName}
+                  onChange={(e) => setEncName(e.target.value)}
+                  placeholder="Penyergapan Goblin di Jalan Raya"
+                  className="bg-surface border-border"
+                />
+              </div>
+              <div className="rounded border border-gold/30 bg-abyss px-3 py-2 flex items-center justify-between text-xs">
+                <div>
+                  <p className="text-ink-muted">Estimasi Kesulitan</p>
+                  <p className="font-mono text-gold-bright font-semibold uppercase">
+                    {DIFFICULTY_LABELS[difficultyPreview.difficulty] ??
+                      difficultyPreview.difficulty}{" "}
+                    ({difficultyPreview.adjustedXp.toLocaleString()} XP)
+                  </p>
+                </div>
+                <span className="font-mono text-ink-muted">
+                  Dasar: {difficultyPreview.totalMonsterXp.toLocaleString()} XP
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="eb-desc">Catatan Arena / Taktik</Label>
+              <Textarea
+                id="eb-desc"
+                rows={2}
+                value={encDesc}
+                onChange={(e) => setEncDesc(e.target.value)}
+                placeholder="Rintangan medan, kondisi kejutan, pencahayaan…"
+                className="bg-surface border-border"
+              />
+            </div>
+
+            {/* Party PC Selection */}
+            {data.partyCharacters.length > 0 && (
+              <div className="space-y-1.5">
+                <Label className="text-xs text-ink-secondary">
+                  Sertakan Karakter Party ({pickedCharIds.length} dipilih)
+                </Label>
+                <div className="flex flex-wrap gap-2">
+                  {data.partyCharacters.map((c) => {
+                    const checked = pickedCharIds.includes(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() =>
+                          setPickedCharIds((prev) =>
+                            checked
+                              ? prev.filter((id) => id !== c.id)
+                              : [...prev, c.id],
+                          )
+                        }
+                        className={cn(
+                          "rounded border px-2.5 py-1 text-xs transition-colors",
+                          checked
+                            ? "border-gold bg-gold/15 text-gold-bright"
+                            : "border-border bg-surface text-ink-muted",
+                        )}
+                      >
+                        {c.name} (Lv {c.level})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Monster Quantity Picker */}
+            <div className="space-y-2">
+              <Label className="text-xs text-ink-secondary">
+                Pilih Monster &amp; Jumlah
+              </Label>
+              <Input
+                value={builderMonsterSearch}
+                onChange={(e) => setBuilderMonsterSearch(e.target.value)}
+                placeholder="Cari monster (Goblin, Skeleton, Dragon…)"
+                className="h-8 bg-surface border-border text-xs"
+              />
+              <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                {filteredBuilderMonsters.map((m) => {
+                  const qty = monsterQuantities[m.id] ?? 0;
+                  return (
+                    <div
+                      key={m.id}
+                      className={cn(
+                        "flex items-center justify-between rounded border px-3 py-1.5 text-xs",
+                        qty > 0
+                          ? "border-gold/50 bg-gold/10"
+                          : "border-border bg-abyss/60",
+                      )}
+                    >
+                      <div>
+                        <span className="font-semibold text-parchment">
+                          {m.name}
+                        </span>
+                        <span className="ml-2 font-mono text-[11px] text-ink-muted">
+                          CR {formatChallengeRating(Number(m.challenge_rating))} ·
+                          AC {m.armor_class} · HP {m.hit_points}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="outline"
+                          disabled={qty <= 0}
+                          onClick={() =>
+                            setMonsterQuantities((prev) => ({
+                              ...prev,
+                              [m.id]: Math.max(0, (prev[m.id] ?? 0) - 1),
+                            }))
+                          }
+                        >
+                          <Minus className="size-3" />
+                        </Button>
+                        <span className="w-6 text-center font-mono font-semibold text-parchment">
+                          {qty}
+                        </span>
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="outline"
+                          onClick={() =>
+                            setMonsterQuantities((prev) => ({
+                              ...prev,
+                              [m.id]: Math.min(20, (prev[m.id] ?? 0) + 1),
+                            }))
+                          }
+                        >
+                          <Plus className="size-3" />
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setBuilderOpen(false)}
+                className="border-border bg-surface"
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                disabled={isPending}
+                className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+              >
+                {isPending && <Loader2 className="size-4 animate-spin" />}
+                Buat Encounter
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Add Combatant to Active Encounter Modal */}
+      <Dialog open={addCombOpen} onOpenChange={setAddCombOpen}>
+        <DialogContent className="border-border bg-obsidian text-parchment sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl text-parchment">
+              Tambah Peserta ke Urutan Initiative
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="rounded border border-border bg-abyss/70 p-3.5 space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-gold">
+                Dari Bestiarium Monster
+              </p>
+              <div className="flex gap-2">
+                <div className="flex-1">
+                  <FantasySelect
+                    size="sm"
+                    value={addMonsterId}
+                    onValueChange={setAddMonsterId}
+                    options={data.monsters.map((m) => ({
+                      value: m.id,
+                      label: `${m.name} (CR ${formatChallengeRating(Number(m.challenge_rating))})`,
+                    }))}
+                  />
+                </div>
+                <Input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={addMonsterQty}
+                  onChange={(e) =>
+                    setAddMonsterQty(Math.max(1, Number(e.target.value) || 1))
+                  }
+                  className="h-8 w-16 bg-surface border-border font-mono text-center"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isPending}
+                  onClick={handleAddMonsterNow}
+                  className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                >
+                  Tambah
+                </Button>
+              </div>
+            </div>
+
+            <form
+              onSubmit={handleAddAdHoc}
+              className="rounded border border-border bg-abyss/70 p-3.5 space-y-3"
+            >
+              <p className="text-xs font-semibold uppercase tracking-wider text-gold">
+                Peserta Kustom / NPC Sekutu
+              </p>
+              <div className="grid grid-cols-2 gap-2.5">
+                <Input
+                  required
+                  value={adHocName}
+                  onChange={(e) => setAdHocName(e.target.value)}
+                  placeholder="Nama (cth. Penjaga Kota)"
+                  className="h-8 bg-surface border-border text-xs"
+                />
+                <FantasySelect
+                  size="sm"
+                  value={adHocKind}
+                  onValueChange={(v) => setAdHocKind(v as CombatantKindEnum)}
+                  options={[
+                    { value: "npc", label: "NPC / Sekutu" },
+                    { value: "monster", label: "Monster / Musuh" },
+                    { value: "pc", label: "Karakter Pemain" },
+                  ]}
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="space-y-0.5">
+                  <Label className="text-[11px]">Initiative</Label>
+                  <Input
+                    type="number"
+                    value={adHocInit}
+                    onChange={(e) => setAdHocInit(Number(e.target.value) || 0)}
+                    className="h-8 bg-surface border-border font-mono"
+                  />
+                </div>
+                <div className="space-y-0.5">
+                  <Label className="text-[11px]">AC</Label>
+                  <Input
+                    type="number"
+                    value={adHocAc}
+                    onChange={(e) => setAdHocAc(Number(e.target.value) || 10)}
+                    className="h-8 bg-surface border-border font-mono"
+                  />
+                </div>
+                <div className="space-y-0.5">
+                  <Label className="text-[11px]">HP Maks</Label>
+                  <Input
+                    type="number"
+                    value={adHocHp}
+                    onChange={(e) => setAdHocHp(Number(e.target.value) || 10)}
+                    className="h-8 bg-surface border-border font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-[11px]">Ukuran Token Battle Map</Label>
+                  <FantasySelect
+                    size="sm"
+                    value={adHocTokenSize}
+                    onValueChange={(v) =>
+                      setAdHocTokenSize(
+                        v as "small" | "medium" | "large" | "huge",
+                      )
+                    }
+                    options={[
+                      { value: "small", label: "Kecil (Small)" },
+                      { value: "medium", label: "Sedang (Medium)" },
+                      { value: "large", label: "Besar (Large / Mini-Boss)" },
+                      { value: "huge", label: "Raksasa (Huge / Boss)" },
+                    ]}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[11px]">Token Aset public/ atau Upload</Label>
+                  <StoryAssetPicker
+                    kind="monster"
+                    value={adHocTokenImage}
+                    onChange={setAdHocTokenImage}
+                    userId={data.userId}
+                    compact
+                  />
+                </div>
+              </div>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={isPending}
+                className="w-full bg-surface border border-gold/40 text-gold-bright hover:bg-gold/15"
+              >
+                Tambah Peserta Kustom ke Battle Map
+              </Button>
+            </form>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* "Serang Target" Attack Resolution Modal (Mobile-Friendly) */}
+      <Dialog
+        open={Boolean(attackAttacker)}
+        onOpenChange={(open) => !open && setAttackAttacker(null)}
+      >
+        <DialogContent className="border-gold/40 bg-obsidian text-parchment sm:max-w-md">
+          {attackAttacker && activeEncounter && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="font-display text-xl text-gold-bright flex items-center gap-2">
+                  <Crosshair className="size-5" /> Serang Target
+                </DialogTitle>
+                <DialogDescription className="text-ink-secondary text-xs">
+                  Penyerang:{" "}
+                  <span className="font-semibold text-parchment">
+                    {attackAttacker.name}
+                  </span>{" "}
+                  — lemparan 1d20 + bonus dibandingkan otomatis dengan AC target
+                  (Nat 20 = Critical Hit 2× dadu, Nat 1 = Critical Miss).
+                </DialogDescription>
+              </DialogHeader>
+
+              <form onSubmit={handleResolveAttack} className="space-y-3.5">
+                <div className="space-y-1">
+                  <Label className="text-xs">Pilih Target *</Label>
+                  <FantasySelect
+                    value={attackTargetId}
+                    onValueChange={setAttackTargetId}
+                    options={getFilteredAttackTargets(
+                      attackAttacker,
+                      activeEncounter.combatants,
+                      data.isDm,
+                    ).targets.map((c) => ({
+                      value: c.id,
+                      label:
+                        !data.isDm && c.kind === "monster"
+                          ? `${c.name} (${formatEnemyHealthForPlayer(c.hp_current, c.hp_max).label})`
+                          : `${c.name} (AC ${c.armor_class} · HP ${c.hp_current}/${c.hp_max})`,
+                    }))}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-xs">Mode Lemparan d20</Label>
+                  <div className="grid grid-cols-3 gap-1.5 rounded border border-border bg-abyss p-1 text-xs">
+                    {(
+                      [
+                        ["normal", "Normal"],
+                        ["advantage", "Advantage"],
+                        ["disadvantage", "Disadvantage"],
+                      ] as const
+                    ).map(([m, label]) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setAttackMode(m)}
+                        className={cn(
+                          "rounded py-1.5 font-medium transition-colors",
+                          attackMode === m
+                            ? "bg-gold text-abyss font-semibold"
+                            : "text-ink-secondary hover:text-parchment",
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {data.isDm ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <Label htmlFor="atk-bonus" className="text-xs">
+                          Bonus Serangan (To Hit)
+                        </Label>
+                        <Input
+                          id="atk-bonus"
+                          type="number"
+                          min={-10}
+                          max={30}
+                          value={attackBonus}
+                          onChange={(e) =>
+                            setAttackBonus(Number(e.target.value) || 0)
+                          }
+                          className="bg-surface border-border font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="atk-dmg" className="text-xs">
+                          Dadu Damage *
+                        </Label>
+                        <Input
+                          id="atk-dmg"
+                          required
+                          value={attackDamageDice}
+                          onChange={(e) => setAttackDamageDice(e.target.value)}
+                          placeholder="1d8+3"
+                          className="bg-surface border-border font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {QUICK_DAMAGE_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setAttackDamageDice(preset)}
+                          className={cn(
+                            "rounded border px-2 py-0.5 font-mono text-[11px] transition-colors",
+                            attackDamageDice === preset
+                              ? "border-gold bg-gold/20 text-gold-bright font-semibold"
+                              : "border-border bg-abyss text-ink-muted hover:text-parchment",
+                          )}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label htmlFor="atk-weapon" className="text-xs">
+                        Nama Senjata / Mantra (opsional)
+                      </Label>
+                      <Input
+                        id="atk-weapon"
+                        value={attackWeaponName}
+                        onChange={(e) => setAttackWeaponName(e.target.value)}
+                        placeholder="cth. Pedang Panjang, Fire Bolt"
+                        className="bg-surface border-border text-sm"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  (() => {
+                    const pc = attackAttacker.character_id
+                      ? partyCharMap.get(attackAttacker.character_id)
+                      : null;
+                    const weapons = pc?.weapons ?? [];
+                    const activeWeapon =
+                      weapons.find((w) => w.id === attackInventoryItemId) ??
+                      null;
+                    const previewToHit = activeWeapon
+                      ? activeWeapon.toHitBonus
+                      : (pc?.unarmedAttack.attackBonus ?? 0);
+                    const previewDamage = activeWeapon
+                      ? activeWeapon.damageDice
+                      : (pc?.unarmedAttack.damageDice ?? "1d4");
+
+                    return (
+                      <div className="space-y-2.5 rounded-md border border-gold/30 bg-abyss/80 p-3">
+                        <div className="space-y-1">
+                          <Label className="text-xs">
+                            Senjata Karakter (Dihitung Otomatis Server)
+                          </Label>
+                          <FantasySelect
+                            size="sm"
+                            value={attackInventoryItemId}
+                            onValueChange={setAttackInventoryItemId}
+                            options={[
+                              ...weapons.map((w) => ({
+                                value: w.id,
+                                label: `${w.name} (${w.toHitBonus >= 0 ? "+" : ""}${w.toHitBonus} · ${w.damageDice})`,
+                              })),
+                              {
+                                value: "",
+                                label: `${pc?.unarmedAttack.weaponName ?? "Serangan Tangan Kosong"} (${(pc?.unarmedAttack.attackBonus ?? 0) >= 0 ? "+" : ""}${pc?.unarmedAttack.attackBonus ?? 0} · ${pc?.unarmedAttack.damageDice ?? "1d4"})`,
+                              },
+                            ]}
+                          />
+                        </div>
+                        <p className="font-mono text-[11px] text-ink-secondary">
+                          Stat Otoritatif:{" "}
+                          <span className="font-semibold text-gold-bright">
+                            {previewToHit >= 0 ? "+" : ""}
+                            {previewToHit} To Hit
+                          </span>{" "}
+                          · Damage{" "}
+                          <span className="font-semibold text-parchment">
+                            {previewDamage}
+                          </span>
+                        </p>
+                      </div>
+                    );
+                  })()
+                )}
+
+                <DialogFooter className="gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setAttackAttacker(null)}
+                    className="border-border bg-surface"
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={isPending || !attackTargetId}
+                    className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                  >
+                    {isPending ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Swords className="size-4" />
+                    )}
+                    Lempar Serangan
+                  </Button>
+                </DialogFooter>
+              </form>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Combatant Modal (Full CRUD: Name, HP, AC, Initiative, Token Image, Size, Notes) */}
+      <Dialog
+        open={Boolean(editingComb)}
+        onOpenChange={(open) => !open && setEditingComb(null)}
+      >
+        <DialogContent className="max-h-[90dvh] overflow-y-auto border-gold/40 bg-obsidian text-parchment sm:max-w-lg">
+          {editingComb && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="font-display text-xl text-gold-bright flex items-center gap-2">
+                  <Pencil className="size-4 text-gold" /> Edit Peserta &amp; Token
+                </DialogTitle>
+                <DialogDescription className="text-xs text-ink-secondary">
+                  Sesuaikan nama, HP, AC, Inisiatif, gambar token dari galeri aset, dan ukuran token di Battle Map.
+                </DialogDescription>
+              </DialogHeader>
+
+              <form onSubmit={handleSaveCombatantEdit} className="space-y-3.5">
+                <div className="space-y-1">
+                  <Label htmlFor="ec-name" className="text-xs">
+                    Nama Peserta *
+                  </Label>
+                  <Input
+                    id="ec-name"
+                    required
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="bg-surface border-border"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="ec-hp" className="text-[11px]">
+                      HP Saat Ini
+                    </Label>
+                    <Input
+                      id="ec-hp"
+                      type="number"
+                      min={0}
+                      value={editHpCurrent}
+                      onChange={(e) => setEditHpCurrent(Number(e.target.value) || 0)}
+                      className="bg-surface border-border font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="ec-hpmax" className="text-[11px]">
+                      HP Maks
+                    </Label>
+                    <Input
+                      id="ec-hpmax"
+                      type="number"
+                      min={1}
+                      value={editHpMax}
+                      onChange={(e) => setEditHpMax(Number(e.target.value) || 1)}
+                      className="bg-surface border-border font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="ec-ac" className="text-[11px]">
+                      Armor Class (AC)
+                    </Label>
+                    <Input
+                      id="ec-ac"
+                      type="number"
+                      min={1}
+                      max={40}
+                      value={editAc}
+                      onChange={(e) => setEditAc(Number(e.target.value) || 10)}
+                      className="bg-surface border-border font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="ec-init" className="text-[11px]">
+                      Inisiatif
+                    </Label>
+                    <Input
+                      id="ec-init"
+                      type="number"
+                      value={editInit}
+                      onChange={(e) => setEditInit(Number(e.target.value) || 0)}
+                      className="bg-surface border-border font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Ukuran Token di Battle Map</Label>
+                    <FantasySelect
+                      size="sm"
+                      value={editTokenSize}
+                      onValueChange={(v) =>
+                        setEditTokenSize(
+                          v as "small" | "medium" | "large" | "huge",
+                        )
+                      }
+                      options={[
+                        { value: "small", label: "Kecil (Small)" },
+                        { value: "medium", label: "Sedang (Medium)" },
+                        { value: "large", label: "Besar (Large / Mini-Boss)" },
+                        { value: "huge", label: "Raksasa (Huge / Boss)" },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-xs">Gambar Token (Aset public/ / Upload)</Label>
+                    <StoryAssetPicker
+                      kind="monster"
+                      value={editTokenImage}
+                      onChange={setEditTokenImage}
+                      userId={data.userId}
+                      compact
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="ec-notes" className="text-xs">
+                    Catatan DM / Aksi Khusus
+                  </Label>
+                  <Textarea
+                    id="ec-notes"
+                    rows={2}
+                    value={editNotes}
+                    onChange={(e) => setEditNotes(e.target.value)}
+                    placeholder="Multiattack, kelemahan, atau taktik khusus…"
+                    className="bg-surface border-border text-xs"
+                  />
+                </div>
+
+                <DialogFooter className="gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setEditingComb(null)}
+                    className="border-border bg-surface"
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={isPending}
+                    className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                  >
+                    {isPending && <Loader2 className="size-4 animate-spin" />}
+                    Simpan Perubahan
+                  </Button>
+                </DialogFooter>
+              </form>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {data.isDm && activeEncounter && (
+        <CombatRewardsDialog
+          open={rewardsDialogOpen}
+          onOpenChange={setRewardsDialogOpen}
+          encounter={activeEncounter}
+          partyCharacters={data.partyCharacters}
+          monsters={data.monsters}
+        />
+      )}
+
+      {data.isDm && data.activeCampaignId && (
+        <DmSkillCheckDialog
+          open={skillCheckOpen}
+          onOpenChange={setSkillCheckOpen}
+          campaignId={data.activeCampaignId}
+          rulesetId={data.activeCampaignRulesetId}
+          targetMode={skillCheckMode}
+          targetMember={skillCheckTarget}
+        />
+      )}
+    </div>
+  );
+}

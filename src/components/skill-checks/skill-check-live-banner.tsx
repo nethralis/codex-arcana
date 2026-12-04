@@ -1,0 +1,366 @@
+"use client";
+
+import { useCallback, useMemo, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import {
+  CheckCircle2,
+  Dices,
+  Loader2,
+  Lock,
+  Sparkles,
+  X,
+  XCircle,
+} from "lucide-react";
+import { toast } from "sonner";
+import type { SkillCheckRequestView } from "@/lib/data/skill-checks-data";
+import { formatCheckWithModifier } from "@/game/skills/check-engine";
+import { resolveSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions";
+import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { InfoTip } from "@/components/ui/help-tooltip";
+import { cn } from "@/lib/utils";
+
+interface SkillCheckLiveBannerProps {
+  campaignId: string | null;
+  currentUserId: string;
+  isDm: boolean;
+  requests: SkillCheckRequestView[];
+}
+
+export function SkillCheckLiveBanner({
+  campaignId,
+  currentUserId,
+  isDm,
+  requests,
+}: SkillCheckLiveBannerProps) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [rollingId, setRollingId] = useState<string | null>(null);
+  const [dismissedResultIds, setDismissedResultIds] = useState<string[]>([]);
+
+  // Live override fetched directly from `/api/campaign-live` on Realtime push (<500ms)
+  const [liveOverride, setLiveOverride] = useState<{
+    campaignId: string;
+    requests: SkillCheckRequestView[];
+    propSig: string;
+  } | null>(null);
+
+  const propSig = useMemo(
+    () => requests.map((r) => `${r.id}:${r.status}:${r.roll_total ?? ""}`).join("|"),
+    [requests],
+  );
+
+  const fetchSeqRef = useRef(0);
+
+  const fetchLiveRequests = useCallback(async () => {
+    if (!campaignId) return;
+    const seq = ++fetchSeqRef.current;
+    try {
+      const res = await fetch(
+        `/api/campaign-live?campaignId=${encodeURIComponent(campaignId)}`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        ok?: boolean;
+        skillCheckRequests?: SkillCheckRequestView[];
+      };
+      if (seq !== fetchSeqRef.current) return;
+      if (json.ok && Array.isArray(json.skillCheckRequests)) {
+        setLiveOverride({
+          campaignId,
+          requests: json.skillCheckRequests,
+          propSig,
+        });
+      }
+    } catch {
+      // Fall back quietly to server props
+    }
+  }, [campaignId, propSig]);
+
+  // Use liveOverride when it matches current campaign & props haven't superseded it
+  const effectiveRequests = useMemo(() => {
+    if (
+      liveOverride &&
+      liveOverride.campaignId === campaignId &&
+      liveOverride.propSig === propSig
+    ) {
+      return liveOverride.requests;
+    }
+    return requests;
+  }, [liveOverride, campaignId, propSig, requests]);
+
+  // Live Supabase Realtime subscription (Broadcast + Postgres Changes)
+  const realtimeStatus = useCampaignRealtime({
+    campaignId,
+    tables: ["skill_check_requests"],
+    events: ["skill_check", "campaign"],
+    debounceMs: 60,
+    onUpdate: () => {
+      void fetchLiveRequests();
+    },
+    refreshRouter: true,
+  });
+
+  const pendingForMe = useMemo(
+    () =>
+      effectiveRequests.filter(
+        (r) => r.status === "pending" && r.target_user_id === currentUserId,
+      ),
+    [effectiveRequests, currentUserId],
+  );
+
+  // Show the most recent completed check across the party (if not dismissed)
+  const latestCompleted = useMemo(() => {
+    const completed = effectiveRequests.filter(
+      (r) =>
+        r.status === "completed" &&
+        r.roll_total !== null &&
+        !dismissedResultIds.includes(r.id),
+    );
+    return completed[0] ?? null;
+  }, [effectiveRequests, dismissedResultIds]);
+
+  if (!campaignId) return null;
+  if (pendingForMe.length === 0 && !latestCompleted) return null;
+
+  function handleRollNow(req: SkillCheckRequestView) {
+    if (rollingId) return;
+    setRollingId(req.id);
+
+    startTransition(async () => {
+      try {
+        const res = await resolveSkillCheckRequestAction({
+          requestId: req.id,
+        });
+        if (!res.ok || !res.data) {
+          toast.error(res.error ?? "Gagal melempar dadu cek skill.");
+          return;
+        }
+        const d = res.data;
+
+        // Trigger dramatic center-screen d20 roll overlay with exact server result
+        useDiceOverlayStore.getState().triggerRoll({
+          title: d.label,
+          subtitle: d.characterName
+            ? `${d.characterName}${
+                req.roll_mode !== "normal"
+                  ? ` · ${req.roll_mode === "advantage" ? "Advantage" : "Disadvantage"}`
+                  : ""
+              }`
+            : undefined,
+          naturalD20: d.naturalD20,
+          mode:
+            req.roll_mode === "advantage" || req.roll_mode === "disadvantage"
+              ? req.roll_mode
+              : "normal",
+          modifier: d.modifier,
+          total: d.rollTotal,
+          breakdown: d.rollBreakdown,
+          outcomeLabel:
+            d.isSuccess === true
+              ? "BERHASIL!"
+              : d.isSuccess === false
+                ? "GAGAL"
+                : "LEMPARAN SELESAI",
+          outcomeTone: d.isNat20
+            ? "crit"
+            : d.isNat1
+              ? "fumble"
+              : d.isSuccess === true
+                ? "success"
+                : d.isSuccess === false
+                  ? "fail"
+                  : "neutral",
+          extraLine:
+            !d.hideDc && d.dc !== null
+              ? `Target DC ${d.dc}`
+              : d.hideDc
+                ? "DC Rahasia (DM)"
+                : undefined,
+        });
+
+        if (d.isSuccess === true) {
+          toast.success(
+            `${d.label}: ${d.rollTotal} (${d.rollBreakdown}) — BERHASIL!`,
+          );
+        } else if (d.isSuccess === false) {
+          toast.error(
+            `${d.label}: ${d.rollTotal} (${d.rollBreakdown}) — GAGAL`,
+          );
+        } else {
+          toast.success(`${d.label}: ${d.rollTotal} (${d.rollBreakdown})`);
+        }
+        void fetchLiveRequests();
+        router.refresh();
+      } finally {
+        setRollingId(null);
+      }
+    });
+  }
+
+  return (
+    <div className="space-y-2.5 overflow-x-hidden border-b border-gold/25 bg-abyss/90 px-3 py-3 sm:px-6 lg:px-8">
+      {/* Golden Mobile-Friendly Pending Skill Check Prompts for Target Player */}
+      {pendingForMe.map((req) => {
+        const isRollingThis = isPending && rollingId === req.id;
+
+        return (
+          <div
+            key={req.id}
+            role="alert"
+            className="mx-auto w-full max-w-6xl max-w-full overflow-hidden rounded-md border-2 border-gold bg-gradient-to-r from-[#2c2211] via-[#1c1a15] to-[#12161d] p-3 sm:p-4 shadow-[0_8px_30px_-12px_rgba(198,167,107,0.75)]"
+          >
+            <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  <Badge className="bg-gold text-abyss font-bold text-[10px] uppercase tracking-wider max-w-full">
+                    <Sparkles className="mr-1 size-3 shrink-0" />
+                    <span className="truncate">Izin Cek Skill dari DM</span>
+                  </Badge>
+                  {realtimeStatus === "live" && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300">
+                      <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      Live
+                    </span>
+                  )}
+                  {req.roll_mode === "advantage" && (
+                    <Badge className="bg-emerald-rpg/30 border border-emerald-400/60 text-emerald-200 text-[10px] uppercase">
+                      Advantage (DM)
+                    </Badge>
+                  )}
+                  {req.roll_mode === "disadvantage" && (
+                    <Badge className="bg-crimson-rpg/30 border border-crimson-soft/60 text-red-200 text-[10px] uppercase">
+                      Disadvantage (DM)
+                    </Badge>
+                  )}
+                  {req.dc !== null ? (
+                    <Badge
+                      variant="outline"
+                      className="border-gold/50 bg-gold/10 font-mono text-[10px] text-gold-bright"
+                    >
+                      DC {req.dc}
+                    </Badge>
+                  ) : req.hide_dc ? (
+                    <Badge
+                      variant="outline"
+                      className="border-border bg-obsidian text-[10px] text-ink-muted"
+                    >
+                      <Lock className="mr-1 size-2.5" /> DC Rahasia
+                    </Badge>
+                  ) : null}
+                </div>
+
+                <p className="font-display text-base sm:text-lg font-bold text-gold-bright break-words">
+                  {formatCheckWithModifier(req.label, req.computedModifier)}
+                </p>
+                <p className="text-xs text-ink-secondary break-words">
+                  Diminta oleh{" "}
+                  <span className="font-medium text-parchment">
+                    {req.requesterName}
+                  </span>
+                  {req.characterName ? (
+                    <>
+                      {" "}
+                      untuk{" "}
+                      <span className="font-medium text-parchment">
+                        {req.characterName}
+                      </span>
+                    </>
+                  ) : null}
+                  {" · "}1× lemparan terkunci otomatis setelah selesai.
+                </p>
+              </div>
+
+              <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:shrink-0">
+                <div className="shrink-0">
+                  <InfoTip
+                    title="Cek Skill dari DM"
+                    content="DM meminta karaktermu melempar 1d20 + bonus karakter secara otomatis di server. Mode Normal / Advantage / Disadvantage ditentukan langsung oleh DM."
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isPending}
+                  onClick={() => handleRollNow(req)}
+                  className="min-w-0 flex-1 max-w-full overflow-hidden sm:flex-initial bg-gold text-abyss font-bold hover:bg-gold-bright shadow-md"
+                >
+                  {isRollingThis ? (
+                    <>
+                      <Loader2 className="size-4 shrink-0 animate-spin" />
+                      <span className="truncate">Mengocok Dadu…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Dices className="size-4 shrink-0" />
+                      <span className="truncate">Lempar Dadu Sekarang</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+
+      {/* Live Completed Skill Check Result Strip (DM & Party) */}
+      {latestCompleted && (
+        <div
+          className={cn(
+            "mx-auto w-full max-w-6xl max-w-full overflow-hidden relative flex flex-wrap items-center justify-between gap-2 rounded-md border px-3.5 py-2.5 text-xs",
+            latestCompleted.is_success === true
+              ? "border-emerald-rpg/60 bg-emerald-950/35 text-parchment"
+              : latestCompleted.is_success === false
+                ? "border-crimson-rpg/60 bg-crimson-rpg/15 text-parchment"
+                : "border-gold/40 bg-obsidian text-parchment",
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-2 pr-6 min-w-0">
+            {latestCompleted.is_success === true ? (
+              <Badge className="bg-emerald-rpg text-parchment font-bold text-[10px] uppercase">
+                <CheckCircle2 className="mr-1 size-3" /> Berhasil
+              </Badge>
+            ) : latestCompleted.is_success === false ? (
+              <Badge className="bg-crimson-rpg text-parchment font-bold text-[10px] uppercase">
+                <XCircle className="mr-1 size-3" /> Gagal
+              </Badge>
+            ) : (
+              <Badge className="bg-gold/20 text-gold-bright border border-gold/40 text-[10px] uppercase">
+                <Dices className="mr-1 size-3" /> Hasil Cek
+              </Badge>
+            )}
+
+            <span className="font-semibold text-gold-bright">
+              {latestCompleted.characterName ?? latestCompleted.targetPlayerName}
+            </span>
+            <span className="text-ink-secondary">
+              — {latestCompleted.label}:
+            </span>
+            <span className="font-mono font-bold text-parchment">
+              {latestCompleted.roll_breakdown ?? latestCompleted.roll_total}
+            </span>
+            {(isDm || !latestCompleted.hide_dc) && latestCompleted.dc !== null && (
+              <span className="font-mono text-[11px] text-gold">
+                (vs DC {latestCompleted.dc})
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            aria-label="Tutup hasil cek skill"
+            onClick={() =>
+              setDismissedResultIds((prev) => [...prev, latestCompleted.id])
+            }
+            className="absolute top-2 right-2 rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

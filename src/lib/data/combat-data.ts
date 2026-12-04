@@ -1,0 +1,301 @@
+import "server-only";
+import { requireAppShellData } from "./app-data";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  computeAuthoritativePlayerAttack,
+  sortCombatantsByInitiative,
+} from "@/game/combat/engine";
+import type {
+  CharacterRow,
+  EncounterCombatantRow,
+  EncounterRow,
+  ItemCategory,
+  MonsterRow,
+} from "@/types/database";
+import type { SkillCheckRequestView } from "./skill-checks-data";
+
+export interface EncounterWithCombatants extends EncounterRow {
+  combatants: EncounterCombatantRow[];
+}
+
+export interface PartyCombatWeapon {
+  id: string;
+  name: string;
+  equipped: boolean;
+  toHitBonus: number;
+  damageDice: string;
+  damageType: string;
+}
+
+export interface PartyCombatCharacter {
+  id: string;
+  owner_id: string;
+  name: string;
+  level: number;
+  class_name: string | null;
+  species_slug: string | null;
+  class_slug: string | null;
+  portrait_path: string | null;
+  appearance_config: CharacterRow["appearance_config"];
+  armor_class: number;
+  hit_points_max: number;
+  hit_points_current: number;
+  speed: number;
+  dexScore: number;
+  weapons: PartyCombatWeapon[];
+  unarmedAttack: {
+    weaponName: string;
+    attackBonus: number;
+    damageDice: string;
+  };
+}
+
+export interface CombatAttackLogEntry {
+  id: number;
+  entity_id: string | null;
+  summary: string;
+  created_at: string;
+}
+
+export interface MonsterCompendiumData {
+  monsters: MonsterRow[];
+  activeCampaignId: string | null;
+  isDm: boolean;
+  encounters: Pick<EncounterRow, "id" | "name" | "status">[];
+}
+
+export async function getMonsterCompendiumData(): Promise<MonsterCompendiumData> {
+  const shell = await requireAppShellData();
+  const supabase = await createServerSupabaseClient();
+  const activeCamp = shell.activeCampaign;
+  const isDm = activeCamp?.myRole === "dm";
+
+  const [monstersRes, encountersRes] = await Promise.all([
+    supabase
+      .from("monsters")
+      .select("*")
+      .order("challenge_rating", { ascending: true })
+      .order("name", { ascending: true }),
+    activeCamp && isDm
+      ? supabase
+          .from("encounters")
+          .select("id, name, status")
+          .eq("campaign_id", activeCamp.id)
+          .order("updated_at", { ascending: false })
+      : Promise.resolve({ data: [] }),
+  ]);
+
+  return {
+    monsters: monstersRes.data ?? [],
+    activeCampaignId: activeCamp?.id ?? null,
+    isDm,
+    encounters: encountersRes.data ?? [],
+  };
+}
+
+export interface CombatWorkspaceData {
+  userId: string;
+  activeCampaignId: string | null;
+  activeCampaignName: string | null;
+  activeCampaignRulesetId: string;
+  activeCampaignWorldMapPath: string | null;
+  isDm: boolean;
+  ownedCharacterIds: string[];
+  partyCharacters: PartyCombatCharacter[];
+  monsters: MonsterRow[];
+  encounters: EncounterWithCombatants[];
+  combatLogs: CombatAttackLogEntry[];
+  skillCheckRequests: SkillCheckRequestView[];
+}
+
+export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
+  const shell = await requireAppShellData();
+  const supabase = await createServerSupabaseClient();
+  const activeCamp = shell.activeCampaign;
+
+  const { data: monsters } = await supabase
+    .from("monsters")
+    .select("*")
+    .order("challenge_rating", { ascending: true })
+    .order("name", { ascending: true });
+
+  if (!activeCamp) {
+    return {
+      userId: shell.profile.id,
+      activeCampaignId: null,
+      activeCampaignName: null,
+      activeCampaignRulesetId: shell.profile.preferred_ruleset_id,
+      activeCampaignWorldMapPath: null,
+      isDm: false,
+      ownedCharacterIds: [],
+      partyCharacters: [],
+      monsters: monsters ?? [],
+      encounters: [],
+      combatLogs: [],
+      skillCheckRequests: [],
+    };
+  }
+
+  const [encRes, partyCharsRes, logsRes] = await Promise.all([
+    supabase
+      .from("encounters")
+      .select("*")
+      .eq("campaign_id", activeCamp.id)
+      .order("updated_at", { ascending: false }),
+    supabase
+      .from("characters")
+      .select(
+        "id, owner_id, name, level, class_name, species_slug, class_slug, portrait_path, appearance_config, armor_class, hit_points_max, hit_points_current, speed",
+      )
+      .eq("campaign_id", activeCamp.id)
+      .order("name"),
+    supabase
+      .from("activity_log")
+      .select("id, entity_id, summary, created_at")
+      .eq("campaign_id", activeCamp.id)
+      .eq("verb", "combat.attack")
+      .order("created_at", { ascending: false })
+      .limit(12),
+  ]);
+
+  const rawEncounters = encRes.data ?? [];
+  const rawParty = partyCharsRes.data ?? [];
+
+  const [combatantsRes, abilRes, weaponsRes] = await Promise.all([
+    rawEncounters.length > 0
+      ? supabase
+          .from("encounter_combatants")
+          .select("*")
+          .in(
+            "encounter_id",
+            rawEncounters.map((e) => e.id),
+          )
+      : Promise.resolve({ data: [] as EncounterCombatantRow[] }),
+    rawParty.length > 0
+      ? supabase
+          .from("character_abilities")
+          .select("character_id, str, dex")
+          .in(
+            "character_id",
+            rawParty.map((c) => c.id),
+          )
+      : Promise.resolve({
+          data: [] as { character_id: string; str: number; dex: number }[],
+        }),
+    rawParty.length > 0
+      ? supabase
+          .from("character_inventory")
+          .select(
+            "id, character_id, name, category, equipped, damage_dice, damage_type, weapon_finesse, weapon_ranged, magic_bonus",
+          )
+          .in(
+            "character_id",
+            rawParty.map((c) => c.id),
+          )
+          .eq("category", "weapon")
+      : Promise.resolve({
+          data: [] as {
+            id: string;
+            character_id: string;
+            name: string;
+            category: ItemCategory;
+            equipped: boolean;
+            damage_dice: string | null;
+            damage_type: string | null;
+            weapon_finesse: boolean;
+            weapon_ranged: boolean;
+            magic_bonus: number;
+          }[],
+        }),
+  ]);
+
+  const abilMap = new Map(
+    (abilRes.data ?? []).map((a) => [a.character_id, { str: a.str, dex: a.dex }]),
+  );
+  const weaponsByChar = new Map<string, NonNullable<typeof weaponsRes.data>>();
+  for (const w of weaponsRes.data ?? []) {
+    const arr = weaponsByChar.get(w.character_id) ?? [];
+    arr.push(w);
+    weaponsByChar.set(w.character_id, arr);
+  }
+
+  const partyCharacters: PartyCombatCharacter[] = rawParty.map((c) => {
+    const scores = abilMap.get(c.id) ?? { str: 10, dex: 10 };
+    const charWeapons: PartyCombatWeapon[] = (weaponsByChar.get(c.id) ?? [])
+      .filter((w) => Boolean(w.damage_dice && w.damage_dice.trim().length > 0))
+      .map((w) => {
+        const computed = computeAuthoritativePlayerAttack({
+          level: c.level,
+          classSlug: c.class_slug,
+          abilities: scores,
+          weapon: {
+            name: w.name,
+            damageDice: w.damage_dice!,
+            damageType: w.damage_type ?? "slashing",
+            finesse: w.weapon_finesse,
+            ranged: w.weapon_ranged,
+            magicBonus: w.magic_bonus,
+          },
+        });
+        return {
+          id: w.id,
+          name: w.name,
+          equipped: w.equipped,
+          toHitBonus: computed.attackBonus,
+          damageDice: computed.damageDice,
+          damageType: w.damage_type ?? "slashing",
+        };
+      });
+
+    const unarmedAttack = computeAuthoritativePlayerAttack({
+      level: c.level,
+      classSlug: c.class_slug,
+      abilities: scores,
+      weapon: null,
+    });
+
+    return {
+      ...c,
+      dexScore: scores.dex,
+      weapons: charWeapons,
+      unarmedAttack,
+    };
+  });
+
+  const combByEnc = new Map<string, EncounterCombatantRow[]>();
+  for (const row of combatantsRes.data ?? []) {
+    const list = combByEnc.get(row.encounter_id) ?? [];
+    list.push(row);
+    combByEnc.set(row.encounter_id, list);
+  }
+
+  const encounters: EncounterWithCombatants[] = rawEncounters.map((enc) => {
+    const sorted = sortCombatantsByInitiative(
+      (combByEnc.get(enc.id) ?? []).map((c) => ({
+        ...c,
+        dexTiebreaker: c.dex_tiebreaker,
+      })),
+    );
+    return {
+      ...enc,
+      combatants: sorted,
+    };
+  });
+
+  return {
+    userId: shell.profile.id,
+    activeCampaignId: activeCamp.id,
+    activeCampaignName: activeCamp.name,
+    activeCampaignRulesetId: activeCamp.ruleset_id,
+    activeCampaignWorldMapPath: activeCamp.world_map_path ?? null,
+    isDm: activeCamp.myRole === "dm",
+    ownedCharacterIds: partyCharacters
+      .filter((c) => c.owner_id === shell.profile.id)
+      .map((c) => c.id),
+    partyCharacters,
+    monsters: monsters ?? [],
+    encounters,
+    combatLogs: logsRes.data ?? [],
+    skillCheckRequests: shell.skillCheckRequests,
+  };
+}

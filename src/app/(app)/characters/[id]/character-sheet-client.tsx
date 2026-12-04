@@ -1,0 +1,1354 @@
+"use client";
+
+import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  ArrowLeft,
+  ChevronDown,
+  Dices,
+  Download,
+  Eye,
+  Heart,
+  Loader2,
+  Moon,
+  Pencil,
+  Printer,
+  Shield,
+  Skull,
+  Sparkles,
+  Swords,
+  Trash2,
+} from "lucide-react";
+import { toast } from "sonner";
+import type { FullCharacterSheetData } from "@/lib/data/character-data";
+import {
+  adjustCharacterHpAction,
+  deleteCharacterAction,
+  levelUpCharacterAction,
+  longRestCharacterAction,
+  setCharacterSkillProficiencyAction,
+  setCharacterTempHpAction,
+  updateCharacterAbilitiesAction,
+  updateCharacterProgressionAction,
+  updateConditionsAndDeathSavesAction,
+} from "../actions";
+import {
+  ABILITIES,
+  ABILITY_NAMES,
+  getRuleset,
+  isRulesetId,
+} from "@/game/rulesets";
+import {
+  abilityModifier,
+  formatModifier,
+  proficiencyBonus,
+  xpForNextLevel,
+} from "@/game/rules/core";
+import {
+  DND_CONDITIONS,
+  calculateWeaponAttack,
+  computeLevelUpPreview,
+  initiativeModifier,
+  passivePerception,
+  savingThrowModifier,
+  skillModifier,
+  type AbilityScores,
+  type SkillProficiencyLevel,
+  type SpellcasterProgression,
+} from "@/game/character/calculations";
+import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { useUiStore } from "@/stores/ui-store";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { ActionTooltip, InfoTip } from "@/components/ui/help-tooltip";
+import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
+import { CharacterAvatar } from "@/components/characters/character-avatar";
+import { downloadCharacterCardPng } from "@/components/characters/character-card-exporter";
+import { InventoryTab } from "./inventory-tab";
+import { SpellbookTab } from "./spellbook-tab";
+import { FeaturesNotesTab } from "./features-notes-tab";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/components/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+
+export function CharacterSheetClient({
+  sheet,
+}: {
+  sheet: FullCharacterSheetData;
+}) {
+  const router = useRouter();
+  const openDiceDrawer = useUiStore((s) => s.openDiceDrawer);
+  const [isPending, startTransition] = useTransition();
+
+  const {
+    character,
+    isOwner,
+    isCampaignDm,
+    abilities,
+    skills,
+    features,
+    inventory,
+    spells,
+  } = sheet;
+
+  // Live 2-way Realtime sync with Combat HP, Short/Long Rest, & Post-Combat Rewards
+  useCampaignRealtime({
+    campaignId: character.campaign_id,
+    tables: ["characters"],
+    events: ["character", "rest", "combat", "campaign"],
+    debounceMs: 80,
+  });
+
+  const [levelUpOpen, setLevelUpOpen] = useState(false);
+
+  const rulesetId = isRulesetId(character.ruleset_id)
+    ? character.ruleset_id
+    : "dnd5e-2024";
+  const ruleset = getRuleset(rulesetId);
+
+  // Interactive controls state
+  const [hpInput, setHpInput] = useState<string>("5");
+  const [tempHpInput, setTempHpInput] = useState<string>(
+    String(character.hit_points_temp),
+  );
+  const [editLevelOpen, setEditLevelOpen] = useState(false);
+  const [isExportingPng, setIsExportingPng] = useState(false);
+  const [lvlVal, setLvlVal] = useState(character.level);
+  const [xpVal, setXpVal] = useState(character.experience_points);
+  const [hdUsedVal, setHdUsedVal] = useState(character.hit_dice_used);
+
+  const [editAbilitiesOpen, setEditAbilitiesOpen] = useState(false);
+  const [draftAbilities, setDraftAbilities] = useState<AbilityScores>({
+    str: abilities.str,
+    dex: abilities.dex,
+    con: abilities.con,
+    int: abilities.int,
+    wis: abilities.wis,
+    cha: abilities.cha,
+  });
+
+  const skillMap = useMemo(
+    () => new Map(skills.map((s) => [s.skill_key, s.proficiency])),
+    [skills],
+  );
+
+  const percProf = (skillMap.get("perception") ?? "none") as SkillProficiencyLevel;
+  const passPerc = passivePerception(abilities.wis, character.level, percProf);
+  const initMod = initiativeModifier(abilities.dex);
+  const profBonus = proficiencyBonus(character.level);
+  const nextXp = xpForNextLevel(character.level, rulesetId);
+
+  const levelUpPreview = useMemo(
+    () =>
+      computeLevelUpPreview({
+        level: character.level,
+        experiencePoints: character.experience_points,
+        hitDie: character.hit_die,
+        hitPointsCurrent: character.hit_points_current,
+        hitPointsMax: character.hit_points_max,
+        conScore: abilities.con,
+        spellcasterProgression:
+          character.spellcaster_progression as SpellcasterProgression,
+        currentSpellSlots: character.spell_slots,
+        rulesetId,
+      }),
+    [
+      character.level,
+      character.experience_points,
+      character.hit_die,
+      character.hit_points_current,
+      character.hit_points_max,
+      abilities.con,
+      character.spellcaster_progression,
+      character.spell_slots,
+      rulesetId,
+    ],
+  );
+
+  const canTriggerLevelUp = Boolean(
+    levelUpPreview &&
+      ((isOwner && levelUpPreview.canLevelUpByXp) || isCampaignDm),
+  );
+
+  function handleConfirmLevelUp() {
+    if (!levelUpPreview) return;
+    startTransition(async () => {
+      const res = await levelUpCharacterAction({
+        characterId: character.id,
+        milestone: !levelUpPreview.canLevelUpByXp && isCampaignDm,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal menaikkan level karakter.");
+        return;
+      }
+      setLevelUpOpen(false);
+      toast.success(
+        `🎉 Selamat! ${res.data.characterName} naik ke Level ${res.data.newLevel} (+${res.data.hpGain} HP Max → ${res.data.newMaxHp} HP)!`,
+        { duration: 5000 },
+      );
+      router.refresh();
+    });
+  }
+
+  const hpPct = Math.max(
+    0,
+    Math.min(
+      100,
+      Math.round((character.hit_points_current / character.hit_points_max) * 100),
+    ),
+  );
+
+  // Compute Attacks from equipped weapons + unarmed strike
+  const computedAttacks = useMemo(() => {
+    const equippedWeapons = inventory
+      .filter((item) => item.equipped && item.damage_dice)
+      .map((item) =>
+        calculateWeaponAttack(
+          {
+            name: item.name,
+            damageDice: item.damage_dice!,
+            damageType: item.damage_type ?? "slashing",
+            finesse: item.weapon_finesse,
+            ranged: item.weapon_ranged,
+            magicBonus: item.magic_bonus,
+          },
+          abilities,
+          character.level,
+        ),
+      );
+
+    const unarmed = calculateWeaponAttack(
+      {
+        name: "Unarmed Strike",
+        damageDice: character.class_slug === "monk" ? "1d6" : "1",
+        damageType: "bludgeoning",
+        finesse: character.class_slug === "monk",
+      },
+      abilities,
+      character.level,
+    );
+
+    return [...equippedWeapons, unarmed];
+  }, [inventory, abilities, character.level, character.class_slug]);
+
+  function rollCheck(mod: number) {
+    openDiceDrawer(mod >= 0 ? `1d20+${mod}` : `1d20${mod}`);
+  }
+
+  function handleHpDelta(sign: 1 | -1) {
+    const amount = Math.max(1, Number(hpInput) || 0) * sign;
+    startTransition(async () => {
+      const res = await adjustCharacterHpAction(character.id, amount);
+      if (!res.ok) toast.error(res.error ?? "Failed to update HP");
+      else router.refresh();
+    });
+  }
+
+  function handleSaveTempHp() {
+    startTransition(async () => {
+      const res = await setCharacterTempHpAction(
+        character.id,
+        Number(tempHpInput) || 0,
+      );
+      if (res.ok) {
+        toast.success("Temporary HP updated");
+        router.refresh();
+      }
+    });
+  }
+
+  function handleLongRest() {
+    startTransition(async () => {
+      const res = await longRestCharacterAction(character.id);
+      if (res.ok) {
+        toast.success("Long Rest complete — HP and Spell Slots restored");
+        router.refresh();
+      } else {
+        toast.error(res.error ?? "Long Rest failed");
+      }
+    });
+  }
+
+  function cycleSkillProficiency(skillKey: string) {
+    if (!isOwner) return;
+    const current = (skillMap.get(skillKey) ?? "none") as SkillProficiencyLevel;
+    const next: SkillProficiencyLevel =
+      current === "none"
+        ? "proficient"
+        : current === "proficient"
+          ? "expertise"
+          : "none";
+    startTransition(async () => {
+      const res = await setCharacterSkillProficiencyAction(
+        character.id,
+        skillKey,
+        next,
+      );
+      if (!res.ok) toast.error(res.error ?? "Could not update skill");
+      else router.refresh();
+    });
+  }
+
+  function toggleCondition(cond: string) {
+    if (!isOwner) return;
+    const active = character.active_conditions;
+    const next = active.includes(cond)
+      ? active.filter((c) => c !== cond)
+      : [...active, cond];
+    startTransition(async () => {
+      const res = await updateConditionsAndDeathSavesAction(character.id, {
+        conditions: next,
+        deathSaveSuccesses: character.death_save_successes,
+        deathSaveFailures: character.death_save_failures,
+      });
+      if (!res.ok) toast.error(res.error ?? "Failed to update condition");
+      else router.refresh();
+    });
+  }
+
+  function updateDeathSave(kind: "success" | "failure", count: number) {
+    if (!isOwner) return;
+    startTransition(async () => {
+      const res = await updateConditionsAndDeathSavesAction(character.id, {
+        conditions: character.active_conditions,
+        deathSaveSuccesses:
+          kind === "success" ? count : character.death_save_successes,
+        deathSaveFailures:
+          kind === "failure" ? count : character.death_save_failures,
+      });
+      if (!res.ok) toast.error(res.error ?? "Failed to update death saves");
+      else router.refresh();
+    });
+  }
+
+  function handleSaveProgression(e: React.FormEvent) {
+    e.preventDefault();
+    startTransition(async () => {
+      const res = await updateCharacterProgressionAction(character.id, {
+        level: Number(lvlVal),
+        experiencePoints: Number(xpVal),
+        hitDiceUsed: Number(hdUsedVal),
+      });
+      if (res.ok) {
+        toast.success("Level & XP updated");
+        setEditLevelOpen(false);
+        router.refresh();
+      } else {
+        toast.error(res.error ?? "Update failed");
+      }
+    });
+  }
+
+  function handleSaveAbilities(e: React.FormEvent) {
+    e.preventDefault();
+    startTransition(async () => {
+      const res = await updateCharacterAbilitiesAction(
+        character.id,
+        draftAbilities,
+      );
+      if (res.ok) {
+        toast.success("Ability scores updated");
+        setEditAbilitiesOpen(false);
+        router.refresh();
+      } else {
+        toast.error(res.error ?? "Update failed");
+      }
+    });
+  }
+
+  function handleDeleteCharacter() {
+    if (!window.confirm(`Hapus permanen ${character.name}?`)) return;
+    startTransition(async () => {
+      const res = await deleteCharacterAction(character.id);
+      if (res.ok) {
+        toast.success("Karakter dihapus");
+        router.push("/characters");
+      } else {
+        toast.error(res.error ?? "Gagal menghapus karakter");
+      }
+    });
+  }
+
+  async function handleDownloadPngCard() {
+    setIsExportingPng(true);
+    try {
+      await downloadCharacterCardPng({
+        name: character.name,
+        level: character.level,
+        speciesName: character.species_name,
+        speciesSlug: character.species_slug,
+        className: character.class_name,
+        classSlug: character.class_slug,
+        subclassName: character.subclass_name,
+        backgroundName: character.background_name,
+        alignment: character.alignment,
+        genderPresentation: character.gender_presentation,
+        portraitPath: character.portrait_path,
+        appearanceConfig: character.appearance_config,
+        armorClass: character.armor_class,
+        hpCurrent: character.hit_points_current,
+        hpMax: character.hit_points_max,
+        speed: character.speed,
+        abilities,
+        proficientSkills: ruleset.skills
+          .filter((sk) => (skillMap.get(sk.key) ?? "none") !== "none")
+          .map((sk) => {
+            const prof = (skillMap.get(sk.key) ?? "none") as SkillProficiencyLevel;
+            const mod = skillModifier(
+              abilities[sk.ability],
+              character.level,
+              prof,
+            );
+            return `${sk.name} (${formatModifier(mod)})`;
+          }),
+        languages: character.languages,
+        equipmentNames: inventory.map((i) =>
+          i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name,
+        ),
+        spellNames: spells.map((sp) => sp.spell.name),
+      });
+      toast.success("Kartu karakter PNG berhasil diunduh!");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Gagal mengunduh kartu PNG.",
+      );
+    } finally {
+      setIsExportingPng(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      {/* Shimmering Level Up Banner (XP threshold met OR DM Milestone Level Up) */}
+      {canTriggerLevelUp && levelUpPreview && (
+        <div
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 px-4 py-3 shadow-lg",
+            levelUpPreview.canLevelUpByXp
+              ? "border-gold-bright bg-gradient-to-r from-[#2e230e] via-[#1f1b13] to-[#11221a] shadow-[0_8px_30px_-10px_rgba(245,197,66,0.65)]"
+              : "border-gold/45 bg-gradient-to-r from-[#1f1a12] via-obsidian to-[#121620]",
+          )}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-full border border-gold-bright/70 bg-gold/20 text-gold-bright">
+              <Sparkles className="size-4 animate-pulse" />
+            </span>
+            <div className="min-w-0">
+              <p className="font-display text-sm sm:text-base font-bold text-gold-bright">
+                {levelUpPreview.canLevelUpByXp
+                  ? `XP Tercapai! Siap Naik ke Level ${levelUpPreview.nextLevel}`
+                  : `Milestone Level Up (Khusus DM) → Level ${levelUpPreview.nextLevel}`}
+              </p>
+              <p className="text-xs text-ink-secondary">
+                {levelUpPreview.canLevelUpByXp
+                  ? `${character.experience_points} / ${levelUpPreview.nextLevelXp} XP · Klik untuk menaikkan HP Max (+${levelUpPreview.hpGain} HP), Proficiency, & Spell Slots otomatis.`
+                  : `DM dapat memberikan kenaikan level Milestone langsung ke Level ${levelUpPreview.nextLevel} (+${levelUpPreview.hpGain} HP Max).`}
+              </p>
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => setLevelUpOpen(true)}
+            className="bg-gold text-abyss font-bold hover:bg-gold-bright shadow-md shrink-0"
+          >
+            <Sparkles className="size-4" /> Naik Level ke Lv. {levelUpPreview.nextLevel}
+          </Button>
+        </div>
+      )}
+
+      {/* Top Breadcrumb + Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Link
+          href="/characters"
+          className="inline-flex items-center gap-1.5 text-xs text-gold hover:underline"
+        >
+          <ArrowLeft className="size-3.5" /> Daftar Karakter
+        </Link>
+
+        {/* Mobile Compact Actions Dropdown */}
+        <div className="flex items-center gap-1.5 md:hidden">
+          {isOwner && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={isPending}
+              onClick={handleLongRest}
+              className="border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15"
+            >
+              <Moon className="size-3.5" /> Long Rest
+            </Button>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="border-border bg-surface text-parchment"
+              >
+                Menu <ChevronDown className="size-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-52 border-border bg-popover text-parchment"
+            >
+              <DropdownMenuItem asChild className="cursor-pointer text-gold-bright">
+                <Link href={`/characters/${character.id}/print`} className="gap-2">
+                  <Printer className="size-3.5" /> Cetak / Simpan PDF (A4)
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={isExportingPng}
+                onClick={() => void handleDownloadPngCard()}
+                className="gap-2 cursor-pointer"
+              >
+                <Download className="size-3.5 text-gold" /> Unduh Kartu PNG
+              </DropdownMenuItem>
+              {isOwner && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => setEditLevelOpen(true)}
+                    className="gap-2 cursor-pointer"
+                  >
+                    <Pencil className="size-3.5" /> Level / XP / Hit Dice
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={handleDeleteCharacter}
+                    className="gap-2 cursor-pointer text-crimson-soft focus:text-crimson-soft"
+                  >
+                    <Trash2 className="size-3.5" /> Hapus Karakter
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+
+        {/* Desktop Full Action Row with Beginner Tooltips */}
+        <div className="hidden md:flex flex-wrap items-center gap-2">
+          <ActionTooltip
+            title="Cetak Lembar Karakter A4"
+            content="Buka tampilan lembar karakter siap print (atau simpan sebagai PDF)."
+          >
+            <Button
+              asChild
+              size="xs"
+              variant="outline"
+              className="border-gold/40 bg-gold/10 text-gold-bright hover:bg-gold/20"
+            >
+              <Link href={`/characters/${character.id}/print`}>
+                <Printer className="size-3.5" /> Cetak / PDF
+              </Link>
+            </Button>
+          </ActionTooltip>
+          <ActionTooltip
+            title="Unduh Kartu Ringkas PNG"
+            content="Simpan kartu potret & stat karakter sebagai gambar PNG siap cetak atau dibagikan."
+          >
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={isExportingPng}
+              onClick={() => void handleDownloadPngCard()}
+              className="border-border bg-surface text-parchment hover:border-gold/40"
+            >
+              {isExportingPng ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Download className="size-3.5 text-gold" />
+              )}
+              Unduh Kartu PNG
+            </Button>
+          </ActionTooltip>
+
+          {isOwner && (
+            <>
+              <ActionTooltip
+                title="Istirahat Panjang (Long Rest)"
+                content="Memulihkan HP hingga penuh, mereset slot mantra, dan memulihkan setengah Hit Dice (istirahat 8 jam dalam cerita)."
+              >
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={isPending}
+                  onClick={handleLongRest}
+                  className="border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15"
+                >
+                  <Moon className="size-3.5" /> Long Rest
+                </Button>
+              </ActionTooltip>
+              <ActionTooltip content="Ubah Level, XP, atau Hit Dice karaktermu saat naik tingkat">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setEditLevelOpen(true)}
+                  className="border-border bg-surface text-parchment"
+                >
+                  <Pencil className="size-3" /> Level / XP / Hit Dice
+                </Button>
+              </ActionTooltip>
+              <ActionTooltip content="Hapus karakter ini secara permanen">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={handleDeleteCharacter}
+                  aria-label="Hapus karakter"
+                  className="text-crimson-soft hover:bg-crimson-rpg/15"
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </ActionTooltip>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Character Identity & Core Combat Stat Banner */}
+      <section className="panel-parchment-edge rounded-md p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-4">
+            <CharacterAvatar
+              config={character.appearance_config}
+              portraitUrl={character.portrait_path}
+              speciesSlug={character.species_slug}
+              classSlug={character.class_slug}
+              name={character.name}
+              size="md"
+            />
+
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-display text-2xl font-semibold text-parchment sm:text-3xl">
+                  {character.name}
+                </h1>
+                <PageHelpTooltip pageKey="characterSheet" />
+                <Badge className="bg-gold/20 text-gold-bright border border-gold/40">
+                  Level {character.level}
+                </Badge>
+              </div>
+              <p className="text-sm text-ink-secondary">
+                {character.species_name ?? "Adventurer"}{" "}
+                {character.class_name ?? ""}
+                {character.subclass_name ? ` (${character.subclass_name})` : ""}
+                {character.background_name ? ` · ${character.background_name}` : ""}
+              </p>
+              <p className="font-mono text-xs text-ink-muted">
+                XP: {character.experience_points.toLocaleString()}
+                {nextXp ? ` / ${nextXp.toLocaleString()}` : " (Max Level)"} ·{" "}
+                {ruleset.shortName}
+              </p>
+            </div>
+          </div>
+
+          {/* Core Stat Badges (2×2 on mobile so nothing overlaps, 4 cols on sm+) */}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+            <div className="rounded border border-gold/40 bg-abyss px-3 py-2 text-center">
+              <div className="flex items-center justify-center gap-1">
+                <p className="text-[10px] uppercase text-ink-muted">AC</p>
+                <InfoTip
+                  title="AC (Armor Class)"
+                  content="Pertahanan karaktermu. Serangan musuh harus menyamai atau melampaui angka AC ini agar kena."
+                />
+              </div>
+              <p className="font-mono text-xl font-bold text-gold-bright inline-flex items-center gap-1">
+                <Shield className="size-4 text-gold" /> {character.armor_class}
+              </p>
+            </div>
+
+            <ActionTooltip
+              title="Lempar Inisiatif"
+              content="Klik untuk melempar 1d20 + bonus Inisiatif demi menentukan urutan giliranmu saat pertarungan dimulai."
+            >
+              <button
+                type="button"
+                onClick={() => rollCheck(initMod)}
+                className="rounded border border-border bg-abyss px-3 py-2 text-center hover:border-gold"
+              >
+                <p className="text-[10px] uppercase text-ink-muted">Inisiatif</p>
+                <p className="font-mono text-xl font-bold text-parchment">
+                  {formatModifier(initMod)}
+                </p>
+              </button>
+            </ActionTooltip>
+
+            <div className="rounded border border-border bg-abyss px-3 py-2 text-center">
+              <div className="flex items-center justify-center gap-1">
+                <p className="text-[10px] uppercase text-ink-muted">Kecepatan</p>
+                <InfoTip
+                  title="Kecepatan Gerak (Speed)"
+                  content="Jarak maksimal karaktermu bisa berjalan dalam 1 giliran tempur (30 kaki = 6 kotak peta)."
+                />
+              </div>
+              <p className="font-mono text-xl font-bold text-parchment">
+                {character.speed} ft
+              </p>
+            </div>
+
+            <div className="rounded border border-border bg-abyss px-3 py-2 text-center">
+              <div className="flex items-center justify-center gap-1">
+                <p className="text-[10px] uppercase text-ink-muted">Profisiensi</p>
+                <InfoTip
+                  title="Bonus Profisiensi (PB)"
+                  content="Bonus keahlian berdasarkan level karakter yang otomatis ditambahkan ke serangan, skill, dan mantra yang dikuasai."
+                />
+              </div>
+              <p className="font-mono text-xl font-bold text-gold">
+                {formatModifier(profBonus)}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Hit Points, Temp HP, Hit Dice & Death Saves Bar */}
+        <div className="grid grid-cols-1 gap-4 border-t border-border pt-4 lg:grid-cols-12">
+          <div className="space-y-2 lg:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-parchment">
+                <Heart className="size-4 text-emerald-soft" /> Hit Points:{" "}
+                <span className="font-mono text-base">
+                  {character.hit_points_current} / {character.hit_points_max}
+                </span>
+                {character.hit_points_temp > 0 && (
+                  <span className="rounded bg-gold/20 px-1.5 py-0.5 font-mono text-gold-bright">
+                    +{character.hit_points_temp} Temp
+                  </span>
+                )}
+              </span>
+
+              <span className="font-mono text-ink-muted">
+                Hit Dice: {character.level - character.hit_dice_used}/
+                {character.level} d{character.hit_die}
+              </span>
+            </div>
+
+            <Progress value={hpPct} className="h-2.5 bg-surface" />
+
+            {isOwner && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={hpInput}
+                  onChange={(e) => setHpInput(e.target.value)}
+                  aria-label="HP amount"
+                  className="h-8 w-20 bg-surface border-border font-mono text-xs"
+                />
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={isPending}
+                  onClick={() => handleHpDelta(-1)}
+                  className="bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90"
+                >
+                  Damage
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={isPending}
+                  onClick={() => handleHpDelta(1)}
+                  className="bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90"
+                >
+                  Heal
+                </Button>
+
+                <div className="ml-auto flex items-center gap-1.5">
+                  <Input
+                    type="number"
+                    min={0}
+                    max={200}
+                    value={tempHpInput}
+                    onChange={(e) => setTempHpInput(e.target.value)}
+                    placeholder="Temp"
+                    className="h-8 w-16 bg-surface border-border font-mono text-xs"
+                  />
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={isPending}
+                    onClick={handleSaveTempHp}
+                    className="border-border bg-surface text-xs"
+                  >
+                    Set Temp HP
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Death Saving Throws & Conditions */}
+          <div className="space-y-2.5 lg:col-span-5">
+            <div className="flex items-center justify-between rounded border border-border bg-abyss/70 px-3 py-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-ink-secondary">
+                <Skull className="size-3.5 text-crimson-soft" /> Death Saves
+              </span>
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] text-emerald-soft">Succ</span>
+                  {[1, 2, 3].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      disabled={!isOwner}
+                      onClick={() =>
+                        updateDeathSave(
+                          "success",
+                          character.death_save_successes === n ? n - 1 : n,
+                        )
+                      }
+                      className={cn(
+                        "size-3.5 rounded-full border",
+                        n <= character.death_save_successes
+                          ? "border-emerald-soft bg-emerald-soft"
+                          : "border-border bg-surface",
+                      )}
+                    />
+                  ))}
+                </div>
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] text-crimson-soft">Fail</span>
+                  {[1, 2, 3].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      disabled={!isOwner}
+                      onClick={() =>
+                        updateDeathSave(
+                          "failure",
+                          character.death_save_failures === n ? n - 1 : n,
+                        )
+                      }
+                      className={cn(
+                        "size-3.5 rounded-full border",
+                        n <= character.death_save_failures
+                          ? "border-crimson-soft bg-crimson-soft"
+                          : "border-border bg-surface",
+                      )}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1">
+              {DND_CONDITIONS.slice(0, 10).map((cond) => {
+                const active = character.active_conditions.includes(cond);
+                return (
+                  <button
+                    key={cond}
+                    type="button"
+                    disabled={!isOwner}
+                    onClick={() => toggleCondition(cond)}
+                    className={cn(
+                      "rounded border px-2 py-0.5 text-[10px] transition-colors",
+                      active
+                        ? "border-crimson-soft bg-crimson-rpg/25 text-parchment font-semibold"
+                        : "border-border bg-obsidian text-ink-muted hover:text-ink-secondary",
+                    )}
+                  >
+                    {cond}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Main Sheet Grid: Left Column (Abilities, Saves, Skills) + Right Column (Tabs) */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left Column: Abilities, Saving Throws, Skills (4 cols) */}
+        <div className="space-y-5 lg:col-span-4">
+          {/* 6 Ability Scores */}
+          <section className="panel-stone rounded-md p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-parchment">
+                Ability Scores
+              </h2>
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => setEditAbilitiesOpen(true)}
+                  className="text-xs text-gold hover:underline"
+                >
+                  Edit
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {ABILITIES.map((ab) => {
+                const score = abilities[ab];
+                const mod = abilityModifier(score);
+                return (
+                  <button
+                    key={ab}
+                    type="button"
+                    onClick={() => rollCheck(mod)}
+                    title={`Roll ${ABILITY_NAMES[ab]} check`}
+                    className="rounded border border-border bg-abyss/80 p-2.5 text-center transition-colors hover:border-gold"
+                  >
+                    <p className="text-[10px] font-semibold uppercase text-ink-muted">
+                      {ab}
+                    </p>
+                    <p className="font-display text-xl font-bold text-gold-bright">
+                      {formatModifier(mod)}
+                    </p>
+                    <p className="font-mono text-xs text-ink-secondary">{score}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Saving Throws */}
+          <section className="panel-stone rounded-md p-4 space-y-2.5">
+            <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-parchment">
+              Saving Throws
+            </h2>
+            <div className="grid grid-cols-2 gap-1.5">
+              {ABILITIES.map((ab) => {
+                const isProf =
+                  character.saving_throw_proficiencies.includes(ab);
+                const mod = savingThrowModifier(
+                  abilities[ab],
+                  character.level,
+                  isProf,
+                );
+                return (
+                  <button
+                    key={ab}
+                    type="button"
+                    onClick={() => rollCheck(mod)}
+                    className={cn(
+                      "flex items-center justify-between rounded border px-2.5 py-1.5 text-xs transition-colors hover:border-gold",
+                      isProf
+                        ? "border-gold/40 bg-obsidian text-parchment"
+                        : "border-border bg-abyss/50 text-ink-secondary",
+                    )}
+                  >
+                    <span className="uppercase">{ab}</span>
+                    <span className="font-mono font-semibold text-gold-bright">
+                      {formatModifier(mod)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Skills + Passive Perception */}
+          <section className="panel-stone rounded-md p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-parchment">
+                Skills
+              </h2>
+              <span className="inline-flex items-center gap-1 font-mono text-xs text-gold">
+                <Eye className="size-3.5" /> Passive {passPerc}
+              </span>
+            </div>
+
+            <ul className="space-y-1">
+              {ruleset.skills.map((sk) => {
+                const prof = (skillMap.get(sk.key) ??
+                  "none") as SkillProficiencyLevel;
+                const mod = skillModifier(
+                  abilities[sk.ability],
+                  character.level,
+                  prof,
+                );
+                return (
+                  <li
+                    key={sk.key}
+                    className="flex items-center justify-between rounded border border-border/60 bg-abyss/50 px-2.5 py-1 text-xs"
+                  >
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!isOwner}
+                        onClick={() => cycleSkillProficiency(sk.key)}
+                        title="Cycle proficiency (None → Proficient → Expertise)"
+                        className={cn(
+                          "size-3 rounded-full border",
+                          prof === "expertise"
+                            ? "border-gold bg-gold"
+                            : prof === "proficient"
+                              ? "border-emerald-soft bg-emerald-soft"
+                              : "border-border bg-surface",
+                        )}
+                      />
+                      <span className="text-parchment">{sk.name}</span>
+                      <span className="font-mono text-[10px] uppercase text-ink-muted">
+                        {sk.ability}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => rollCheck(mod)}
+                      className="font-mono font-semibold text-gold-bright hover:underline"
+                    >
+                      {formatModifier(mod)}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        </div>
+
+        {/* Right Column: Tabbed Combat / Inventory / Spells / Features (8 cols) */}
+        <div className="lg:col-span-8 min-w-0">
+          <Tabs defaultValue="attacks" className="panel-stone rounded-md p-3.5 sm:p-5">
+            <TabsList className="mb-4 flex h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto no-scrollbar bg-abyss border border-border p-1">
+              <TabsTrigger value="attacks" className="shrink-0 text-xs">
+                Serangan
+              </TabsTrigger>
+              <TabsTrigger value="inventory" className="shrink-0 text-xs">
+                Inventaris ({inventory.length})
+              </TabsTrigger>
+              <TabsTrigger value="spells" className="shrink-0 text-xs">
+                Mantra ({spells.length})
+              </TabsTrigger>
+              <TabsTrigger value="features" className="shrink-0 text-xs">
+                Fitur &amp; Catatan
+              </TabsTrigger>
+            </TabsList>
+
+            {/* COMBAT & ATTACKS TAB */}
+            <TabsContent value="attacks" className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-base font-semibold text-parchment flex items-center gap-2">
+                  <Swords className="size-4 text-gold" /> Equipped Weapon Attacks
+                </h2>
+                <span className="text-xs text-ink-muted">
+                  Equip weapons in the Inventory tab to populate attacks
+                </span>
+              </div>
+
+              <div className="space-y-2.5">
+                {computedAttacks.map((atk) => (
+                  <div
+                    key={atk.name}
+                    className="flex flex-col gap-2 rounded-md border border-border bg-abyss/70 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold text-parchment">
+                        {atk.name}
+                      </p>
+                      <p className="text-xs text-ink-muted uppercase">
+                        {atk.abilityUsed} · {atk.damageType}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="xs"
+                        onClick={() => openDiceDrawer(atk.attackRollNotation)}
+                        className="bg-gold text-abyss font-mono font-semibold hover:bg-gold-bright"
+                      >
+                        <Dices className="size-3.5" /> Hit {atk.toHitFormatted}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => openDiceDrawer(atk.damageNotation)}
+                        className="border-border bg-surface font-mono text-parchment"
+                      >
+                        Dmg {atk.damageNotation}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </TabsContent>
+
+            {/* INVENTORY & EQUIPMENT TAB */}
+            <TabsContent value="inventory">
+              <InventoryTab
+                character={character}
+                isOwner={isOwner}
+                strengthScore={abilities.str}
+                inventory={inventory}
+                compendiumItems={sheet.compendiumItems}
+              />
+            </TabsContent>
+
+            {/* SPELLBOOK & SLOTS TAB */}
+            <TabsContent value="spells">
+              <SpellbookTab
+                character={character}
+                isOwner={isOwner}
+                abilities={abilities}
+                characterSpells={spells}
+                compendiumSpells={sheet.compendiumSpells}
+              />
+            </TabsContent>
+
+            {/* FEATURES & NOTES TAB */}
+            <TabsContent value="features">
+              <FeaturesNotesTab
+                character={character}
+                isOwner={isOwner}
+                features={features}
+                initialPrivateNotes={sheet.privateNotes}
+              />
+            </TabsContent>
+          </Tabs>
+        </div>
+      </div>
+
+      {/* Edit Level / XP / Hit Dice Dialog */}
+      <Dialog open={editLevelOpen} onOpenChange={setEditLevelOpen}>
+        <DialogContent className="border-border bg-obsidian text-parchment sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl text-parchment">
+              Advancement &amp; Hit Dice
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSaveProgression} className="space-y-3.5">
+            <div className="space-y-1">
+              <Label htmlFor="p-lvl">Character Level (1–20)</Label>
+              <Input
+                id="p-lvl"
+                type="number"
+                min={1}
+                max={20}
+                value={lvlVal}
+                onChange={(e) => setLvlVal(Number(e.target.value) || 1)}
+                className="bg-surface border-border font-mono"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="p-xp">Experience Points</Label>
+              <Input
+                id="p-xp"
+                type="number"
+                min={0}
+                value={xpVal}
+                onChange={(e) => setXpVal(Number(e.target.value) || 0)}
+                className="bg-surface border-border font-mono"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="p-hd">Expended Hit Dice</Label>
+              <Input
+                id="p-hd"
+                type="number"
+                min={0}
+                max={lvlVal}
+                value={hdUsedVal}
+                onChange={(e) => setHdUsedVal(Number(e.target.value) || 0)}
+                className="bg-surface border-border font-mono"
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="submit"
+                disabled={isPending}
+                className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+              >
+                {isPending && <Loader2 className="size-4 animate-spin" />}
+                Save Advancement
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Abilities Dialog */}
+      <Dialog open={editAbilitiesOpen} onOpenChange={setEditAbilitiesOpen}>
+        <DialogContent className="border-border bg-obsidian text-parchment sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl text-parchment">
+              Edit Ability Scores
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSaveAbilities} className="space-y-4">
+            <div className="grid grid-cols-3 gap-3">
+              {ABILITIES.map((ab) => (
+                <div key={ab} className="space-y-1">
+                  <Label className="uppercase text-xs">{ABILITY_NAMES[ab]}</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={draftAbilities[ab]}
+                    onChange={(e) =>
+                      setDraftAbilities((prev) => ({
+                        ...prev,
+                        [ab]: Math.min(
+                          Math.max(Number(e.target.value) || 1, 1),
+                          30,
+                        ),
+                      }))
+                    }
+                    className="bg-surface border-border font-mono"
+                  />
+                </div>
+              ))}
+            </div>
+            <DialogFooter>
+              <Button
+                type="submit"
+                disabled={isPending}
+                className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+              >
+                Save Scores
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      {/* Level Up Confirmation Modal */}
+      {levelUpPreview && (
+        <Dialog open={levelUpOpen} onOpenChange={setLevelUpOpen}>
+          <DialogContent className="max-w-[94vw] sm:max-w-md border-2 border-gold bg-gradient-to-b from-[#251e11] via-obsidian to-[#11151d] text-parchment shadow-2xl">
+            <DialogHeader className="text-left space-y-1.5 pr-6">
+              <Badge className="w-fit bg-gold text-abyss font-bold text-[10px] uppercase tracking-wider">
+                <Sparkles className="mr-1 size-3" />{" "}
+                {levelUpPreview.canLevelUpByXp
+                  ? "Naik Level (XP)"
+                  : "Milestone Level Up (DM)"}
+              </Badge>
+              <DialogTitle className="font-display text-xl text-gold-bright">
+                Naik Level: {character.name} → Lv. {levelUpPreview.nextLevel}
+              </DialogTitle>
+            </DialogHeader>
+
+            <div className="space-y-2.5 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-md border border-border bg-abyss/80 p-3">
+                  <p className="text-[10px] uppercase text-ink-muted">Level</p>
+                  <p className="mt-0.5 font-display text-lg font-bold text-gold-bright">
+                    Lv. {levelUpPreview.currentLevel} → Lv. {levelUpPreview.nextLevel}
+                  </p>
+                </div>
+                <div className="rounded-md border border-border bg-abyss/80 p-3">
+                  <p className="text-[10px] uppercase text-ink-muted">
+                    Proficiency Bonus
+                  </p>
+                  <p className="mt-0.5 font-mono text-lg font-bold text-parchment">
+                    +{levelUpPreview.oldProfBonus} →{" "}
+                    <span
+                      className={cn(
+                        levelUpPreview.newProfBonus > levelUpPreview.oldProfBonus
+                          ? "text-emerald-300"
+                          : "text-parchment",
+                      )}
+                    >
+                      +{levelUpPreview.newProfBonus}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-md border border-emerald-rpg/45 bg-emerald-950/25 p-3 flex items-center justify-between">
+                <div>
+                  <p className="text-[10px] uppercase text-emerald-300 font-semibold">
+                    Kenaikan HP Otomatis (d{character.hit_die} + CON{" "}
+                    {formatModifier(abilityModifier(abilities.con))})
+                  </p>
+                  <p className="mt-0.5 font-mono text-sm font-bold text-parchment">
+                    HP Max: {levelUpPreview.oldMaxHp} → {levelUpPreview.newMaxHp}{" "}
+                    <span className="text-emerald-300">
+                      (+{levelUpPreview.hpGain} HP)
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-ink-secondary">
+                    HP Saat Ini juga langsung bertambah: {levelUpPreview.oldCurrentHp} →{" "}
+                    {levelUpPreview.newCurrentHp}
+                  </p>
+                </div>
+                <Heart className="size-5 shrink-0 text-emerald-400" />
+              </div>
+
+              {levelUpPreview.spellSlotChanges.length > 0 && (
+                <div className="rounded-md border border-sky-400/40 bg-sky-950/25 p-3 space-y-1.5">
+                  <p className="text-[10px] uppercase text-sky-300 font-semibold">
+                    Pembaruan Spell Slots ({ruleset.shortName})
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {levelUpPreview.spellSlotChanges.map((sc) => (
+                      <Badge
+                        key={sc.spellLevel}
+                        variant="outline"
+                        className={cn(
+                          "font-mono text-[11px]",
+                          sc.newMax > sc.oldMax
+                            ? "border-sky-400/70 bg-sky-500/20 text-sky-200"
+                            : "border-border bg-abyss text-ink-secondary",
+                        )}
+                      >
+                        Lv.{sc.spellLevel}: {sc.oldMax} → {sc.newMax}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setLevelUpOpen(false)}
+                className="border-border bg-abyss text-parchment"
+              >
+                Batal
+              </Button>
+              <Button
+                type="button"
+                disabled={isPending}
+                onClick={handleConfirmLevelUp}
+                className="bg-gold text-abyss font-bold hover:bg-gold-bright"
+              >
+                {isPending ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <Sparkles className="size-4" />
+                )}
+                Konfirmasi Naik ke Lv. {levelUpPreview.nextLevel}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </div>
+  );
+}

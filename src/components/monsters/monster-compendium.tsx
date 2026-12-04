@@ -1,0 +1,854 @@
+"use client";
+
+import { useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import {
+  ChevronDown,
+  Flame,
+  Heart,
+  Loader2,
+  Plus,
+  Search,
+  Shield,
+  Skull,
+  SlidersHorizontal,
+  Swords,
+} from "lucide-react";
+import { toast } from "sonner";
+import type { MonsterCompendiumData } from "@/lib/data/combat-data";
+import type { MonsterRow } from "@/types/database";
+import {
+  addMonsterToEncounterAction,
+  createCustomMonsterAction,
+} from "@/app/(app)/combat/actions";
+import { formatChallengeRating } from "@/game/combat/engine";
+import { abilityModifier, formatModifier } from "@/game/rules/core";
+import { FantasySelect } from "@/components/ui/fantasy-select";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { useI18n } from "@/lib/i18n/use-i18n";
+import {
+  translateCreatureType,
+  translateMonsterDesc,
+  translateSpeedText,
+} from "@/lib/i18n/srd-id";
+import { resolveMonsterSprite } from "./monster-sprites";
+import { ActionTooltip, InfoTip } from "@/components/ui/help-tooltip";
+import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
+import { cn } from "@/lib/utils";
+
+type StatEntry = { name: string; desc: string };
+
+const MONSTER_SIZES = [
+  "Tiny",
+  "Small",
+  "Medium",
+  "Large",
+  "Huge",
+  "Gargantuan",
+] as const;
+
+function parseEntries(raw: unknown): StatEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (x): x is StatEntry =>
+      Boolean(x) &&
+      typeof (x as StatEntry).name === "string" &&
+      typeof (x as StatEntry).desc === "string",
+  );
+}
+
+export function MonsterCompendium({
+  data,
+  showHeader = false,
+}: {
+  data: MonsterCompendiumData;
+  showHeader?: boolean;
+}) {
+  const router = useRouter();
+  const { locale, t } = useI18n();
+  const [isPending, startTransition] = useTransition();
+
+  const [query, setQuery] = useState("");
+  const [crFilter, setCrFilter] = useState("all");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [sizeFilter, setSizeFilter] = useState("all");
+  const [envFilter, setEnvFilter] = useState("all");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+
+  const activeFilterCount = [
+    crFilter !== "all",
+    typeFilter !== "all",
+    sizeFilter !== "all",
+    envFilter !== "all",
+  ].filter(Boolean).length;
+
+  const [selectedMonster, setSelectedMonster] = useState<MonsterRow | null>(null);
+  const [targetEncounterId, setTargetEncounterId] = useState<string>(
+    data.encounters[0]?.id ?? "",
+  );
+
+  // Create custom monster modal
+  const [createOpen, setCreateOpen] = useState(false);
+  const [mName, setMName] = useState("");
+  const [mType, setMType] = useState("Monstrosity");
+  const [mSize, setMSize] = useState<
+    "Tiny" | "Small" | "Medium" | "Large" | "Huge" | "Gargantuan"
+  >("Medium");
+  const [mAc, setMAc] = useState(14);
+  const [mHp, setMHp] = useState(45);
+  const [mHitDice, setMHitDice] = useState("6d8+18");
+  const [mCr, setMCr] = useState(2);
+  const [mXp, setMXp] = useState(450);
+  const [mActName, setMActName] = useState("Cakaran");
+  const [mActDesc, setMActDesc] = useState(
+    "Serangan Jarak Dekat: +5 to hit, jangkauan 5 kaki. Hit: 9 (2d6 + 2) Slashing damage.",
+  );
+  const [mDesc, setMDesc] = useState("");
+
+  const creatureTypes = useMemo(
+    () =>
+      Array.from(new Set(data.monsters.map((m) => m.creature_type))).sort(),
+    [data.monsters],
+  );
+  const environments = useMemo(
+    () =>
+      Array.from(
+        new Set(data.monsters.flatMap((m) => m.environment)),
+      ).sort(),
+    [data.monsters],
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return data.monsters.filter((m) => {
+      if (typeFilter !== "all" && m.creature_type !== typeFilter) return false;
+      if (sizeFilter !== "all" && m.size !== sizeFilter) return false;
+      if (envFilter !== "all" && !m.environment.includes(envFilter)) {
+        return false;
+      }
+      const cr = Number(m.challenge_rating);
+      if (crFilter === "tier0" && cr > 0.5) return false;
+      if (crFilter === "tier1" && (cr <= 0.5 || cr > 3)) return false;
+      if (crFilter === "tier2" && (cr <= 3 || cr > 10)) return false;
+      if (crFilter === "tier3" && cr <= 10) return false;
+      if (
+        q &&
+        !m.name.toLowerCase().includes(q) &&
+        !m.creature_type.toLowerCase().includes(q) &&
+        !m.description.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [data.monsters, query, crFilter, typeFilter, sizeFilter, envFilter]);
+
+  function handleAddToEncounter(mon: MonsterRow) {
+    if (!targetEncounterId) {
+      toast.error(t.monsters.toastNeedEncounter);
+      return;
+    }
+    startTransition(async () => {
+      const res = await addMonsterToEncounterAction(targetEncounterId, mon.id, 1);
+      if (res.ok) {
+        toast.success(`${t.monsters.toastAddedPrefix} ${mon.name}`);
+        router.refresh();
+      } else {
+        toast.error(res.error ?? t.monsters.toastAddFailed);
+      }
+    });
+  }
+
+  function handleCreateCustomMonster(e: React.FormEvent) {
+    e.preventDefault();
+    startTransition(async () => {
+      const res = await createCustomMonsterAction({
+        name: mName,
+        creatureType: mType,
+        size: mSize,
+        alignment: "Unaligned",
+        armorClass: Number(mAc),
+        hitPoints: Number(mHp),
+        hitDice: mHitDice,
+        speed: "30 ft.",
+        str: 14,
+        dex: 12,
+        con: 14,
+        int: 8,
+        wis: 10,
+        cha: 8,
+        challengeRating: Number(mCr),
+        xp: Number(mXp),
+        actionName: mActName,
+        actionDesc: mActDesc,
+        description: mDesc,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? t.monsters.toastCreateFailed);
+        return;
+      }
+      toast.success(`${t.monsters.toastCreatedPrefix} "${mName}"`);
+      setMName("");
+      setMDesc("");
+      setCreateOpen(false);
+      router.refresh();
+    });
+  }
+
+  return (
+    <div className="space-y-5">
+      {showHeader && (
+        <div>
+          <p className="text-xs font-medium tracking-widest text-gold uppercase">
+            {t.monsters.eyebrow}
+          </p>
+          <div className="flex items-center gap-2">
+            <h1 className="font-display text-2xl font-semibold text-parchment sm:text-3xl">
+              {t.monsters.title}
+            </h1>
+            <PageHelpTooltip
+              pageKey="monsters"
+              role={data.isDm ? "dm" : "player"}
+            />
+          </div>
+          <p className="text-sm text-ink-secondary">{t.monsters.subtitle}</p>
+        </div>
+      )}
+
+      {/* Search + Filters */}
+      <div className="panel-stone rounded-md p-4 space-y-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t.monsters.searchPlaceholder}
+              className="bg-surface border-border pl-9"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setMobileFiltersOpen((v) => !v)}
+              className="sm:hidden border-border bg-surface text-parchment"
+            >
+              <SlidersHorizontal className="size-3.5 text-gold" />
+              Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+              <ChevronDown
+                className={cn(
+                  "size-3.5 transition-transform",
+                  mobileFiltersOpen && "rotate-180",
+                )}
+              />
+            </Button>
+
+            <InfoTip
+              title="Arti CR, AC & HP Monster"
+              content={
+                <ul className="list-disc pl-3.5 space-y-1">
+                  <li>
+                    <strong className="text-parchment">CR (Challenge Rating):</strong> Tingkat bahaya monster. CR 1 artinya seimbang untuk 4 pemain Level 1.
+                  </li>
+                  <li>
+                    <strong className="text-parchment">AC:</strong> Angka serangan yang harus disamai/dilewati agar monster kena pukul.
+                  </li>
+                  <li>
+                    <strong className="text-parchment">HP:</strong> Total darah monster sebelum tumbang.
+                  </li>
+                </ul>
+              }
+            />
+
+            {data.isDm && data.encounters.length > 0 && (
+              <div className="flex w-full sm:w-auto items-center gap-2 text-xs">
+                <span className="text-ink-muted shrink-0">
+                  {t.monsters.encounterLabel}
+                </span>
+                <div className="flex-1 sm:w-48">
+                  <FantasySelect
+                    size="sm"
+                    value={targetEncounterId}
+                    onValueChange={setTargetEncounterId}
+                    options={data.encounters.map((e) => ({
+                      value: e.id,
+                      label: e.name,
+                    }))}
+                  />
+                </div>
+              </div>
+            )}
+
+            <ActionTooltip
+              title="Buat Monster Kustom"
+              content="Tambahkan monster buatanmu sendiri lengkap dengan AC, HP, CR, dan jurus serangan khusus."
+            >
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setCreateOpen(true)}
+                className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+              >
+                <Plus className="size-4" /> {t.monsters.customMonsterBtn}
+              </Button>
+            </ActionTooltip>
+          </div>
+        </div>
+
+        <div
+          className={cn(
+            "grid-cols-2 gap-2 sm:grid sm:grid-cols-4",
+            mobileFiltersOpen ? "grid" : "hidden",
+          )}
+        >
+          <FantasySelect
+            size="sm"
+            aria-label={t.monsters.allCr}
+            value={crFilter}
+            onValueChange={setCrFilter}
+            options={[
+              { value: "all", label: t.monsters.allCr },
+              { value: "tier0", label: "CR 0 – 1/2" },
+              { value: "tier1", label: "CR 1 – 3" },
+              { value: "tier2", label: "CR 4 – 10" },
+              { value: "tier3", label: "CR 11+" },
+            ]}
+          />
+
+          <FantasySelect
+            size="sm"
+            aria-label={t.monsters.allTypes}
+            value={typeFilter}
+            onValueChange={setTypeFilter}
+            options={[
+              { value: "all", label: t.monsters.allTypes },
+              ...creatureTypes.map((ct) => ({
+                value: ct,
+                label: translateCreatureType(ct, locale),
+              })),
+            ]}
+          />
+
+          <FantasySelect
+            size="sm"
+            aria-label={t.monsters.allSizes}
+            value={sizeFilter}
+            onValueChange={setSizeFilter}
+            options={[
+              { value: "all", label: t.monsters.allSizes },
+              ...MONSTER_SIZES.map((sz) => ({
+                value: sz,
+                label: t.builder.sizes[sz] ?? sz,
+              })),
+            ]}
+          />
+
+          <FantasySelect
+            size="sm"
+            aria-label={t.monsters.allEnvironments}
+            value={envFilter}
+            onValueChange={setEnvFilter}
+            options={[
+              { value: "all", label: t.monsters.allEnvironments },
+              ...environments.map((env) => ({ value: env, label: env })),
+            ]}
+          />
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between text-xs text-ink-muted">
+        <span>
+          {t.monsters.showingPrefix} {filtered.length} {t.monsters.showingSuffix}
+        </span>
+        <span>{t.monsters.sourceBadge}</span>
+      </div>
+
+      {/* Monster Cards Grid */}
+      {filtered.length === 0 ? (
+        <div className="panel-stone rounded-md p-10 text-center space-y-2">
+          <Skull className="mx-auto size-7 text-gold" />
+          <p className="text-sm text-ink-secondary">{t.monsters.emptyState}</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {filtered.map((mon) => {
+            const spriteSrc = resolveMonsterSprite(mon.slug, mon.name);
+            return (
+              <article
+                key={mon.id}
+                className="panel-stone rounded-md p-4 flex flex-col justify-between gap-3 hover:border-gold/50 transition-colors"
+              >
+                <div className="flex items-start gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMonster(mon)}
+                    aria-label={mon.name}
+                    className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-gold/30 bg-[radial-gradient(circle_at_50%_40%,#242a36_0%,#0f1218_100%)] p-1 transition-transform hover:scale-105"
+                  >
+                    {spriteSrc ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={spriteSrc}
+                        alt={mon.name}
+                        className="size-full object-contain [image-rendering:pixelated]"
+                      />
+                    ) : (
+                      <Skull className="size-7 text-gold/45" />
+                    )}
+                  </button>
+
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedMonster(mon)}
+                        className="text-left font-display text-base font-semibold leading-tight text-parchment hover:text-gold-bright truncate"
+                      >
+                        {mon.name}
+                      </button>
+                      <Badge
+                        variant="outline"
+                        className="border-gold/40 font-mono text-[10px] text-gold shrink-0"
+                      >
+                        CR {formatChallengeRating(Number(mon.challenge_rating))}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-ink-muted">
+                      {t.builder.sizes[mon.size] ?? mon.size}{" "}
+                      {translateCreatureType(mon.creature_type, locale)} ·{" "}
+                      {t.builder.alignments[mon.alignment] ?? mon.alignment}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-3 font-mono text-xs pt-0.5">
+                      <span className="inline-flex items-center gap-1 text-gold">
+                        <Shield className="size-3" /> AC {mon.armor_class}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-emerald-soft">
+                        <Heart className="size-3" /> HP {mon.hit_points}
+                      </span>
+                      <span className="text-ink-muted">
+                        {mon.xp.toLocaleString()} XP
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <p className="line-clamp-2 text-xs text-ink-secondary">
+                  {translateMonsterDesc(mon.slug, mon.description, locale)}
+                </p>
+
+                <div className="flex items-center justify-between border-t border-border pt-2.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMonster(mon)}
+                    className="text-gold hover:underline"
+                  >
+                    {t.monsters.viewStatblockBtn}
+                  </button>
+                  {data.isDm && targetEncounterId && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      disabled={isPending}
+                      onClick={() => handleAddToEncounter(mon)}
+                      className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                    >
+                      <Swords className="size-3" /> {t.monsters.addToEncounterBtn}
+                    </Button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Full D&D Statblock Modal */}
+      <Dialog
+        open={Boolean(selectedMonster)}
+        onOpenChange={(o) => !o && setSelectedMonster(null)}
+      >
+        <DialogContent className="max-h-[90dvh] overflow-y-auto border-gold/40 bg-obsidian text-parchment sm:max-w-2xl">
+          {selectedMonster && (
+            <>
+              <DialogHeader>
+                <div className="flex items-center gap-3.5">
+                  {(() => {
+                    const modalSprite = resolveMonsterSprite(
+                      selectedMonster.slug,
+                      selectedMonster.name,
+                    );
+                    return (
+                      <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-gold/40 bg-[radial-gradient(circle_at_50%_40%,#242a36_0%,#0f1218_100%)] p-1">
+                        {modalSprite ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={modalSprite}
+                            alt={selectedMonster.name}
+                            className="size-full object-contain [image-rendering:pixelated]"
+                          />
+                        ) : (
+                          <Skull className="size-7 text-gold/45" />
+                        )}
+                      </div>
+                    );
+                  })()}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <DialogTitle className="font-display text-2xl text-gold-bright">
+                        {selectedMonster.name}
+                      </DialogTitle>
+                      <Badge className="bg-gold/20 text-gold-bright border border-gold/40 font-mono">
+                        CR{" "}
+                        {formatChallengeRating(
+                          Number(selectedMonster.challenge_rating),
+                        )}{" "}
+                        ({selectedMonster.xp.toLocaleString()} XP)
+                      </Badge>
+                    </div>
+                    <DialogDescription className="text-ink-secondary italic">
+                      {t.builder.sizes[selectedMonster.size] ?? selectedMonster.size}{" "}
+                      {translateCreatureType(selectedMonster.creature_type, locale)},{" "}
+                      {t.builder.alignments[selectedMonster.alignment] ??
+                        selectedMonster.alignment}{" "}
+                      · {t.monsters.sourcePrefix}:{" "}
+                      {selectedMonster.source_id.toUpperCase()}
+                    </DialogDescription>
+                  </div>
+                </div>
+              </DialogHeader>
+
+              <div className="manuscript-divider" />
+
+              <div className="grid grid-cols-3 gap-2 rounded border border-border bg-abyss p-3 text-xs">
+                <div>
+                  <span className="text-ink-muted block">
+                    {t.monsters.armorClassLabel}
+                  </span>
+                  <span className="font-mono font-semibold text-gold">
+                    {selectedMonster.armor_class}
+                    {selectedMonster.armor_note
+                      ? ` (${selectedMonster.armor_note})`
+                      : ""}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-ink-muted block">
+                    {t.monsters.hitPointsLabel}
+                  </span>
+                  <span className="font-mono font-semibold text-emerald-soft">
+                    {selectedMonster.hit_points} ({selectedMonster.hit_dice})
+                  </span>
+                </div>
+                <div>
+                  <span className="text-ink-muted block">
+                    {t.monsters.speedLabel}
+                  </span>
+                  <span className="font-mono text-parchment">
+                    {translateSpeedText(selectedMonster.speed, locale)}
+                  </span>
+                </div>
+              </div>
+
+              {/* 6 Ability Scores */}
+              <div className="grid grid-cols-6 gap-1.5 text-center">
+                {(
+                  [
+                    ["STR", selectedMonster.str],
+                    ["DEX", selectedMonster.dex],
+                    ["CON", selectedMonster.con],
+                    ["INT", selectedMonster.int],
+                    ["WIS", selectedMonster.wis],
+                    ["CHA", selectedMonster.cha],
+                  ] as const
+                ).map(([label, score]) => (
+                  <div
+                    key={label}
+                    className="rounded border border-border bg-abyss/80 py-2"
+                  >
+                    <p className="text-[10px] font-semibold text-ink-muted">
+                      {label}
+                    </p>
+                    <p className="font-mono text-sm font-bold text-parchment">
+                      {score}
+                    </p>
+                    <p className="font-mono text-[11px] text-gold">
+                      {formatModifier(abilityModifier(score))}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-1 text-xs text-ink-secondary">
+                {selectedMonster.saving_throws && (
+                  <p>
+                    <span className="font-semibold text-parchment">
+                      {t.monsters.savingThrowsLabel}:{" "}
+                    </span>
+                    {selectedMonster.saving_throws}
+                  </p>
+                )}
+                {selectedMonster.skills && (
+                  <p>
+                    <span className="font-semibold text-parchment">
+                      {t.monsters.skillsLabel}:{" "}
+                    </span>
+                    {selectedMonster.skills}
+                  </p>
+                )}
+                {selectedMonster.resistances && (
+                  <p>
+                    <span className="font-semibold text-parchment">
+                      {t.monsters.resistancesLabel}:{" "}
+                    </span>
+                    {selectedMonster.resistances}
+                  </p>
+                )}
+                {selectedMonster.immunities && (
+                  <p>
+                    <span className="font-semibold text-parchment">
+                      {t.monsters.immunitiesLabel}:{" "}
+                    </span>
+                    {selectedMonster.immunities}
+                  </p>
+                )}
+                {selectedMonster.vulnerabilities && (
+                  <p>
+                    <span className="font-semibold text-crimson-soft">
+                      {t.monsters.vulnerabilitiesLabel}:{" "}
+                    </span>
+                    {selectedMonster.vulnerabilities}
+                  </p>
+                )}
+                <p>
+                  <span className="font-semibold text-parchment">
+                    {t.monsters.sensesLabel}:{" "}
+                  </span>
+                  {selectedMonster.senses}
+                </p>
+                <p>
+                  <span className="font-semibold text-parchment">
+                    {t.monsters.languagesLabel}:{" "}
+                  </span>
+                  {selectedMonster.languages}
+                </p>
+              </div>
+
+              {(
+                [
+                  [t.monsters.traitsHeading, parseEntries(selectedMonster.traits)],
+                  [t.monsters.actionsHeading, parseEntries(selectedMonster.actions)],
+                  [
+                    t.monsters.bonusActionsHeading,
+                    parseEntries(selectedMonster.bonus_actions),
+                  ],
+                  [
+                    t.monsters.reactionsHeading,
+                    parseEntries(selectedMonster.reactions),
+                  ],
+                  [
+                    t.monsters.legendaryActionsHeading,
+                    parseEntries(selectedMonster.legendary_actions),
+                  ],
+                ] as const
+              )
+                .filter(([, list]) => list.length > 0)
+                .map(([heading, list]) => (
+                  <div key={heading} className="space-y-2">
+                    <h4 className="border-b border-gold/30 pb-1 font-display text-sm font-semibold text-gold-bright">
+                      {heading}
+                    </h4>
+                    {list.map((entry) => (
+                      <p key={entry.name} className="text-xs leading-relaxed">
+                        <span className="font-semibold italic text-parchment">
+                          {entry.name}.{" "}
+                        </span>
+                        <span className="text-ink-secondary">{entry.desc}</span>
+                      </p>
+                    ))}
+                  </div>
+                ))}
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Create Custom Monster Modal */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="border-border bg-obsidian text-parchment sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl text-parchment flex items-center gap-2">
+              <Flame className="size-4 text-gold" /> {t.monsters.createModalTitle}
+            </DialogTitle>
+            <DialogDescription className="text-ink-secondary">
+              {t.monsters.createModalDesc}
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateCustomMonster} className="space-y-3.5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="cm-name">{t.monsters.nameLabel}</Label>
+                <Input
+                  id="cm-name"
+                  required
+                  value={mName}
+                  onChange={(e) => setMName(e.target.value)}
+                  placeholder={t.monsters.namePlaceholder}
+                  className="bg-surface border-border"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="cm-type">{t.monsters.creatureTypeLabel}</Label>
+                <Input
+                  id="cm-type"
+                  value={mType}
+                  onChange={(e) => setMType(e.target.value)}
+                  className="bg-surface border-border"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2.5">
+              <div className="space-y-1">
+                <Label>{t.monsters.sizeLabel}</Label>
+                <FantasySelect
+                  size="sm"
+                  value={mSize}
+                  onValueChange={(v) =>
+                    setMSize(
+                      v as
+                        | "Tiny"
+                        | "Small"
+                        | "Medium"
+                        | "Large"
+                        | "Huge"
+                        | "Gargantuan",
+                    )
+                  }
+                  options={MONSTER_SIZES.map((sz) => ({
+                    value: sz,
+                    label: t.builder.sizes[sz] ?? sz,
+                  }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="cm-ac">AC</Label>
+                <Input
+                  id="cm-ac"
+                  type="number"
+                  min={1}
+                  value={mAc}
+                  onChange={(e) => setMAc(Number(e.target.value) || 10)}
+                  className="bg-surface border-border font-mono"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="cm-hp">HP</Label>
+                <Input
+                  id="cm-hp"
+                  type="number"
+                  min={1}
+                  value={mHp}
+                  onChange={(e) => setMHp(Number(e.target.value) || 10)}
+                  className="bg-surface border-border font-mono"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="cm-cr">CR</Label>
+                <Input
+                  id="cm-cr"
+                  type="number"
+                  step="0.25"
+                  min={0}
+                  value={mCr}
+                  onChange={(e) => setMCr(Number(e.target.value) || 0)}
+                  className="bg-surface border-border font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label htmlFor="cm-hd">{t.monsters.hitDiceLabel}</Label>
+                <Input
+                  id="cm-hd"
+                  value={mHitDice}
+                  onChange={(e) => setMHitDice(e.target.value)}
+                  className="bg-surface border-border font-mono"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="cm-xp">{t.monsters.xpValueLabel}</Label>
+                <Input
+                  id="cm-xp"
+                  type="number"
+                  min={0}
+                  value={mXp}
+                  onChange={(e) => setMXp(Number(e.target.value) || 0)}
+                  className="bg-surface border-border font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="cm-act">{t.monsters.signatureActionLabel}</Label>
+                <Input
+                  id="cm-act"
+                  value={mActName}
+                  onChange={(e) => setMActName(e.target.value)}
+                  className="bg-surface border-border"
+                />
+              </div>
+              <div className="col-span-2 space-y-1">
+                <Label htmlFor="cm-actd">{t.monsters.actionDetailsLabel}</Label>
+                <Input
+                  id="cm-actd"
+                  value={mActDesc}
+                  onChange={(e) => setMActDesc(e.target.value)}
+                  className="bg-surface border-border"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="cm-desc">{t.monsters.loreDescLabel}</Label>
+              <Textarea
+                id="cm-desc"
+                rows={2}
+                value={mDesc}
+                onChange={(e) => setMDesc(e.target.value)}
+                className="bg-surface border-border"
+              />
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="submit"
+                disabled={isPending}
+                className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+              >
+                {isPending && <Loader2 className="size-4 animate-spin" />}
+                {t.monsters.saveMonsterBtn}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

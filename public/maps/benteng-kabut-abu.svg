@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" width="1200" height="750">
+  <defs>
+    <radialGradient id="seaGrad" cx="35%" cy="55%" r="75%">
+      <stop offset="0%" stop-color="#192836"/>
+      <stop offset="65%" stop-color="#101a24"/>
+      <stop offset="100%" stop-color="#090f15"/>
+    </radialGradient>
+    <linearGradient id="landGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2c332d"/>
+      <stop offset="50%" stop-color="#222823"/>
+      <stop offset="100%" stop-color="#1a1f1c"/>
+    </linearGradient>
+    <radialGradient id="mistGlow" cx="78%" cy="28%" r="35%">
+      <stop offset="0%" stop-color="#7fa4b8" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#7fa4b8" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="60" height="60" patternUnits="userSpaceOnUse">
+      <path d="M 60 0 L 0 0 0 60" fill="none" stroke="#c6a76b" stroke-opacity="0.08" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <!-- Sea & Grid -->
+  <rect width="1200" height="750" fill="url(#seaGrad)"/>
+  <rect width="1200" height="750" fill="url(#grid)"/>
+
+  <!-- Subtle Sea Waves -->
+  <g stroke="#50708a" stroke-opacity="0.22" stroke-width="1.5" fill="none">
+    <path d="M 60 540 q 20 -8 40 0 t 40 0 t 40 0"/>
+    <path d="M 90 670 q 20 -8 40 0 t 40 0 t 40 0"/>
+    <path d="M 280 180 q 18 -7 36 0 t 36 0"/>
+    <path d="M 410 680 q 22 -8 44 0 t 44 0"/>
+    <path d="M 960 660 q 20 -8 40 0 t 40 0"/>
+  </g>
+
+  <!-- Lighthouse Islet (16%, 34% -> 192, 255) -->
+  <path d="M 135 260 C 145 220, 225 215, 245 255 C 258 282, 220 305, 175 298 C 142 292, 128 282, 135 260 Z"
+        fill="url(#landGrad)" stroke="#c6a76b" stroke-opacity="0.45" stroke-width="2.5"/>
+
+  <!-- Main Peninsula Landmass -->
+  <path d="M 210 520 C 195 450, 265 405, 345 370 C 425 335, 480 265, 585 215 C 690 165, 845 120, 995 160 C 1090 185, 1130 280, 1110 390 C 1090 485, 1015 565, 920 615 C 835 660, 745 645, 675 595 C 595 540, 500 540, 405 565 C 325 585, 225 585, 210 520 Z"
+        fill="url(#landGrad)" stroke="#c6a76b" stroke-opacity="0.5" stroke-width="3"/>
+
+  <!-- Coastline Ripples -->
+  <path d="M 200 525 C 185 445, 260 395, 340 360 C 420 325, 475 255, 582 204 C 690 152, 850 108, 1005 150"
+        fill="none" stroke="#8cb2c9" stroke-opacity="0.2" stroke-width="2" stroke-dasharray="10 8"/>
+
+  <!-- Mist Aura around Fortress -->
+  <rect width="1200" height="750" fill="url(#mistGlow)"/>
+
+  <!-- Forest Pine Clusters (48%, 48% -> 576, 360) -->
+  <g fill="#1c2f24" stroke="#53785d" stroke-opacity="0.55" stroke-width="1.2">
+    <polygon points="520,335 532,308 544,335"/>
+    <polygon points="548,350 562,318 576,350"/>
+    <polygon points="582,340 595,310 608,340"/>
+    <polygon points="614,358 628,325 642,358"/>
+    <polygon points="505,375 519,345 533,375"/>
+    <polygon points="555,392 570,358 585,392"/>
+    <polygon points="602,388 616,355 630,388"/>
+    <polygon points="645,380 658,350 671,380"/>
+    <polygon points="535,412 548,382 561,412"/>
+  </g>
+
+  <!-- Mountain Ridges near Fortress (78%, 28% -> 936, 210) -->
+  <g fill="#2b2d31" stroke="#c6a76b" stroke-opacity="0.35" stroke-width="1.5">
+    <polygon points="820,250 875,170 930,250"/>
+    <polygon points="900,245 965,155 1030,245"/>
+    <polygon points="975,270 1035,195 1090,270"/>
+  </g>
+
+  <!-- Dirt Roads & Sea Route -->
+  <g fill="none" stroke="#c6a76b" stroke-opacity="0.55" stroke-width="2.2" stroke-dasharray="7 6">
+    <!-- Harbor (288,480) to Forest (576,360) to Fortress (936,210) -->
+    <path d="M 288 480 Q 430 430 576 360 T 936 210"/>
+    <!-- Forest (576,360) to Sea Cave (816,555) -->
+    <path d="M 576 360 Q 710 450 816 555"/>
+    <!-- Sea lane: Harbor (288,480) to Lighthouse (192,255) -->
+    <path d="M 288 480 Q 210 385 192 255" stroke="#7fb3d5" stroke-opacity="0.5"/>
+  </g>
+
+  <!-- Landmark Mini Icons -->
+  <!-- 1. Harbor Town (288, 480) -->
+  <g transform="translate(288,480)" fill="#c6a76b" opacity="0.8">
+    <rect x="-18" y="-10" width="12" height="10" rx="1"/>
+    <rect x="-2" y="-14" width="14" height="14" rx="1"/>
+    <path d="M -22 4 L 22 4" stroke="#c6a76b" stroke-width="2"/>
+  </g>
+  <!-- 2. Lighthouse (192, 255) -->
+  <g transform="translate(192,255)" fill="#e8cf95" opacity="0.85">
+    <polygon points="-5,10 5,10 3,-12 -3,-12"/>
+    <circle cx="0" cy="-15" r="4" fill="#ffd97d"/>
+  </g>
+  <!-- 4. Coastal Cave (816, 555) -->
+  <g transform="translate(816,555)" fill="#121417" stroke="#c6a76b" stroke-width="2">
+    <path d="M -16 10 A 16 16 0 0 1 16 10 Z"/>
+  </g>
+  <!-- 5. Fortress (936, 210) -->
+  <g transform="translate(936,210)" fill="#d6b97b" stroke="#0d0f12" stroke-width="1.5">
+    <rect x="-20" y="-12" width="40" height="22"/>
+    <rect x="-24" y="-20" width="10" height="30"/>
+    <rect x="14" y="-20" width="10" height="30"/>
+    <rect x="-5" y="-24" width="10" height="14"/>
+  </g>
+
+  <!-- Ornate Compass Rose -->
+  <g transform="translate(1080,640)" stroke="#c6a76b" stroke-opacity="0.55" fill="none">
+    <circle r="38" stroke-width="1.2"/>
+    <circle r="30" stroke-width="0.8" stroke-dasharray="3 3"/>
+    <polygon points="0,-42 6,-6 0,-12 -6,-6" fill="#c6a76b" fill-opacity="0.7"/>
+    <polygon points="0,42 6,6 0,12 -6,6" fill="#c6a76b" fill-opacity="0.3"/>
+    <polygon points="42,0 6,6 12,0 6,-6" fill="#c6a76b" fill-opacity="0.3"/>
+    <polygon points="-42,0 -6,6 -12,0 -6,-6" fill="#c6a76b" fill-opacity="0.3"/>
+    <text x="0" y="-48" text-anchor="middle" fill="#c6a76b" font-size="13" font-family="serif" font-weight="bold">U</text>
+  </g>
+
+  <!-- Map Title Cartouche -->
+  <g transform="translate(40,655)">
+    <rect width="340" height="62" rx="4" fill="#0d0f12" fill-opacity="0.82" stroke="#c6a76b" stroke-opacity="0.5" stroke-width="1.5"/>
+    <text x="18" y="27" fill="#e5c88a" font-family="serif" font-size="17" font-weight="bold" letter-spacing="1.5">PESISIR TANJUNG KELABU</text>
+    <text x="18" y="48" fill="#9ca3af" font-family="sans-serif" font-size="11" letter-spacing="1">MISTERI BENTENG KABUT ABU · LEVEL 1–3</text>
+  </g>
+</svg>

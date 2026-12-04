@@ -464,7 +464,7 @@ export function CharacterWizard({
         toast.info(
           t.builder.toastClassSkillLimit.replace(
             "{count}",
-            String(selectedClass.skill_choice_count),
+            String(selectedClass?.skill_choice_count ?? 2),
           ),
         );
         return prev;
@@ -966,8 +966,8 @@ export function CharacterWizard({
               isUploadingPortrait={isUploading}
               onClearCustomPortrait={() => setPortraitUrl("")}
               characterName={name}
-              speciesNameLabel={selectedSpecies.name}
-              classNameLabel={selectedClass.name}
+              speciesNameLabel={selectedSpecies?.name ?? ""}
+              classNameLabel={selectedClass?.name ?? ""}
             />
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -1079,11 +1079,11 @@ export function CharacterWizard({
                 />
                 <div className="text-xs">
                   <p className="font-display font-semibold text-parchment">
-                    {selectedSpecies.name} ·{" "}
-                    <span className="text-gold-bright">{selectedClass.name}</span>
+                    {selectedSpecies?.name ?? ""} ·{" "}
+                    <span className="text-gold-bright">{selectedClass?.name ?? ""}</span>
                   </p>
                   <p className="text-[11px] text-ink-muted">
-                    d{selectedClass.hit_die} · HP {derivedMaxHp} · AC {derivedAc}
+                    d{selectedClass?.hit_die ?? 8} · HP {derivedMaxHp} · AC {derivedAc}
                   </p>
                 </div>
               </div>
@@ -1452,9 +1452,10 @@ export function CharacterWizard({
                   {t.builder.stepPrefix} 6 · {t.builder.step6Title}
                 </h2>
                 <p className="text-xs text-ink-secondary">
-                  {selectedClass.name}: {chosenClassSkills.length}/
-                  {selectedClass.skill_choice_count} · {selectedBackground.name}:{" "}
-                  {selectedBackground.skill_proficiencies
+                  {selectedClass?.name ?? ""}: {chosenClassSkills.length}/
+                  {selectedClass?.skill_choice_count ?? 0} ·{" "}
+                  {selectedBackground?.name ?? ""}:{" "}
+                  {(selectedBackground?.skill_proficiencies ?? [])
                     .map((s) => s.replace("_", " "))
                     .join(" & ")}
                 </p>
@@ -1472,7 +1473,7 @@ export function CharacterWizard({
               {ruleset.skills.map((skill) => {
                 const fromBg = backgroundSkillSet.has(skill.key);
                 const fromClass = chosenClassSkills.includes(skill.key);
-                const isClassOption = selectedClass.skill_options.includes(
+                const isClassOption = (selectedClass?.skill_options ?? []).includes(
                   skill.key,
                 );
                 const isExpert = expertiseSkills.includes(skill.key);
@@ -1523,7 +1524,7 @@ export function CharacterWizard({
                     </label>
 
                     <div className="flex shrink-0 items-center gap-2">
-                      {(selectedClass.expertise_count ?? 0) > 0 &&
+                      {(selectedClass?.expertise_count ?? 0) > 0 &&
                         (fromBg || fromClass) && (
                           <button
                             type="button"
@@ -1554,8 +1555,9 @@ export function CharacterWizard({
                 </p>
                 <div className="grid grid-cols-2 gap-1 font-mono">
                   {ABILITIES.map((ab) => {
-                    const isProf =
-                      selectedClass.saving_throw_proficiencies.includes(ab);
+                    const isProf = (
+                      selectedClass?.saving_throw_proficiencies ?? []
+                    ).includes(ab);
                     return (
                       <span
                         key={ab}
@@ -1589,7 +1591,9 @@ export function CharacterWizard({
                   {t.builder.languagesLabel}
                 </p>
                 <p className="text-ink-secondary">{computedLanguages.join(", ")}</p>
-                {selectedSpecies.languages.some((l) => l.includes("choice")) && (
+                {(selectedSpecies?.languages ?? []).some((l) =>
+                  l.includes("choice"),
+                ) && (
                   <Input
                     value={extraLanguage}
                     onChange={(e) => setExtraLanguage(e.target.value)}
@@ -1624,7 +1628,9 @@ export function CharacterWizard({
                   size="xs"
                   variant="outline"
                   onClick={() => {
-                    const slugSet = new Set(selectedClass.starting_equipment_slugs);
+                    const slugSet = new Set(
+                      selectedClass?.starting_equipment_slugs ?? [],
+                    );
                     setSelectedItemIds(
                       compendium.items
                         .filter((i) => slugSet.has(i.slug))
@@ -1766,10 +1772,10 @@ export function CharacterWizard({
                       {name || t.builder.unnamedHero}
                     </h3>
                     <p className="text-sm text-parchment">
-                      {t.builder.levelLabel} {level} {selectedSpecies.name}{" "}
-                      {selectedClass.name}
+                      {t.builder.levelLabel} {level} {selectedSpecies?.name ?? ""}{" "}
+                      {selectedClass?.name ?? ""}
                       {selectedSubclass ? ` (${selectedSubclass.name})` : ""} ·{" "}
-                      {selectedBackground.name}
+                      {selectedBackground?.name ?? ""}
                     </p>
                     <p className="text-xs text-ink-muted">
                       {t.builder.alignments[alignment] ?? alignment} ·{" "}

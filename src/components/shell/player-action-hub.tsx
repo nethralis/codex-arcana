@@ -236,8 +236,71 @@ export function PlayerActionHub({
       "encounters",
     ],
     events: ["skill_check", "handout", "shop", "rest", "combat", "character", "campaign"],
-    debounceMs: 200,
+    debounceMs: 150,
     onUpdate: (eventType, source, meta) => {
+      // 0ms direct Broadcast state updates (avoids redundant HTTP/SSR calls!)
+      if (eventType === "shop" && meta && typeof meta.shopOpen === "boolean") {
+        const nextOpen = meta.shopOpen;
+        if (nextOpen && !prevShopOpenRef.current) {
+          setShopNoticeOpen(true);
+        }
+        if (!nextOpen) {
+          setShopNoticeOpen(false);
+          setShopModalOpen(false);
+        }
+        prevShopOpenRef.current = nextOpen;
+        setLiveState((prev) => ({
+          campaignId,
+          shopOpen: nextOpen,
+          campaignShop: prev?.campaignShop ?? initialExtras.campaignShop,
+          hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+          activeEncounterName:
+            prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+          skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+          activeHandout: prev?.activeHandout ?? initialHandout,
+          activePlayerCharacter: prev?.activePlayerCharacter ?? initialCharacter,
+        }));
+        if (nextOpen && !(liveState?.campaignShop ?? initialExtras.campaignShop)) {
+          void fetchLive({ checkShopPopup: false });
+        }
+        return;
+      }
+
+      if (eventType === "handout" && meta) {
+        if (meta.dismissed === true) {
+          setLiveState((prev) =>
+            prev
+              ? { ...prev, activeHandout: null }
+              : {
+                  campaignId,
+                  shopOpen: initialShopOpen,
+                  campaignShop: initialExtras.campaignShop,
+                  hasActiveCombat: initialExtras.hasActiveCombat,
+                  activeEncounterName: initialExtras.activeEncounterName,
+                  skillCheckRequests: initialSkillChecks,
+                  activeHandout: null,
+                  activePlayerCharacter: initialCharacter,
+                },
+          );
+          return;
+        }
+        if (meta.handout && typeof meta.handout === "object") {
+          const h = meta.handout as ActiveCampaignHandout;
+          setLiveState((prev) => ({
+            campaignId,
+            shopOpen: prev?.shopOpen ?? initialShopOpen,
+            campaignShop: prev?.campaignShop ?? initialExtras.campaignShop,
+            hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+            activeEncounterName:
+              prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+            skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+            activeHandout: { ...h, pins: Array.isArray(h.pins) ? h.pins : [] },
+            activePlayerCharacter: prev?.activePlayerCharacter ?? initialCharacter,
+          }));
+          return;
+        }
+      }
+
       if (eventType === "rest") {
         const restType =
           meta?.restType === "short" || source === "short" ? "short" : "long";

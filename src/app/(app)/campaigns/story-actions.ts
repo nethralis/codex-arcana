@@ -910,6 +910,7 @@ export async function toggleCampaignShopAction(input: {
     parsed.data.campaignId,
     "shop",
     parsed.data.isOpen ? "opened" : "closed",
+    { shopOpen: parsed.data.isOpen },
   );
 
   revalidatePath(`/campaigns/${parsed.data.campaignId}`);

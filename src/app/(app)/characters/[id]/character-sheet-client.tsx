@@ -47,6 +47,7 @@ import {
 } from "@/game/rules/core";
 import {
   DND_CONDITIONS,
+  applyHpDelta,
   calculateWeaponAttack,
   computeLevelUpPreview,
   initiativeModifier,
@@ -58,6 +59,7 @@ import {
   type SpellcasterProgression,
 } from "@/game/character/calculations";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { useUiStore } from "@/stores/ui-store";
 import {
   DropdownMenu,
@@ -113,12 +115,56 @@ export function CharacterSheetClient({
     spells,
   } = sheet;
 
-  // Live 2-way Realtime sync with Combat HP, Short/Long Rest, & Post-Combat Rewards
+  // 0ms Optimistic & Realtime Broadcast HP override (zero full-page refresh on HP clicks!)
+  const [hpOverride, setHpOverride] = useState<{
+    propSig: string;
+    current: number;
+    max: number;
+    temp: number;
+  } | null>(null);
+  const hpPropSig = `${character.hit_points_current}:${character.hit_points_max}:${character.hit_points_temp}`;
+  const liveHpCurrent =
+    hpOverride && hpOverride.propSig === hpPropSig
+      ? hpOverride.current
+      : character.hit_points_current;
+  const liveHpMax =
+    hpOverride && hpOverride.propSig === hpPropSig
+      ? hpOverride.max
+      : character.hit_points_max;
+  const liveHpTemp =
+    hpOverride && hpOverride.propSig === hpPropSig
+      ? hpOverride.temp
+      : character.hit_points_temp;
+
+  // Live 2-way Realtime sync: apply HP payload directly at 0ms, debounce structural refreshes
   useCampaignRealtime({
     campaignId: character.campaign_id,
     tables: ["characters"],
     events: ["character", "rest", "combat", "campaign"],
-    debounceMs: 80,
+    debounceMs: 120,
+    refreshRouter: false,
+    onUpdate: (eventType, source, meta) => {
+      if (
+        eventType === "character" &&
+        meta &&
+        meta.characterId === character.id &&
+        (typeof meta.hpCurrent === "number" || typeof meta.hpTemp === "number")
+      ) {
+        setHpOverride({
+          propSig: hpPropSig,
+          current:
+            typeof meta.hpCurrent === "number" ? meta.hpCurrent : liveHpCurrent,
+          max: typeof meta.hpMax === "number" ? meta.hpMax : liveHpMax,
+          temp: typeof meta.hpTemp === "number" ? meta.hpTemp : liveHpTemp,
+        });
+        return;
+      }
+      if (source === "pg:characters") {
+        scheduleGlobalRouterRefresh(() => router.refresh(), 2200);
+        return;
+      }
+      scheduleGlobalRouterRefresh(() => router.refresh(), 1500);
+    },
   });
 
   const [levelUpOpen, setLevelUpOpen] = useState(false);
@@ -214,10 +260,7 @@ export function CharacterSheetClient({
 
   const hpPct = Math.max(
     0,
-    Math.min(
-      100,
-      Math.round((character.hit_points_current / character.hit_points_max) * 100),
-    ),
+    Math.min(100, Math.round((liveHpCurrent / Math.max(1, liveHpMax)) * 100)),
   );
 
   // Compute Attacks from equipped weapons + unarmed strike
@@ -259,22 +302,50 @@ export function CharacterSheetClient({
 
   function handleHpDelta(sign: 1 | -1) {
     const amount = Math.max(1, Number(hpInput) || 0) * sign;
+    const prev = { current: liveHpCurrent, max: liveHpMax, temp: liveHpTemp };
+    const optimistic = applyHpDelta(prev, amount);
+    // 0ms Optimistic HP update (no full-page router.refresh() needed!)
+    setHpOverride({
+      propSig: hpPropSig,
+      current: optimistic.current,
+      max: liveHpMax,
+      temp: optimistic.temp,
+    });
     startTransition(async () => {
       const res = await adjustCharacterHpAction(character.id, amount);
-      if (!res.ok) toast.error(res.error ?? "Failed to update HP");
-      else router.refresh();
+      if (!res.ok) {
+        toast.error(res.error ?? "Failed to update HP");
+        setHpOverride({
+          propSig: hpPropSig,
+          current: prev.current,
+          max: prev.max,
+          temp: prev.temp,
+        });
+      }
     });
   }
 
   function handleSaveTempHp() {
+    const nextTemp = Math.min(Math.max(Math.trunc(Number(tempHpInput) || 0), 0), 500);
+    const prevTemp = liveHpTemp;
+    setHpOverride({
+      propSig: hpPropSig,
+      current: liveHpCurrent,
+      max: liveHpMax,
+      temp: nextTemp,
+    });
     startTransition(async () => {
-      const res = await setCharacterTempHpAction(
-        character.id,
-        Number(tempHpInput) || 0,
-      );
+      const res = await setCharacterTempHpAction(character.id, nextTemp);
       if (res.ok) {
         toast.success("Temporary HP updated");
-        router.refresh();
+      } else {
+        toast.error(res.error ?? "Failed to update Temporary HP");
+        setHpOverride({
+          propSig: hpPropSig,
+          current: liveHpCurrent,
+          max: liveHpMax,
+          temp: prevTemp,
+        });
       }
     });
   }
@@ -737,11 +808,11 @@ export function CharacterSheetClient({
               <span className="inline-flex items-center gap-1.5 font-semibold text-parchment">
                 <Heart className="size-4 text-emerald-soft" /> Hit Points:{" "}
                 <span className="font-mono text-base">
-                  {character.hit_points_current} / {character.hit_points_max}
+                  {liveHpCurrent} / {liveHpMax}
                 </span>
-                {character.hit_points_temp > 0 && (
+                {liveHpTemp > 0 && (
                   <span className="rounded bg-gold/20 px-1.5 py-0.5 font-mono text-gold-bright">
-                    +{character.hit_points_temp} Temp
+                    +{liveHpTemp} Temp
                   </span>
                 )}
               </span>

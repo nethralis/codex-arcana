@@ -287,8 +287,30 @@ export function LiveHandoutOverlay({
     campaignId,
     tables: ["campaign_handouts"],
     events: ["handout", "campaign"],
-    debounceMs: 200,
-    onUpdate: (_ev, source) => {
+    debounceMs: 120,
+    onUpdate: (eventType, source, meta) => {
+      if (eventType === "handout" && meta) {
+        // 0ms direct payload apply for public Handout presentation or dismissal (0 HTTP calls!)
+        if (meta.dismissed === true) {
+          setSelectedPinId(null);
+          setLiveOverride({ campaignId: campaignId!, handout: null, propSig });
+          return;
+        }
+        if (meta.handout && typeof meta.handout === "object") {
+          const h = meta.handout as ActiveCampaignHandout;
+          setMinimizedHandoutId(null);
+          setSelectedPinId(null);
+          setLiveOverride({
+            campaignId: campaignId!,
+            handout: {
+              ...h,
+              pins: Array.isArray(h.pins) ? h.pins : [],
+            },
+            propSig,
+          });
+          return;
+        }
+      }
       void fetchLiveHandout(source === "soft_refresh");
     },
     refreshRouter: false,

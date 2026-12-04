@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { requireAppShellData } from "@/lib/data/app-data";
 import { getSpellbookPageData } from "@/lib/data/character-data";
 import { getMonsterCompendiumData } from "@/lib/data/combat-data";
+import { getCachedSrdItems } from "@/lib/data/srd-cache";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { isRulesetId, type RulesetId } from "@/game/rulesets";
 import { CompendiumClient } from "@/components/compendium/compendium-client";
@@ -17,12 +18,12 @@ export default async function CompendiumPage() {
     getMonsterCompendiumData(),
   ]);
   const supabase = await createServerSupabaseClient();
-  const [{ data: sources }, { data: items }] = await Promise.all([
+  const [{ data: sources }, items] = await Promise.all([
     supabase
       .from("content_sources")
       .select("*")
       .order("is_official", { ascending: false }),
-    supabase.from("items").select("*").order("category").order("name"),
+    getCachedSrdItems(),
   ]);
 
   const rawRuleset =

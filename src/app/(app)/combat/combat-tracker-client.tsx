@@ -60,7 +60,8 @@ import {
   updateEncounterStatusAction,
   type ResolveAttackActionData,
 } from "./actions";
-import { DND_CONDITIONS } from "@/game/character/calculations";
+import { applyHpDelta, DND_CONDITIONS } from "@/game/character/calculations";
+import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import {
   estimateEncounterDifficulty,
   formatChallengeRating,
@@ -126,19 +127,124 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const { t } = useI18n();
   const [isPending, startTransition] = useTransition();
 
-  // Phase 6: Live Supabase Realtime sync across connected DM & players
+  // Optimistic & Realtime Broadcast combatant patches (0ms token moves & HP changes, zero full-page reload!)
+  const [liveCombatantPatches, setLiveCombatantPatches] = useState<
+    Record<string, Partial<EncounterCombatantRow>>
+  >({});
+
+  // Live Supabase Realtime sync: patch token_moved / hp_updated directly in React state (0ms),
+  // and only schedule 1 globally-debounced router.refresh() for structural encounter updates!
   const realtimeStatus = useCampaignRealtime({
     campaignId: data.activeCampaignId,
     tables: ["encounters", "encounter_combatants", "skill_check_requests"],
+    events: ["combat", "skill_check", "rest", "campaign"],
+    debounceMs: 80,
+    refreshRouter: false,
+    onUpdate: (eventType, source, meta) => {
+      if (eventType === "combat" && source === "token_moved" && meta) {
+        const cid = typeof meta.combatantId === "string" ? meta.combatantId : null;
+        const x = typeof meta.x === "number" ? meta.x : null;
+        const y = typeof meta.y === "number" ? meta.y : null;
+        if (cid && x !== null && y !== null) {
+          setLiveCombatantPatches((prev) => ({
+            ...prev,
+            [cid]: { ...prev[cid], token_x: x, token_y: y },
+          }));
+          return;
+        }
+      }
+
+      if (eventType === "combat" && source === "hp_updated" && meta) {
+        const cid = typeof meta.combatantId === "string" ? meta.combatantId : null;
+        if (cid) {
+          setLiveCombatantPatches((prev) => ({
+            ...prev,
+            [cid]: {
+              ...prev[cid],
+              ...(typeof meta.hpCurrent === "number"
+                ? { hp_current: meta.hpCurrent }
+                : {}),
+              ...(typeof meta.hpTemp === "number"
+                ? { hp_temp: meta.hpTemp }
+                : {}),
+              ...(typeof meta.isConcentrating === "boolean"
+                ? { is_concentrating: meta.isConcentrating }
+                : {}),
+              ...(typeof meta.deathSaveSuccesses === "number"
+                ? { death_save_successes: meta.deathSaveSuccesses }
+                : {}),
+              ...(typeof meta.deathSaveFailures === "number"
+                ? { death_save_failures: meta.deathSaveFailures }
+                : {}),
+            },
+          }));
+          return;
+        }
+      }
+
+      if (eventType === "combat" && source === "pc_hp_synced" && meta) {
+        const charId =
+          typeof meta.characterId === "string" ? meta.characterId : null;
+        if (charId) {
+          const matchingIds = data.encounters.flatMap((enc) =>
+            enc.combatants
+              .filter((c) => c.character_id === charId)
+              .map((c) => c.id),
+          );
+          if (matchingIds.length > 0) {
+            setLiveCombatantPatches((prev) => {
+              const next = { ...prev };
+              for (const cid of matchingIds) {
+                next[cid] = {
+                  ...next[cid],
+                  ...(typeof meta.hpCurrent === "number"
+                    ? { hp_current: meta.hpCurrent }
+                    : {}),
+                  ...(typeof meta.hpMax === "number"
+                    ? { hp_max: meta.hpMax }
+                    : {}),
+                  ...(typeof meta.hpTemp === "number"
+                    ? { hp_temp: meta.hpTemp }
+                    : {}),
+                };
+              }
+              return next;
+            });
+            return;
+          }
+        }
+      }
+
+      // Skip full-page refresh for pg:encounter_combatants echo immediately after broadcast
+      if (source === "pg:encounter_combatants") {
+        scheduleGlobalRouterRefresh(() => router.refresh(), 2200);
+        return;
+      }
+
+      scheduleGlobalRouterRefresh(() => router.refresh(), 1500);
+    },
   });
 
   const [selectedEncId, setSelectedEncId] = useState<string>(
     data.encounters[0]?.id ?? "",
   );
-  const activeEncounter =
+  const rawActiveEncounter =
     data.encounters.find((e) => e.id === selectedEncId) ??
     data.encounters[0] ??
     null;
+
+  // Merge 0ms optimistic & broadcast patches onto active encounter combatants
+  const activeEncounter = useMemo(() => {
+    if (!rawActiveEncounter) return null;
+    if (Object.keys(liveCombatantPatches).length === 0) return rawActiveEncounter;
+    return {
+      ...rawActiveEncounter,
+      combatants: rawActiveEncounter.combatants.map((c) => {
+        const patch = liveCombatantPatches[c.id];
+        return patch ? { ...c, ...patch } : c;
+      }),
+    };
+  }, [rawActiveEncounter, liveCombatantPatches]);
 
   // Map party characters by id so PC combatants display their pixel-art portraits
   const partyCharMap = useMemo(
@@ -316,10 +422,16 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   }
 
   function handleMoveToken(combatantId: string, x: number, y: number) {
+    // 0ms Optimistic UI patch (zero router.refresh() needed!)
+    setLiveCombatantPatches((prev) => ({
+      ...prev,
+      [combatantId]: { ...prev[combatantId], token_x: x, token_y: y },
+    }));
     startTransition(async () => {
       const res = await updateCombatantPositionAction({ combatantId, x, y });
       if (!res.ok) {
         toast.error(res.error ?? "Gagal menyimpan posisi token.");
+        router.refresh();
       }
     });
   }
@@ -414,22 +526,56 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   function handleHpDelta(comb: EncounterCombatantRow, sign: 1 | -1) {
     const raw = Number(hpAmounts[comb.id] ?? "5") || 1;
     const delta = Math.max(1, raw) * sign;
+
+    // 0ms Optimistic HP update (no full-page router.refresh() on every click!)
+    const prevPatch = liveCombatantPatches[comb.id];
+    const optimistic = applyHpDelta(
+      { current: comb.hp_current, max: comb.hp_max, temp: comb.hp_temp },
+      delta,
+    );
+    setLiveCombatantPatches((prev) => ({
+      ...prev,
+      [comb.id]: {
+        ...prev[comb.id],
+        hp_current: optimistic.current,
+        hp_temp: optimistic.temp,
+      },
+    }));
+
     startTransition(async () => {
       const res = await applyCombatantHpAction(comb.id, delta);
-      if (!res.ok) {
+      if (!res.ok || !res.data) {
         toast.error(res.error ?? "Gagal memperbarui HP");
+        // Revert optimistic patch cleanly
+        setLiveCombatantPatches((prev) => {
+          const next = { ...prev };
+          if (prevPatch) next[comb.id] = prevPatch;
+          else delete next[comb.id];
+          return next;
+        });
         return;
       }
-      if (res.data?.instantDeath) {
+      // Lock in authoritative server HP & death save values
+      setLiveCombatantPatches((prev) => ({
+        ...prev,
+        [comb.id]: {
+          ...prev[comb.id],
+          hp_current: res.data!.hpCurrent,
+          hp_temp: res.data!.hpTemp,
+          is_concentrating: res.data!.isConcentrating,
+          death_save_successes: res.data!.deathSaveSuccesses,
+          death_save_failures: res.data!.deathSaveFailures,
+        },
+      }));
+      if (res.data.instantDeath) {
         toast.error(
           `MASSIVE DAMAGE! ${comb.name} langsung gugur seketika (Death Saves 3/3)!`,
         );
-      } else if (res.data?.concentrationCheckDc) {
+      } else if (res.data.concentrationCheckDc) {
         toast.warning(
           `${comb.name} wajib melakukan Constitution Saving Throw DC ${res.data.concentrationCheckDc} untuk menjaga Konsentrasi!`,
         );
       }
-      router.refresh();
     });
   }
 

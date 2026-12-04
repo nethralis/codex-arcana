@@ -1,6 +1,20 @@
 import "server-only";
 import { requireAppShellData } from "./app-data";
+import { getCachedSrdOfficialMonsters } from "./srd-cache";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+
+function mergeAndSortMonsters(
+  official: MonsterRow[],
+  custom: MonsterRow[],
+): MonsterRow[] {
+  if (custom.length === 0) return official;
+  return [...official, ...custom].sort((a, b) => {
+    if (a.challenge_rating !== b.challenge_rating) {
+      return a.challenge_rating - b.challenge_rating;
+    }
+    return a.name.localeCompare(b.name);
+  });
+}
 import {
   computeAuthoritativePlayerAttack,
   sortCombatantsByInitiative,
@@ -70,10 +84,12 @@ export async function getMonsterCompendiumData(): Promise<MonsterCompendiumData>
   const activeCamp = shell.activeCampaign;
   const isDm = activeCamp?.myRole === "dm";
 
-  const [monstersRes, encountersRes] = await Promise.all([
+  const [officialMonsters, customMonstersRes, encountersRes] = await Promise.all([
+    getCachedSrdOfficialMonsters(),
     supabase
       .from("monsters")
       .select("*")
+      .eq("owner_id", shell.userId)
       .order("challenge_rating", { ascending: true })
       .order("name", { ascending: true }),
     activeCamp && isDm
@@ -86,7 +102,10 @@ export async function getMonsterCompendiumData(): Promise<MonsterCompendiumData>
   ]);
 
   return {
-    monsters: monstersRes.data ?? [],
+    monsters: mergeAndSortMonsters(
+      officialMonsters,
+      customMonstersRes.data ?? [],
+    ),
     activeCampaignId: activeCamp?.id ?? null,
     isDm,
     encounters: encountersRes.data ?? [],
@@ -113,11 +132,19 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
   const supabase = await createServerSupabaseClient();
   const activeCamp = shell.activeCampaign;
 
-  const { data: monsters } = await supabase
-    .from("monsters")
-    .select("*")
-    .order("challenge_rating", { ascending: true })
-    .order("name", { ascending: true });
+  const [officialMonsters, customMonstersRes] = await Promise.all([
+    getCachedSrdOfficialMonsters(),
+    supabase
+      .from("monsters")
+      .select("*")
+      .eq("owner_id", shell.userId)
+      .order("challenge_rating", { ascending: true })
+      .order("name", { ascending: true }),
+  ]);
+  const monsters = mergeAndSortMonsters(
+    officialMonsters,
+    customMonstersRes.data ?? [],
+  );
 
   if (!activeCamp) {
     return {

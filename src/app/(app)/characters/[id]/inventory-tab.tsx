@@ -47,6 +47,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
+import { useI18n } from "@/lib/i18n/use-i18n";
 import { cn } from "@/lib/utils";
 
 const CATEGORIES: { value: "all" | ItemCategory; label: string }[] = [
@@ -90,6 +92,7 @@ export function InventoryTab({
     gp: character.gp,
     pp: character.pp,
   });
+  const { locale } = useI18n();
 
   // Modals
   const [srdOpen, setSrdOpen] = useState(false);
@@ -437,6 +440,23 @@ export function InventoryTab({
                     <span className="text-sm font-semibold text-parchment">
                       {item.name}
                     </span>
+                    <ItemDetailTooltip
+                      locale={locale}
+                      item={{
+                        name: item.name,
+                        category: item.category,
+                        rarity: item.rarity,
+                        weight: Number(item.weight),
+                        description: item.description,
+                        damageDice: item.damage_dice,
+                        damageType: item.damage_type,
+                        weaponFinesse: item.weapon_finesse,
+                        weaponRanged: item.weapon_ranged,
+                        armorClassBase: item.armor_class_base,
+                        dexCap: item.dex_cap,
+                        magicBonus: item.magic_bonus,
+                      }}
+                    />
                     <Badge
                       variant="outline"
                       className="border-border text-[10px] capitalize text-ink-muted"
@@ -555,8 +575,26 @@ export function InventoryTab({
                 key={item.id}
                 className="flex items-center justify-between rounded border border-border bg-abyss/70 px-3 py-2 text-xs"
               >
-                <div>
-                  <p className="font-semibold text-parchment">{item.name}</p>
+                <div className="min-w-0 pr-2">
+                  <div className="flex items-center gap-1.5">
+                    <p className="font-semibold text-parchment truncate">
+                      {item.name}
+                    </p>
+                    <ItemDetailTooltip
+                      locale={locale}
+                      item={{
+                        name: item.name,
+                        category: item.category,
+                        rarity: item.rarity,
+                        weight: Number(item.weight),
+                        description: item.description,
+                        damageDice: item.damage_dice,
+                        damageType: item.damage_type,
+                        armorClassBase: item.armor_class_base,
+                        dexCap: item.dex_cap,
+                      }}
+                    />
+                  </div>
                   <p className="text-[11px] text-ink-muted capitalize">
                     {item.category} · {Number(item.weight)} lb · {Number(item.cost_gp)} GP
                   </p>

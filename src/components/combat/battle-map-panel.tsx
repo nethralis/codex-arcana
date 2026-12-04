@@ -473,12 +473,13 @@ export function BattleMapPanel({
 
           {/* Draggable Circular Combatant Tokens */}
           {visibleCombatants.map((comb) => {
-            const pos =
-              localPositions[comb.id] ??
-              computeDefaultTokenPos(comb, visibleCombatants);
+            const isDragging = comb.id === draggingId;
+            const pos = isDragging
+              ? (localPositions[comb.id] ??
+                computeDefaultTokenPos(comb, visibleCombatants))
+              : computeDefaultTokenPos(comb, visibleCombatants);
             const isTurn = comb.id === activeTurnId;
             const isSelected = comb.id === selectedTokenId;
-            const isDragging = comb.id === draggingId;
             const isDead = comb.hp_current <= 0;
             const hpPct = Math.max(
               0,

@@ -93,7 +93,9 @@ export async function presentHandoutAction(
       pins: (d.pins ?? []) as unknown as NonNullable<Json>,
       is_active: true,
     })
-    .select("id")
+    .select(
+      "id, campaign_id, presented_by, title, subtitle, image_url, kind, is_active, target_user_ids, pins, created_at",
+    )
     .single();
 
   if (error || !created) {
@@ -103,7 +105,20 @@ export async function presentHandoutAction(
     };
   }
 
-  await broadcastCampaignEventServer(d.campaignId, "handout", "presented");
+  // Only include full handout payload in broadcast when public (private handouts stay RLS-gated)
+  await broadcastCampaignEventServer(
+    d.campaignId,
+    "handout",
+    "presented",
+    targetIds
+      ? { isPrivate: true }
+      : {
+          handout: {
+            ...created,
+            pins: d.pins ?? [],
+          },
+        },
+  );
 
   revalidatePath("/", "layout");
   revalidatePath(`/campaigns/${d.campaignId}`);
@@ -151,7 +166,9 @@ export async function dismissHandoutAction(
     return { ok: false, error: error.message };
   }
 
-  await broadcastCampaignEventServer(campaignId, "handout", "dismissed");
+  await broadcastCampaignEventServer(campaignId, "handout", "dismissed", {
+    dismissed: true,
+  });
 
   revalidatePath("/", "layout");
   revalidatePath(`/campaigns/${campaignId}`);

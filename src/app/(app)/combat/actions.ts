@@ -636,7 +636,12 @@ export async function updateCombatantPositionAction(input: {
 
   if (error) return { ok: false, error: error.message };
 
-  await broadcastCampaignEventServer(comb.campaign_id, "combat", "token_moved");
+  await broadcastCampaignEventServer(comb.campaign_id, "combat", "token_moved", {
+    combatantId: comb.id,
+    encounterId: comb.encounter_id,
+    x: clampedX,
+    y: clampedY,
+  });
   revalidatePath("/combat");
   return { ok: true };
 }
@@ -961,6 +966,11 @@ export async function applyCombatantHpAction(
   delta: number,
 ): Promise<
   CombatActionResult<{
+    hpCurrent: number;
+    hpTemp: number;
+    isConcentrating: boolean;
+    deathSaveSuccesses: number;
+    deathSaveFailures: number;
     concentrationCheckDc: number | null;
     instantDeath: boolean;
   }>
@@ -998,15 +1008,32 @@ export async function applyCombatantHpAction(
     });
   }
 
-  await broadcastEncounterUpdate(
-    row.encounter_id,
-    "hp_updated",
-    row.kind === "pc" && Boolean(row.character_id),
-  );
+  await broadcastCampaignEventServer(row.campaign_id, "combat", "hp_updated", {
+    combatantId: row.id,
+    encounterId: row.encounter_id,
+    hpCurrent: computed.hpCurrent,
+    hpTemp: computed.hpTemp,
+    isConcentrating: computed.isConcentrating,
+    deathSaveSuccesses: computed.deathSaveSuccesses,
+    deathSaveFailures: computed.deathSaveFailures,
+  });
+  if (row.kind === "pc" && row.character_id) {
+    await broadcastCampaignEventServer(row.campaign_id, "character", "hp_updated", {
+      characterId: row.character_id,
+      hpCurrent: computed.hpCurrent,
+      hpTemp: computed.hpTemp,
+    });
+  }
+
   revalidatePath("/combat");
   return {
     ok: true,
     data: {
+      hpCurrent: computed.hpCurrent,
+      hpTemp: computed.hpTemp,
+      isConcentrating: computed.isConcentrating,
+      deathSaveSuccesses: computed.deathSaveSuccesses,
+      deathSaveFailures: computed.deathSaveFailures,
       concentrationCheckDc: computed.concentrationCheckDc,
       instantDeath: computed.instantDeath,
     },

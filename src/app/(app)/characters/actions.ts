@@ -66,8 +66,18 @@ async function syncCharacterToActiveCombats(
   }
 
   for (const cid of touchedCampaigns) {
-    await broadcastCampaignEventServer(cid, "character", "hp_synced");
-    await broadcastCampaignEventServer(cid, "combat", "pc_hp_synced");
+    await broadcastCampaignEventServer(cid, "character", "hp_synced", {
+      characterId,
+      ...(fields.hp_current !== undefined ? { hpCurrent: fields.hp_current } : {}),
+      ...(fields.hp_max !== undefined ? { hpMax: fields.hp_max } : {}),
+      ...(fields.hp_temp !== undefined ? { hpTemp: fields.hp_temp } : {}),
+    });
+    await broadcastCampaignEventServer(cid, "combat", "pc_hp_synced", {
+      characterId,
+      ...(fields.hp_current !== undefined ? { hpCurrent: fields.hp_current } : {}),
+      ...(fields.hp_max !== undefined ? { hpMax: fields.hp_max } : {}),
+      ...(fields.hp_temp !== undefined ? { hpTemp: fields.hp_temp } : {}),
+    });
     revalidatePath(`/campaigns/${cid}`);
   }
   revalidatePath("/combat");

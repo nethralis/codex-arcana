@@ -180,9 +180,21 @@ export function CampaignDetailClient({
     campaignId: campaign.id,
     tables: ["campaigns", "characters"],
     events: ["shop", "rest", "campaign", "character"],
-    debounceMs: 250,
+    debounceMs: 200,
     routerDebounceMs: 1800,
-    onUpdate: (_ev, source) => {
+    onUpdate: (eventType, source, meta) => {
+      // 0ms direct Shop Open/Close toggle from Broadcast payload (zero HTTP/SSR needed!)
+      if (eventType === "shop" && meta && typeof meta.shopOpen === "boolean") {
+        setLiveShopOverride({
+          campaignId: campaign.id,
+          shopOpen: meta.shopOpen,
+          propVal: campaign.shop_open,
+        });
+        if (!meta.shopOpen) {
+          setPlayerShopOpen(false);
+        }
+        return;
+      }
       void syncLiveCampaignShop(source === "soft_refresh");
     },
     refreshRouter: true,

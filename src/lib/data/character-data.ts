@@ -1,6 +1,14 @@
 import "server-only";
 import { notFound, redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  getCachedSrdBackgrounds,
+  getCachedSrdClasses,
+  getCachedSrdItems,
+  getCachedSrdSpecies,
+  getCachedSrdSpells,
+  getCachedSrdSubclasses,
+} from "@/lib/data/srd-cache";
 import type {
   BackgroundRow,
   CharacterAbilitiesRow,
@@ -29,54 +37,27 @@ export interface CharacterBuilderCompendium {
 export async function getCharacterBuilderCompendium(
   rulesetId = "dnd5e-2024",
 ): Promise<CharacterBuilderCompendium> {
-  const supabase = await createServerSupabaseClient();
   // Fall back to dnd5e-2024 SRD catalog if 2014 doesn't have separate rows seeded yet
   const targetRuleset = "dnd5e-2024";
 
-  const [speciesRes, classesRes, subclassesRes, backgroundsRes, itemsRes, spellsRes] =
+  const [species, classes, subclasses, backgrounds, items, spells] =
     await Promise.all([
-      supabase
-        .from("species")
-        .select("*")
-        .eq("ruleset_id", targetRuleset)
-        .order("name"),
-      supabase
-        .from("classes")
-        .select("*")
-        .eq("ruleset_id", targetRuleset)
-        .order("name"),
-      supabase
-        .from("subclasses")
-        .select("*")
-        .eq("ruleset_id", targetRuleset)
-        .order("name"),
-      supabase
-        .from("backgrounds")
-        .select("*")
-        .eq("ruleset_id", targetRuleset)
-        .order("name"),
-      supabase
-        .from("items")
-        .select("*")
-        .eq("ruleset_id", targetRuleset)
-        .order("category")
-        .order("name"),
-      supabase
-        .from("spells")
-        .select("*")
-        .eq("ruleset_id", targetRuleset)
-        .order("level")
-        .order("name"),
+      getCachedSrdSpecies(targetRuleset),
+      getCachedSrdClasses(targetRuleset),
+      getCachedSrdSubclasses(targetRuleset),
+      getCachedSrdBackgrounds(targetRuleset),
+      getCachedSrdItems(targetRuleset),
+      getCachedSrdSpells(targetRuleset),
     ]);
 
   return {
     rulesetId,
-    species: speciesRes.data ?? [],
-    classes: classesRes.data ?? [],
-    subclasses: subclassesRes.data ?? [],
-    backgrounds: backgroundsRes.data ?? [],
-    items: itemsRes.data ?? [],
-    spells: spellsRes.data ?? [],
+    species,
+    classes,
+    subclasses,
+    backgrounds,
+    items,
+    spells,
   };
 }
 
@@ -172,11 +153,11 @@ export async function getFullCharacterSheetData(
           .eq("character_id", characterId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
-    supabase.from("items").select("*").order("category").order("name"),
-    supabase.from("spells").select("*").order("level").order("name"),
+    getCachedSrdItems(),
+    getCachedSrdSpells(),
   ]);
 
-  const allSpells = compSpellsRes.data ?? [];
+  const allSpells = compSpellsRes;
   const spellById = new Map(allSpells.map((s) => [s.id, s]));
 
   const joinedSpells: CharacterSpellWithDetail[] = (charSpellsRes.data ?? [])
@@ -209,7 +190,7 @@ export async function getFullCharacterSheetData(
     inventory: inventoryRes.data ?? [],
     spells: joinedSpells,
     privateNotes: isOwner ? (notesRes.data?.notes ?? "") : null,
-    compendiumItems: compItemsRes.data ?? [],
+    compendiumItems: compItemsRes,
     compendiumSpells: allSpells,
   };
 }
@@ -231,8 +212,8 @@ export async function getSpellbookPageData(): Promise<SpellbookPageData> {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const [spellsRes, favsRes, charsRes] = await Promise.all([
-    supabase.from("spells").select("*").order("level").order("name"),
+  const [spells, favsRes, charsRes] = await Promise.all([
+    getCachedSrdSpells(),
     supabase
       .from("user_favorite_spells")
       .select("spell_id")
@@ -258,7 +239,7 @@ export async function getSpellbookPageData(): Promise<SpellbookPageData> {
   }
 
   return {
-    spells: spellsRes.data ?? [],
+    spells,
     favoriteSpellIds: (favsRes.data ?? []).map((f) => f.spell_id),
     myCharacters: myChars,
     characterSpellPairs: charSpellPairs,

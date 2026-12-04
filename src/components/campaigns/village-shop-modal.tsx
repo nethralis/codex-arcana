@@ -33,6 +33,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
 import { cn } from "@/lib/utils";
 
 export interface ShopBuyerCharacter {
@@ -304,6 +305,16 @@ export function VillageShopModal({
                     <p className="text-sm font-semibold text-parchment">
                       {pickLocalized(item.name, locale)}
                     </p>
+                    <ItemDetailTooltip
+                      locale={locale}
+                      item={{
+                        name: pickLocalized(item.name, locale),
+                        category: item.category,
+                        rarity: item.rarity,
+                        weight: item.weight,
+                        description: pickLocalized(item.description, locale),
+                      }}
+                    />
                     <Badge
                       variant="outline"
                       className="border-gold/45 bg-gold/10 font-mono text-[10px] text-gold-bright"

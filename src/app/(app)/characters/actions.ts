@@ -20,6 +20,8 @@ import {
   getClassStarterPackItems,
   getRecommendedStarterSpellIds,
 } from "@/game/character/starter-packs";
+import { matchEquipmentPack } from "@/game/items/equipment-packs";
+import { findEssentialSrdItemById } from "@/game/items/essential-srd-items";
 import { RULESET_IDS, isRulesetId, type RulesetId } from "@/game/rulesets";
 import {
   createAdminSupabaseClient,
@@ -130,8 +132,8 @@ const fullCharacterCreateSchema = z.object({
   expertiseSkills: z.array(z.string().regex(/^[a-z_]+$/)).max(8),
   toolProficiencies: z.array(z.string().trim().max(60)).max(12),
   languages: z.array(z.string().trim().max(60)).min(1).max(12),
-  // Step 7: Equipment & Spells
-  startingItemIds: z.array(z.uuid()).max(30),
+  // Step 7: Equipment & Spells (supports both DB UUIDs and built-in `srd-essential:` slugs)
+  startingItemIds: z.array(z.string().trim().min(1).max(120)).max(30),
   startingGold: z.number().int().min(0).max(50000),
   initialSpellIds: z.array(z.uuid()).max(40).optional(),
   appearanceConfig: z.record(z.string(), z.unknown()).optional(),
@@ -213,6 +215,13 @@ export async function createFullCharacterAction(
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "You must be signed in." };
 
+  const dbStartingItemIds = data.startingItemIds.filter(
+    (id) => !id.startsWith("srd-essential:"),
+  );
+  const essentialStartingItems = data.startingItemIds
+    .map((id) => findEssentialSrdItemById(id))
+    .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
   const [speciesRes, classRes, subclassRes, bgRes, itemsRes] = await Promise.all([
     supabase
       .from("species")
@@ -236,8 +245,8 @@ export async function createFullCharacterAction(
       .select("*")
       .eq("slug", data.backgroundSlug)
       .maybeSingle(),
-    data.startingItemIds.length > 0
-      ? supabase.from("items").select("*").in("id", data.startingItemIds)
+    dbStartingItemIds.length > 0
+      ? supabase.from("items").select("*").in("id", dbStartingItemIds)
       : Promise.resolve({ data: [] }),
   ]);
 
@@ -435,10 +444,16 @@ export async function createFullCharacterAction(
     await supabase.from("character_features").insert(featureInserts);
   }
 
-  // 4. Starting Inventory (SRD picks + unpacked Class Starting Equipment Pack: Torch, Rations, Rope, Waterskin, Arrows/Tools/Focus)
+  // 4. Starting Inventory (SRD picks + Essential SRD picks + unpacked Class Starting Equipment Pack)
   const autoStarterPack = getClassStarterPackItems(classRow.slug, {
-    selectedItemSlugs: inventoryDrafts.map(({ item }) => item.slug),
-    existingItemNames: inventoryDrafts.map(({ item }) => item.name),
+    selectedItemSlugs: [
+      ...inventoryDrafts.map(({ item }) => item.slug),
+      ...essentialStartingItems.map((e) => e.slug),
+    ],
+    existingItemNames: [
+      ...inventoryDrafts.map(({ item }) => item.name),
+      ...essentialStartingItems.map((e) => e.name),
+    ],
   });
 
   const inventoryInserts: Database["public"]["Tables"]["character_inventory"]["Insert"][] =
@@ -461,6 +476,25 @@ export async function createFullCharacterAction(
         magic_bonus: item.magic_bonus,
         properties: item.properties,
         description: item.description,
+      })),
+      ...essentialStartingItems.map((ess) => ({
+        character_id: character.id,
+        item_id: null,
+        name: ess.name,
+        category: ess.category,
+        rarity: ess.rarity,
+        quantity: ess.defaultQuantity,
+        weight: ess.weight,
+        equipped: false,
+        armor_class_base: null,
+        dex_cap: null,
+        damage_dice: null,
+        damage_type: null,
+        weapon_finesse: false,
+        weapon_ranged: false,
+        magic_bonus: 0,
+        properties: ess.properties,
+        description: ess.description,
       })),
       ...autoStarterPack.map((packItem) => ({
         character_id: character.id,
@@ -1057,6 +1091,43 @@ export async function addSrdItemToCharacterAction(
   const qty = Math.min(Math.max(Math.trunc(quantity), 1), 999);
   const supabase = await createServerSupabaseClient();
 
+  // Support guaranteed built-in Essential SRD fallback items seamlessly
+  const essential = findEssentialSrdItemById(itemId);
+  if (essential) {
+    const addQty = essential.defaultQuantity > 1 && qty === 1
+      ? essential.defaultQuantity
+      : qty;
+    const { data: existingByName } = await supabase
+      .from("character_inventory")
+      .select("id, quantity")
+      .eq("character_id", characterId)
+      .ilike("name", essential.name)
+      .eq("equipped", false)
+      .maybeSingle();
+
+    if (existingByName) {
+      const { error } = await supabase
+        .from("character_inventory")
+        .update({ quantity: Math.min(9999, existingByName.quantity + addQty) })
+        .eq("id", existingByName.id);
+      if (error) return { ok: false, error: error.message };
+    } else {
+      const { error } = await supabase.from("character_inventory").insert({
+        character_id: characterId,
+        name: essential.name,
+        category: essential.category,
+        rarity: essential.rarity,
+        quantity: addQty,
+        weight: essential.weight,
+        equipped: false,
+        properties: essential.properties,
+        description: essential.description,
+      });
+      if (error) return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  }
+
   const { data: item } = await supabase
     .from("items")
     .select("*")
@@ -1254,6 +1325,121 @@ export async function removeInventoryItemAction(
 
   await recomputeAndSaveArmorClass(characterId);
   return { ok: true };
+}
+
+/**
+ * Unpacks a D&D equipment pack (Explorer's Pack, Dungeoneer's Pack, Burglar's Pack,
+ * Priest's Pack, Scholar's Pack, etc.) into its canonical individual inventory items.
+ */
+export async function unpackInventoryPackAction(
+  characterId: string,
+  inventoryId: string,
+): Promise<
+  CharacterActionResult<{
+    packLabel: string;
+    addedCount: number;
+    inventory: Database["public"]["Tables"]["character_inventory"]["Row"][];
+  }>
+> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const { data: packRow } = await supabase
+    .from("character_inventory")
+    .select("*")
+    .eq("id", inventoryId)
+    .eq("character_id", characterId)
+    .maybeSingle();
+
+  if (!packRow) {
+    return { ok: false, error: "Item paket tidak ditemukan di inventory." };
+  }
+
+  const packSpec = matchEquipmentPack(packRow.name);
+  if (!packSpec) {
+    return {
+      ok: false,
+      error: `"${packRow.name}" bukan paket perlengkapan yang dapat dibuka.`,
+    };
+  }
+
+  // Decrement pack quantity (or delete row if quantity <= 1)
+  if (packRow.quantity > 1) {
+    const { error: decErr } = await supabase
+      .from("character_inventory")
+      .update({ quantity: packRow.quantity - 1 })
+      .eq("id", packRow.id)
+      .eq("character_id", characterId);
+    if (decErr) return { ok: false, error: decErr.message };
+  } else {
+    const { error: delErr } = await supabase
+      .from("character_inventory")
+      .delete()
+      .eq("id", packRow.id)
+      .eq("character_id", characterId);
+    if (delErr) return { ok: false, error: delErr.message };
+  }
+
+  // Merge with existing inventory rows of matching name (case-insensitive)
+  const { data: existingRows } = await supabase
+    .from("character_inventory")
+    .select("id, name, quantity")
+    .eq("character_id", characterId);
+
+  const byLowerName = new Map(
+    (existingRows ?? []).map((r) => [r.name.toLowerCase().trim(), r]),
+  );
+
+  const toInsert: Database["public"]["Tables"]["character_inventory"]["Insert"][] =
+    [];
+
+  for (const item of packSpec.items) {
+    const existing = byLowerName.get(item.name.toLowerCase().trim());
+    if (existing) {
+      await supabase
+        .from("character_inventory")
+        .update({ quantity: Math.min(9999, existing.quantity + item.quantity) })
+        .eq("id", existing.id)
+        .eq("character_id", characterId);
+    } else {
+      toInsert.push({
+        character_id: characterId,
+        name: item.name,
+        category: item.category,
+        rarity: "common",
+        quantity: item.quantity,
+        weight: item.weight,
+        equipped: false,
+        description: item.description,
+      });
+    }
+  }
+
+  if (toInsert.length > 0) {
+    const { error: insErr } = await supabase
+      .from("character_inventory")
+      .insert(toInsert);
+    if (insErr) return { ok: false, error: insErr.message };
+  }
+
+  const { data: updatedInv } = await supabase
+    .from("character_inventory")
+    .select("*")
+    .eq("character_id", characterId)
+    .order("equipped", { ascending: false })
+    .order("name", { ascending: true });
+
+  return {
+    ok: true,
+    data: {
+      packLabel: packSpec.label,
+      addedCount: packSpec.items.length,
+      inventory: updatedInv ?? [],
+    },
+  };
 }
 
 export async function updateCharacterCurrencyAction(

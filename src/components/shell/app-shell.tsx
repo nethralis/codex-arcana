@@ -45,6 +45,7 @@ import { SkillCheckLiveBanner } from "@/components/skill-checks/skill-check-live
 import { LiveHandoutOverlay } from "@/components/handouts/live-handout-overlay";
 import { PlayerCharacterHud } from "@/components/shell/player-character-hud";
 import { PlayerActionHub } from "@/components/shell/player-action-hub";
+import { DmActionHub } from "@/components/shell/dm-action-hub";
 import { ItemGiftPopup } from "@/components/shell/item-gift-popup";
 import { CombatConditionPopup } from "@/components/shell/combat-condition-popup";
 import { SoftRefreshButton } from "@/components/shell/soft-refresh-button";
@@ -858,7 +859,9 @@ export function AppShell({
           <CommandSeparator />
 
           <CommandGroup heading="Navigasi">
-            {MAIN_NAVIGATION.map((item) => {
+            {MAIN_NAVIGATION.filter(
+              (item) => !(isPlayerFocusMode && item.key === "monsters"),
+            ).map((item) => {
               const Icon = item.icon;
               const navLabel =
                 t.nav[item.key as keyof typeof t.nav] ?? item.label;
@@ -891,16 +894,18 @@ export function AppShell({
           initialCharacter={data.activePlayerCharacter}
           initialExtras={data.campaignLiveExtras}
         />
+      ) : data.activeCampaign && viewerRole === "dm" ? (
+        <DmActionHub
+          campaignId={data.activeCampaign.id}
+          rulesetId={data.activeCampaign.ruleset_id}
+          initialShopOpen={Boolean(data.activeCampaign.shop_open)}
+          initialSkillChecks={data.skillCheckRequests}
+          initialHandout={data.activeHandout}
+          initialExtras={data.campaignLiveExtras}
+          initialActivities={data.notifications}
+        />
       ) : (
-        <div
-          className={cn(
-            "fixed right-4 z-40 print:hidden",
-            pathname.startsWith("/campaigns/") && pathname !== "/campaigns"
-              ? "bottom-44"
-              : "bottom-4",
-          )}
-          style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
-        >
+        <div className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
           <SoftRefreshButton campaignId={data.activeCampaign?.id ?? null} />
         </div>
       )}

@@ -6,6 +6,7 @@ import {
   Coins,
   Loader2,
   Minus,
+  PackageOpen,
   PackagePlus,
   Plus,
   Scale,
@@ -27,9 +28,11 @@ import {
   addSrdItemToCharacterAction,
   removeInventoryItemAction,
   toggleEquipInventoryItemAction,
+  unpackInventoryPackAction,
   updateCharacterCurrencyAction,
   updateInventoryQuantityAction,
 } from "../actions";
+import { isUnpackablePack } from "@/game/items/equipment-packs";
 import { calculateInventorySummary } from "@/game/character/calculations";
 import { isRulesetId } from "@/game/rulesets";
 import { Button } from "@/components/ui/button";
@@ -242,6 +245,24 @@ export function InventoryTab({
         toast.error(res.error ?? "Could not remove item");
         onInventoryChange?.(prev);
       }
+    });
+  }
+
+  function handleUnpackPack(item: CharacterInventoryRow) {
+    startTransition(async () => {
+      const res = await unpackInventoryPackAction(character.id, item.id);
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal membuka paket perlengkapan.");
+        return;
+      }
+      if (onInventoryChange) {
+        onInventoryChange(res.data.inventory);
+      } else {
+        scheduleGlobalRouterRefresh(() => router.refresh());
+      }
+      toast.success(
+        `${res.data.packLabel} berhasil dibuka! ${res.data.addedCount} jenis perlengkapan masuk ke tas.`,
+      );
     });
   }
 
@@ -558,6 +579,18 @@ export function InventoryTab({
                         </button>
                       </div>
 
+                      {isUnpackablePack(item.name) && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={isPending}
+                          onClick={() => handleUnpackPack(item)}
+                          className="bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90"
+                        >
+                          <PackageOpen className="size-3.5" /> Buka Paket
+                        </Button>
+                      )}
+
                       {equippable && (
                         <Button
                           type="button"
@@ -616,9 +649,6 @@ export function InventoryTab({
               >
                 <div className="min-w-0 pr-2">
                   <div className="flex items-center gap-1.5">
-                    <p className="font-semibold text-parchment truncate">
-                      {item.name}
-                    </p>
                     <ItemDetailTooltip
                       locale={locale}
                       item={{
@@ -632,7 +662,10 @@ export function InventoryTab({
                         armorClassBase: item.armor_class_base,
                         dexCap: item.dex_cap,
                       }}
-                    />
+                      className="font-semibold text-parchment truncate"
+                    >
+                      {item.name}
+                    </ItemDetailTooltip>
                   </div>
                   <p className="text-[11px] text-ink-muted capitalize">
                     {item.category} · {Number(item.weight)} lb · {Number(item.cost_gp)} GP

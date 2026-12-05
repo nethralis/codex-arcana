@@ -1470,7 +1470,10 @@ export async function resolveAttackAction(
     {
       encounterId: encounter.id,
       attackerId: attacker.id,
+      attackerName: attacker.name,
       targetId: target.id,
+      outcome: resolution.outcome,
+      summary,
       hpCurrent: targetHpAfter,
       hpTemp: targetHpTempAfter,
       isConcentrating: targetIsConcentrating,

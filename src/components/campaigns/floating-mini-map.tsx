@@ -409,8 +409,8 @@ export function FloatingMiniMap({
 
   return (
     <>
-      {/* Bottom-Right Floating Container */}
-      <div className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-40 print:hidden">
+      {/* Bottom-Right Floating Container — safely elevated above the DM Floating Stack ([Soft Refresh] + [👑 Aksi DM]) */}
+      <div className="fixed bottom-[calc(8.5rem+env(safe-area-inset-bottom))] right-4 sm:bottom-[calc(8.75rem+env(safe-area-inset-bottom))] sm:right-4 z-30 print:hidden">
         {mode === "minimized" ? (
           <ActionTooltip
             side="left"

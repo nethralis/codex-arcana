@@ -44,6 +44,7 @@ import {
   type ShopBuyerCharacter,
 } from "@/components/campaigns/village-shop-modal";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
+import { PlayerQuickCharacterDrawer } from "@/components/shell/player-quick-character-drawer";
 import { SoftRefreshButton } from "@/components/shell/soft-refresh-button";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -103,6 +104,7 @@ export function PlayerActionHub({
   const requestOpenHandout = usePlayerHubStore((s) => s.requestOpenHandout);
 
   const [hubOpen, setHubOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [expandedSections, setExpandedSections] = useState<
     Record<HubSectionKey, boolean>
   >({
@@ -244,9 +246,48 @@ export function PlayerActionHub({
       "characters",
       "encounters",
     ],
-    events: ["skill_check", "handout", "shop", "rest", "combat", "character", "campaign"],
+    events: [
+      "skill_check",
+      "handout",
+      "shop",
+      "rest",
+      "combat",
+      "character",
+      "campaign",
+      "proposal",
+    ],
     debounceMs: 150,
     onUpdate: (eventType, source, meta) => {
+      // Live feedback when DM approves/rejects a player's Quest proposal
+      if (eventType === "proposal" && meta) {
+        const targetUid =
+          typeof meta.targetUserId === "string" ? meta.targetUserId : null;
+        if (targetUid === currentUserId) {
+          const summary =
+            typeof meta.summary === "string"
+              ? meta.summary
+              : source === "approved"
+                ? "DM menyetujui ajuan aksimu!"
+                : "DM menolak ajuan aksimu.";
+          if (source === "approved") {
+            toast.success(summary, { id: "player-proposal-decision" });
+            void fetchLive({ force: true });
+          } else if (source === "rejected") {
+            toast.error(summary, { id: "player-proposal-decision" });
+          }
+        }
+        return;
+      }
+
+      // Live party spell cast notice ("Ash menggunakan Fire Bolt!")
+      if (eventType === "combat" && source === "spell_cast" && meta) {
+        if (typeof meta.summary === "string") {
+          toast.info(meta.summary, { id: "combat-spell-live", duration: 5000 });
+        }
+        void fetchLive({ force: false });
+        return;
+      }
+
       // 0ms direct Broadcast state updates (avoids redundant HTTP/SSR calls!)
       if (eventType === "shop" && meta && typeof meta.shopOpen === "boolean") {
         const nextOpen = meta.shopOpen;
@@ -658,11 +699,8 @@ export function PlayerActionHub({
         />
       )}
 
-      {/* 4. FLOATING ACTION BUTTON ("Pusat Aksi Pemain") + CATEGORIZED PANEL */}
-      <div
-        className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2.5 print:hidden"
-        style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
-      >
+      {/* 4. UNIFIED ANTI-COLLISION VERTICAL STACK FOR PLAYER (Top -> Bottom: Soft Refresh -> Avatar -> Aksi) */}
+      <div className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
         {hubOpen && (
           <div className="w-[min(92vw,340px)] max-h-[72dvh] flex flex-col overflow-hidden rounded-xl border border-gold/50 bg-obsidian/98 shadow-[0_16px_50px_-10px_rgba(0,0,0,0.9)] backdrop-blur-md">
             {/* Panel Header */}
@@ -1080,7 +1118,7 @@ export function PlayerActionHub({
           </div>
         )}
 
-        {/* Floating Soft-Refresh Button directly above Aksi FAB */}
+        {/* Top of Player Stack: Soft Refresh */}
         {!hubOpen && (
           <SoftRefreshButton
             campaignId={campaignId}
@@ -1088,7 +1126,33 @@ export function PlayerActionHub({
           />
         )}
 
-        {/* Floating Action Button (FAB) with Clear Context Notification Summary */}
+        {/* Middle of Player Stack: Circular Character Portrait Button -> Quick Character Drawer */}
+        {!hubOpen && effectiveCharacter && (
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-label={`Buka Quick Character Sheet ${effectiveCharacter.name}`}
+            title={`Quick Sheet: ${effectiveCharacter.name} (HP ${effectiveCharacter.hpCurrent}/${effectiveCharacter.hpMax})`}
+            className="group relative flex size-12 items-center justify-center rounded-full border-2 border-gold/80 bg-obsidian shadow-[0_8px_24px_rgba(0,0,0,0.8)] transition-transform hover:scale-105 hover:border-gold-bright active:scale-95"
+          >
+            <div className="size-10 overflow-hidden rounded-full">
+              <CharacterAvatar
+                config={effectiveCharacter.appearanceConfig}
+                portraitUrl={effectiveCharacter.portraitPath}
+                speciesSlug={effectiveCharacter.speciesSlug}
+                classSlug={effectiveCharacter.classSlug}
+                name={effectiveCharacter.name}
+                size="sm"
+                className="size-10 rounded-full"
+              />
+            </div>
+            <span className="absolute -bottom-1 -right-1 rounded-full border border-abyss bg-emerald-rpg px-1.5 font-mono text-[9px] font-bold text-parchment shadow">
+              {effectiveCharacter.hpCurrent}
+            </span>
+          </button>
+        )}
+
+        {/* Bottom of Player Stack: Floating Action Button (Aksi) */}
         <button
           type="button"
           onClick={handleToggleHub}
@@ -1129,6 +1193,20 @@ export function PlayerActionHub({
           )}
         </button>
       </div>
+
+      {/* Quick Character Sheet Drawer (4 Tabs without leaving Campaign / Combat) */}
+      {effectiveCharacter && (
+        <PlayerQuickCharacterDrawer
+          open={drawerOpen}
+          onOpenChange={setDrawerOpen}
+          campaignId={campaignId}
+          character={effectiveCharacter}
+          hasActiveCombat={effectiveHasCombat}
+          pendingSkillChecks={pendingForMe}
+          onTriggerPendingCheck={(req) => setActiveCheckModalId(req.id)}
+          onRefreshLive={() => fetchLive({ force: true })}
+        />
+      )}
     </>
   );
 }

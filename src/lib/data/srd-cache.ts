@@ -13,6 +13,7 @@ import type {
 } from "@/types/database";
 import { getPublicSupabaseEnv } from "@/lib/env";
 import { SERVER_QUERY_TIMEOUT_MS } from "@/lib/supabase/server";
+import { mergeEssentialSrdItems } from "@/game/items/essential-srd-items";
 import { assertNonEmptySrdRows } from "./srd-cache-guard";
 
 const SRD_REVALIDATE_SECONDS = 3600; // 1 hour cache for static SRD D&D reference tables
@@ -167,8 +168,9 @@ export function getCachedSrdBackgrounds(rulesetId = "dnd5e-2024"): Promise<Backg
   return safeSrdCacheRead(() => _cachedSrdBackgrounds(rulesetId));
 }
 
-export function getCachedSrdItems(rulesetId?: string): Promise<ItemRow[]> {
-  return safeSrdCacheRead(() => _cachedSrdItems(rulesetId));
+export async function getCachedSrdItems(rulesetId?: string): Promise<ItemRow[]> {
+  const rows = await safeSrdCacheRead(() => _cachedSrdItems(rulesetId));
+  return mergeEssentialSrdItems(rows, rulesetId ?? "dnd5e-2024");
 }
 
 export function getCachedSrdSpells(rulesetId?: string): Promise<SpellRow[]> {

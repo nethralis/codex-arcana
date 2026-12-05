@@ -126,6 +126,10 @@ export interface InlineItemCardSpec {
   dmNote: LocalizedText;
   imageUrl: string;
   rarity: "common" | "uncommon" | "rare" | "very_rare" | "artifact";
+  /** Optional inventory category used when DM grants this item to players */
+  category?: "weapon" | "armor" | "shield" | "consumable" | "gear" | "tool" | "magic" | "treasure" | "custom";
+  /** Optional item weight in lb */
+  weight?: number;
 }
 
 export interface StorySceneVisuals {

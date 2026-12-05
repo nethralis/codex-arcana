@@ -137,7 +137,16 @@ export function DiceRollerPanel({
     initialRolls.length > 0,
   );
   const [isPending, startTransition] = useTransition();
+  const [cooldownSec, setCooldownSec] = useState<number>(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    if (cooldownSec <= 0) return;
+    const timer = setTimeout(() => {
+      setCooldownSec((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [cooldownSec]);
 
   const realtimeStatus = useCampaignRealtime({
     campaignId: activeCampaignId,
@@ -205,14 +214,23 @@ export function DiceRollerPanel({
   }
 
   function executeRoll(customExpr?: string, customLabel?: string) {
+    if (cooldownSec > 0) {
+      toast.info(`Tunggu ${cooldownSec}d sebelum melempar dadu lagi.`, {
+        id: "dice-cooldown",
+      });
+      return;
+    }
     const targetExpr = (customExpr ?? expression).trim();
     if (!isValidDiceNotation(targetExpr)) {
-      toast.error("Notasi dadu tidak valid. Coba 1d20+5, 2d6+3, atau 2d20kh1.");
+      toast.error("Notasi dadu tidak valid. Coba 1d20+5, 2d6+3, atau 2d20kh1.", {
+        id: "dice-roll-result",
+      });
       return;
     }
     if (customExpr) setExpression(customExpr);
     if (customLabel !== undefined) setLabel(customLabel);
 
+    setCooldownSec(3);
     setIsRollingAnim(true);
     setShowLatestOnTray(false);
     if (intervalRef.current) clearInterval(intervalRef.current);
@@ -241,7 +259,9 @@ export function DiceRollerPanel({
       setIsRollingAnim(false);
 
       if (!res.ok || !res.data) {
-        toast.error(res.error ?? "Lemparan dadu gagal.");
+        toast.error(res.error ?? "Lemparan dadu gagal.", {
+          id: "dice-roll-result",
+        });
         return;
       }
 
@@ -251,6 +271,20 @@ export function DiceRollerPanel({
       setLocalRolls((prev) =>
         [row, ...prev.filter((r) => r.id !== row.id)].slice(0, 25),
       );
+      if (row.is_critical_hit) {
+        toast.success(`NATURAL 20! ${row.notation} = ${row.total}`, {
+          id: "dice-roll-result",
+        });
+      } else if (row.is_critical_fail) {
+        toast.error(`NATURAL 1! ${row.notation} = ${row.total}`, {
+          id: "dice-roll-result",
+        });
+      } else {
+        toast.info(
+          `${row.label ? `${row.label}: ` : ""}${row.notation} = ${row.total}`,
+          { id: "dice-roll-result" },
+        );
+      }
     });
   }
 
@@ -551,7 +585,7 @@ export function DiceRollerPanel({
           />
           <Button
             type="submit"
-            disabled={isPending || isRollingAnim}
+            disabled={isPending || isRollingAnim || cooldownSec > 0}
             className="bg-gold text-abyss font-semibold hover:bg-gold-bright shrink-0"
           >
             {isPending || isRollingAnim ? (
@@ -559,7 +593,11 @@ export function DiceRollerPanel({
             ) : (
               <Dices className="size-4" />
             )}
-            {isRollingAnim ? t.dice.rolling : t.dice.rollAction}
+            {isRollingAnim
+              ? t.dice.rolling
+              : cooldownSec > 0
+                ? `Tunggu ${cooldownSec}d...`
+                : t.dice.rollAction}
           </Button>
         </div>
 
@@ -597,7 +635,7 @@ export function DiceRollerPanel({
                 type="button"
                 size="xs"
                 variant="outline"
-                disabled={isPending || isRollingAnim}
+                disabled={isPending || isRollingAnim || cooldownSec > 0}
                 onClick={() => executeRoll(p.expr, p.label)}
                 className="border-border bg-obsidian text-xs text-parchment hover:border-gold/50 hover:text-gold-bright"
               >

@@ -1,25 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Eye,
-  EyeOff,
   Gem,
   Image as ImageIcon,
-  Loader2,
   Map as MapIcon,
   MapPin,
   Swords,
   UserRound,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 import type {
   ActiveCampaignHandout,
   PublicHandoutPin,
 } from "@/lib/data/handouts-data";
-import { dismissHandoutAction } from "@/app/(app)/handouts/actions";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { usePlayerHubStore } from "@/stores/player-hub-store";
@@ -226,11 +221,9 @@ export function LiveHandoutOverlay({
   isDm,
   activeHandout,
 }: LiveHandoutOverlayProps) {
-  const [isPending, startTransition] = useTransition();
   const [minimizedHandoutId, setMinimizedHandoutId] = useState<string | null>(
     null,
   );
-  const [dmPreviewOpen, setDmPreviewOpen] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
 
   // Listen to explicit reopen requests from the Player Floating Action Hub
@@ -281,7 +274,7 @@ export function LiveHandoutOverlay({
     return activeHandout;
   }, [liveOverride, campaignId, propSig, activeHandout]);
 
-  const realtimeStatus = useCampaignRealtime({
+  useCampaignRealtime({
     campaignId,
     tables: ["campaign_handouts"],
     events: ["handout", "campaign"],
@@ -318,112 +311,13 @@ export function LiveHandoutOverlay({
     return null;
   }
 
+  // ── DM VIEW: Moved into floating `👑 Aksi DM` Control Center (zero top-bar clutter!) ──
+  if (isDm) {
+    return null;
+  }
+
   const meta = KIND_LABELS[currentHandout.kind] ?? KIND_LABELS.scene;
   const KindIcon = meta.icon;
-
-  function handleDismissFromAll() {
-    if (!campaignId) return;
-    startTransition(async () => {
-      const res = await dismissHandoutAction(campaignId);
-      if (!res.ok) {
-        toast.error(res.error ?? "Gagal menarik kembali handout.");
-        return;
-      }
-      setDmPreviewOpen(false);
-      setSelectedPinId(null);
-      setLiveOverride({ campaignId, handout: null, propSig });
-      toast.success("Handout ditarik kembali dari layar pemain.");
-    });
-  }
-
-  // ── DM VIEW: Slim Live Projector Status Bar + Optional Preview + Recall ──
-  if (isDm) {
-    return (
-      <>
-        <div className="border-b border-gold/35 bg-gradient-to-r from-[#231d12] via-obsidian to-[#141922] px-3 py-2 sm:px-6 print:hidden">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <Badge className="bg-gold text-abyss font-bold text-[10px] uppercase tracking-wider shrink-0">
-                <Eye className="mr-1 size-3" />
-                {currentHandout.target_user_ids &&
-                currentHandout.target_user_ids.length > 0
-                  ? `Privat (${currentHandout.target_user_ids.length} Pemain)`
-                  : "Live ke Semua Pemain"}
-              </Badge>
-              {realtimeStatus === "live" && (
-                <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-              )}
-              <span className="truncate font-medium text-parchment">
-                {currentHandout.title}
-              </span>
-              <span className="hidden sm:inline text-ink-muted truncate">
-                ({meta.label}
-                {currentHandout.pins.length > 0
-                  ? ` · ${currentHandout.pins.length} Pin Publik`
-                  : ""}
-                )
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => {
-                  setSelectedPinId(null);
-                  setDmPreviewOpen(true);
-                }}
-                className="border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15"
-              >
-                <Eye className="size-3" /> Pratinjau
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                disabled={isPending}
-                onClick={handleDismissFromAll}
-                className="bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90"
-              >
-                {isPending ? (
-                  <Loader2 className="size-3 animate-spin" />
-                ) : (
-                  <EyeOff className="size-3" />
-                )}
-                Tarik Kembali
-              </Button>
-            </div>
-          </div>
-        </div>
-
-        <Dialog open={dmPreviewOpen} onOpenChange={setDmPreviewOpen}>
-          <DialogContent className="max-w-[94vw] sm:max-w-3xl max-h-[92dvh] overflow-y-auto border-gold/45 bg-obsidian p-3.5 sm:p-5 text-parchment">
-            <DialogHeader className="text-left pr-6">
-              <Badge
-                variant="outline"
-                className="w-fit border-gold/40 bg-gold/10 text-[10px] text-gold-bright uppercase"
-              >
-                <KindIcon className="mr-1 size-3" /> Tampilan Pemain · {meta.label}
-              </Badge>
-              <DialogTitle className="font-display text-xl text-gold-bright">
-                {currentHandout.title}
-              </DialogTitle>
-              {currentHandout.subtitle && (
-                <DialogDescription className="text-xs text-ink-secondary">
-                  {currentHandout.subtitle}
-                </DialogDescription>
-              )}
-            </DialogHeader>
-            <HandoutImageWithPins
-              handout={currentHandout}
-              selectedPinId={selectedPinId}
-              onSelectPin={setSelectedPinId}
-            />
-          </DialogContent>
-        </Dialog>
-      </>
-    );
-  }
 
   // ── PLAYER VIEW: Clean Center-Screen Handout Modal (Tap Backdrop to Dismiss) ──
   const isLocallyMinimized = minimizedHandoutId === currentHandout.id;

@@ -5,11 +5,16 @@ export type CampaignRealtimeEventType =
   | "rest"
   | "combat"
   | "character"
-  | "campaign";
+  | "campaign"
+  | "proposal"
+  | "dice";
 
 /** Canonical Broadcast-Only event names (<50ms latency, 0% Postgres WAL/CPU overhead). */
 export type CampaignBroadcastEventName =
   | "combat:patch"
+  | "player:spell_cast"
+  | "player:proposal"
+  | "dice:rolled"
   | "handout:present"
   | "handout:dismiss"
   | "shop:toggle"
@@ -39,7 +44,11 @@ export function resolveBroadcastEventName(
   type: CampaignRealtimeEventType,
   action?: string,
 ): CampaignBroadcastEventName {
-  if (type === "combat") return "combat:patch";
+  if (type === "combat") {
+    return action === "spell_cast" ? "player:spell_cast" : "combat:patch";
+  }
+  if (type === "proposal") return "player:proposal";
+  if (type === "dice") return "dice:rolled";
   if (type === "handout") {
     return action === "dismissed" ? "handout:dismiss" : "handout:present";
   }

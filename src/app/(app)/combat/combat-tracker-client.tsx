@@ -1068,16 +1068,22 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       if (res.data.resolution.outcome === "critical_hit") {
         toast.success(
           `CRITICAL HIT! ${res.data.targetName} menerima ${res.data.resolution.damageTotal} damage${res.data.appliedCondition ? ` + ${res.data.appliedCondition}` : ""}!`,
+          { id: "combat-attack-toast" },
         );
       } else if (res.data.resolution.outcome === "hit") {
         toast.success(
           `HIT! ${res.data.targetName} menerima ${res.data.resolution.damageTotal} damage${res.data.appliedCondition ? ` + ${res.data.appliedCondition}` : ""}.`,
+          { id: "combat-attack-toast" },
         );
       } else if (res.data.resolution.outcome === "critical_miss") {
-        toast.error(`CRITICAL MISS! Serangan ${res.data.attackerName} meleset fatal (Nat 1).`);
+        toast.error(
+          `CRITICAL MISS! Serangan ${res.data.attackerName} meleset fatal (Nat 1).`,
+          { id: "combat-attack-toast" },
+        );
       } else {
         toast.info(
           `MISS / DIHINDARI! (${res.data.resolution.attackTotal} vs AC ${res.data.resolution.targetAc})`,
+          { id: "combat-attack-toast" },
         );
       }
       if (res.data.instantDeath) {
@@ -1144,108 +1150,97 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           </p>
         </div>
 
-        {/* Mobile Header Actions: 1 primary CTA + Dropdown */}
-        <div className="flex items-center gap-2 sm:hidden">
-          {data.isDm && data.activeCampaignId ? (
-            <>
-              <Button
-                size="sm"
-                onClick={() => setBuilderOpen(true)}
-                className="flex-1 bg-gold text-abyss font-semibold hover:bg-gold-bright"
-              >
-                <Plus className="size-4" /> {t.combat.newEncounter}
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="border-border bg-surface text-parchment"
-                  >
-                    Alat DM <ChevronDown className="size-3.5" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  className="w-56 border-border bg-popover text-parchment"
-                >
-                  <DropdownMenuItem
-                    onClick={openSkillCheckForParty}
-                    className="gap-2 cursor-pointer text-gold-bright"
-                  >
-                    <ShieldCheck className="size-4" /> Cek Skill Semua Party
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild className="cursor-pointer">
-                    <Link href="/monsters" className="gap-2">
-                      <Skull className="size-4 text-gold" /> Bestiarium Monster
-                    </Link>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </>
-          ) : (
+        {/* Mobile Header Actions: 1 primary CTA + Dropdown (DM Only) */}
+        {data.isDm && data.activeCampaignId && (
+          <div className="flex items-center gap-2 sm:hidden">
             <Button
-              asChild
               size="sm"
-              variant="outline"
-              className="w-full border-border bg-surface text-parchment"
+              onClick={() => setBuilderOpen(true)}
+              className="flex-1 bg-gold text-abyss font-semibold hover:bg-gold-bright"
             >
-              <Link href="/monsters">
-                <Skull className="size-4 text-gold" /> Bestiarium Monster
-              </Link>
+              <Plus className="size-4" /> {t.combat.newEncounter}
             </Button>
-          )}
-        </div>
-
-        {/* Desktop Header Actions with Beginner Tooltips */}
-        <div className="hidden sm:flex flex-wrap items-center gap-2">
-          <ActionTooltip
-            title="Bestiarium Monster"
-            content="Lihat daftar stat monster D&D (HP, AC, serangan, dan aksi spesial)."
-          >
-            <Button
-              asChild
-              size="sm"
-              variant="outline"
-              className="border-border bg-surface text-parchment"
-            >
-              <Link href="/monsters">
-                <Skull className="size-4 text-gold" /> Bestiarium Monster
-              </Link>
-            </Button>
-          </ActionTooltip>
-          {data.isDm && data.activeCampaignId && (
-            <>
-              <ActionTooltip
-                title="Izin Cek Skill Serentak"
-                content="Kirim permintaan lempar skill (mis. Perception / Stealth) ke HP semua pemain sekaligus."
-              >
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
+                  className="border-border bg-surface text-parchment"
+                >
+                  Alat DM <ChevronDown className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-56 border-border bg-popover text-parchment"
+              >
+                <DropdownMenuItem
                   onClick={openSkillCheckForParty}
-                  className="border-gold/40 bg-gold/10 text-gold-bright hover:bg-gold/20"
+                  className="gap-2 cursor-pointer text-gold-bright"
                 >
                   <ShieldCheck className="size-4" /> Cek Skill Semua Party
-                </Button>
-              </ActionTooltip>
-              <ActionTooltip
-                title="Susun Pertarungan Baru"
-                content="Pilih monster & hero party untuk membuat encounter baru dengan kalkulasi tingkat kesulitan otomatis."
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild className="cursor-pointer">
+                  <Link href="/monsters" className="gap-2">
+                    <Skull className="size-4 text-gold" /> Bestiarium Monster
+                  </Link>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
+
+        {/* Desktop Header Actions with Beginner Tooltips (DM Only for Bestiary & Tools) */}
+        {data.isDm && (
+          <div className="hidden sm:flex flex-wrap items-center gap-2">
+            <ActionTooltip
+              title="Bestiarium Monster"
+              content="Lihat daftar stat monster D&D (HP, AC, serangan, dan aksi spesial)."
+            >
+              <Button
+                asChild
+                size="sm"
+                variant="outline"
+                className="border-border bg-surface text-parchment"
               >
-                <Button
-                  size="sm"
-                  onClick={() => setBuilderOpen(true)}
-                  className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                <Link href="/monsters">
+                  <Skull className="size-4 text-gold" /> Bestiarium Monster
+                </Link>
+              </Button>
+            </ActionTooltip>
+            {data.activeCampaignId && (
+              <>
+                <ActionTooltip
+                  title="Izin Cek Skill Serentak"
+                  content="Kirim permintaan lempar skill (mis. Perception / Stealth) ke HP semua pemain sekaligus."
                 >
-                  <Plus className="size-4" /> {t.combat.newEncounter}
-                </Button>
-              </ActionTooltip>
-            </>
-          )}
-        </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={openSkillCheckForParty}
+                    className="border-gold/40 bg-gold/10 text-gold-bright hover:bg-gold/20"
+                  >
+                    <ShieldCheck className="size-4" /> Cek Skill Semua Party
+                  </Button>
+                </ActionTooltip>
+                <ActionTooltip
+                  title="Susun Pertarungan Baru"
+                  content="Pilih monster & hero party untuk membuat encounter baru dengan kalkulasi tingkat kesulitan otomatis."
+                >
+                  <Button
+                    size="sm"
+                    onClick={() => setBuilderOpen(true)}
+                    className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                  >
+                    <Plus className="size-4" /> {t.combat.newEncounter}
+                  </Button>
+                </ActionTooltip>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {data.isDm && data.activeCampaignId && (

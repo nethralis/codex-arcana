@@ -1,0 +1,1079 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
+import {
+  Check,
+  Clock,
+  Crown,
+  Dices,
+  Eye,
+  EyeOff,
+  History,
+  Loader2,
+  Moon,
+  Send,
+  Sparkles,
+  Store,
+  Sun,
+  Swords,
+  X,
+  XCircle,
+} from "lucide-react";
+import { toast } from "sonner";
+import type { ActivityItem } from "@/lib/data/app-data";
+import type { ActiveCampaignHandout } from "@/lib/data/handouts-data";
+import type { SkillCheckRequestView } from "@/lib/data/skill-checks-data";
+import type { CampaignLiveExtras } from "@/lib/data/player-hud-data";
+import { dismissHandoutAction } from "@/app/(app)/handouts/actions";
+import { cancelSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions";
+import {
+  applyPartyRestAction,
+  toggleCampaignShopAction,
+} from "@/app/(app)/campaigns/story-actions";
+import { resolvePlayerActionProposalAction } from "@/app/(app)/campaigns/live-action-actions";
+import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
+import {
+  useDmLiveFeedStore,
+  type LiveFeedEntry,
+  type PlayerActionProposal,
+  type PlayerProposalKind,
+} from "@/stores/dm-live-feed-store";
+import { DmSkillCheckDialog } from "@/components/skill-checks/dm-skill-check-dialog";
+import { SoftRefreshButton } from "@/components/shell/soft-refresh-button";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+
+interface DmActionHubProps {
+  campaignId: string;
+  rulesetId?: string;
+  initialShopOpen: boolean;
+  initialSkillChecks: SkillCheckRequestView[];
+  initialHandout: ActiveCampaignHandout | null;
+  initialExtras: CampaignLiveExtras;
+  initialActivities: ActivityItem[];
+}
+
+interface DmLiveSnapshot {
+  campaignId: string;
+  shopOpen: boolean;
+  hasActiveCombat: boolean;
+  activeEncounterName: string | null;
+  skillCheckRequests: SkillCheckRequestView[];
+  activeHandout: ActiveCampaignHandout | null;
+}
+
+type DmHubTab = "controls" | "history";
+
+function formatShortTime(iso: string): string {
+  try {
+    return new Date(iso).toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+export function DmActionHub({
+  campaignId,
+  rulesetId = "dnd5e-2024",
+  initialShopOpen,
+  initialSkillChecks,
+  initialHandout,
+  initialExtras,
+  initialActivities,
+}: DmActionHubProps) {
+  const [hubOpen, setHubOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<DmHubTab>("controls");
+  const [skillDialogOpen, setSkillDialogOpen] = useState(false);
+  const [handoutPreviewOpen, setHandoutPreviewOpen] = useState(false);
+  const [isPending, startTransition] = useTransition();
+  const [resolvingProposalId, setResolvingProposalId] = useState<string | null>(
+    null,
+  );
+
+  const [liveState, setLiveState] = useState<DmLiveSnapshot | null>(null);
+  const fetchSeqRef = useRef(0);
+
+  const proposals = useDmLiveFeedStore((s) => s.proposals);
+  const liveLogs = useDmLiveFeedStore((s) => s.liveLogs);
+  const addProposal = useDmLiveFeedStore((s) => s.addProposal);
+  const setProposalStatus = useDmLiveFeedStore((s) => s.setProposalStatus);
+  const removeProposal = useDmLiveFeedStore((s) => s.removeProposal);
+  const pushLog = useDmLiveFeedStore((s) => s.pushLog);
+  const seedLogs = useDmLiveFeedStore((s) => s.seedLogs);
+
+  // Seed initial Riwayat Live from server-side activity_log (zero extra fetch!)
+  useEffect(() => {
+    const seeded: LiveFeedEntry[] = initialActivities
+      .filter((a) => !a.campaign_id || a.campaign_id === campaignId)
+      .slice(0, 20)
+      .map((a) => ({
+        id: `act-${a.id}`,
+        campaignId,
+        category: a.verb.startsWith("combat")
+          ? "combat"
+          : a.verb.startsWith("spell")
+            ? "spell"
+            : a.verb.startsWith("skill")
+              ? "skill"
+              : a.verb.startsWith("dice")
+                ? "dice"
+                : "system",
+        actor: a.actorName,
+        summary: a.summary,
+        createdAt: a.created_at,
+      }));
+    if (seeded.length > 0) {
+      seedLogs(seeded);
+    }
+  }, [campaignId, initialActivities, seedLogs]);
+
+  const effectiveSkillChecks = useMemo(
+    () =>
+      liveState?.campaignId === campaignId
+        ? liveState.skillCheckRequests
+        : initialSkillChecks,
+    [liveState, campaignId, initialSkillChecks],
+  );
+
+  const effectiveHandout = useMemo(
+    () =>
+      liveState?.campaignId === campaignId
+        ? liveState.activeHandout
+        : initialHandout,
+    [liveState, campaignId, initialHandout],
+  );
+
+  const effectiveShopOpen =
+    liveState?.campaignId === campaignId ? liveState.shopOpen : initialShopOpen;
+
+  const effectiveHasCombat =
+    liveState?.campaignId === campaignId
+      ? liveState.hasActiveCombat
+      : initialExtras.hasActiveCombat;
+
+  const effectiveEncounterName =
+    liveState?.campaignId === campaignId
+      ? liveState.activeEncounterName
+      : initialExtras.activeEncounterName;
+
+  const campaignProposals = useMemo(
+    () =>
+      proposals.filter(
+        (p) => p.campaignId === campaignId && p.status === "pending",
+      ),
+    [proposals, campaignId],
+  );
+
+  const campaignLogs = useMemo(
+    () => liveLogs.filter((l) => l.campaignId === campaignId),
+    [liveLogs, campaignId],
+  );
+
+  const pendingSkillChecks = useMemo(
+    () => effectiveSkillChecks.filter((r) => r.status === "pending"),
+    [effectiveSkillChecks],
+  );
+
+  const fetchLive = useCallback(
+    async (force = false) => {
+      const seq = ++fetchSeqRef.current;
+      const json = await fetchCampaignLiveDeduped(campaignId, { force });
+      if (seq !== fetchSeqRef.current || !json) return;
+
+      setLiveState({
+        campaignId,
+        shopOpen: Boolean(json.shopOpen),
+        hasActiveCombat: Boolean(json.hasActiveCombat),
+        activeEncounterName: json.activeEncounterName ?? null,
+        skillCheckRequests: Array.isArray(json.skillCheckRequests)
+          ? json.skillCheckRequests
+          : [],
+        activeHandout: json.activeHandout ?? null,
+      });
+    },
+    [campaignId],
+  );
+
+  useCampaignRealtime({
+    campaignId,
+    tables: ["skill_check_requests", "campaign_handouts", "campaigns", "encounters"],
+    events: [
+      "proposal",
+      "dice",
+      "combat",
+      "skill_check",
+      "handout",
+      "shop",
+      "rest",
+      "campaign",
+    ],
+    debounceMs: 120,
+    refreshRouter: false,
+    onUpdate: (eventType, source, meta) => {
+      // 1. Incoming Player Action Proposal ("Ajukan Pakai")
+      if (eventType === "proposal" && source === "created" && meta) {
+        const id = typeof meta.id === "string" ? meta.id : `prop-${Date.now()}`;
+        const kind =
+          meta.kind === "skill" || meta.kind === "cantrip" || meta.kind === "spell"
+            ? (meta.kind as PlayerProposalKind)
+            : "skill";
+        const characterName =
+          typeof meta.characterName === "string" ? meta.characterName : "Pemain";
+        const label = typeof meta.label === "string" ? meta.label : "Aksi";
+        const userId = typeof meta.userId === "string" ? meta.userId : "";
+        const characterId =
+          typeof meta.characterId === "string" ? meta.characterId : "";
+
+        if (userId && characterId) {
+          const proposal: PlayerActionProposal = {
+            id,
+            campaignId,
+            userId,
+            characterId,
+            characterName,
+            kind,
+            label,
+            skillKey: typeof meta.skillKey === "string" ? meta.skillKey : undefined,
+            spellId: typeof meta.spellId === "string" ? meta.spellId : undefined,
+            spellLevel:
+              typeof meta.spellLevel === "number" ? meta.spellLevel : 0,
+            createdAt:
+              typeof meta.createdAt === "string"
+                ? meta.createdAt
+                : new Date().toISOString(),
+            status: "pending",
+          };
+          addProposal(proposal);
+          toast.info(`Ajuan Pemain: ${characterName} ingin memakai ${label}`, {
+            id: `proposal-${id}`,
+            duration: 6000,
+          });
+        }
+        return;
+      }
+
+      if (
+        eventType === "proposal" &&
+        (source === "approved" || source === "rejected") &&
+        meta
+      ) {
+        const id = typeof meta.id === "string" ? meta.id : null;
+        if (id) {
+          setProposalStatus(id, source === "approved" ? "approved" : "rejected");
+        }
+        return;
+      }
+
+      // 2. Live Dice Roll Feed (non-overlapping toast + Riwayat Live)
+      if (eventType === "dice" && source === "rolled" && meta) {
+        const summary =
+          typeof meta.summary === "string" ? meta.summary : "Lemparan dadu";
+        const actor =
+          typeof meta.actorName === "string" ? meta.actorName : "Pemain";
+        const isNat20 = meta.isCrit === true;
+        const isNat1 = meta.isFumble === true;
+        const badge = isNat20
+          ? "NAT 20!"
+          : isNat1
+            ? "NAT 1"
+            : typeof meta.total === "number"
+              ? `Total ${meta.total}`
+              : undefined;
+
+        pushLog({
+          id: `dice-${typeof meta.rollId === "number" || typeof meta.rollId === "string" ? meta.rollId : Date.now()}`,
+          campaignId,
+          category: "dice",
+          actor,
+          summary,
+          badge,
+          tone: isNat20 ? "crit" : isNat1 ? "fumble" : "info",
+          createdAt: new Date().toISOString(),
+        });
+
+        if (isNat20) {
+          toast.success(`${actor}: ${summary}`, { id: "dm-dice-live" });
+        } else if (isNat1) {
+          toast.error(`${actor}: ${summary}`, { id: "dm-dice-live" });
+        }
+        return;
+      }
+
+      // 3. Live Combat Spell Cast ("Ash menggunakan Fire Bolt!")
+      if (eventType === "combat" && source === "spell_cast" && meta) {
+        const summary =
+          typeof meta.summary === "string"
+            ? meta.summary
+            : "Mantra digunakan dalam pertarungan!";
+        const actor =
+          typeof meta.characterName === "string" ? meta.characterName : "Pemain";
+        pushLog({
+          id: `spell-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          campaignId,
+          category: "spell",
+          actor,
+          summary,
+          badge:
+            typeof meta.spellLevel === "number" && meta.spellLevel > 0
+              ? `Lv ${meta.spellLevel}`
+              : "Cantrip",
+          tone: "info",
+          createdAt: new Date().toISOString(),
+        });
+        toast.info(summary, { id: "combat-spell-live", duration: 5000 });
+        return;
+      }
+
+      // 4. Combat Attack Resolved -> record into Riwayat Live
+      if (eventType === "combat" && source === "attack_resolved" && meta) {
+        if (typeof meta.summary === "string" && meta.summary) {
+          const isCrit = meta.outcome === "critical_hit";
+          const isHit = meta.outcome === "hit" || isCrit;
+          const isFumble = meta.outcome === "critical_miss";
+          pushLog({
+            id: `atk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            campaignId,
+            category: "combat",
+            actor:
+              typeof meta.attackerName === "string"
+                ? meta.attackerName
+                : "Combat",
+            summary: meta.summary,
+            badge: isCrit
+              ? "CRIT!"
+              : isHit
+                ? "HIT"
+                : isFumble
+                  ? "NAT 1"
+                  : "MISS",
+            tone: isCrit
+              ? "crit"
+              : isHit
+                ? "success"
+                : isFumble
+                  ? "fumble"
+                  : "fail",
+            createdAt: new Date().toISOString(),
+          });
+        }
+        return;
+      }
+
+      // 5. Skill Check Resolved -> record into Riwayat Live + refresh queue
+      if (eventType === "skill_check" && source === "resolved" && meta) {
+        const actor =
+          typeof meta.characterName === "string" ? meta.characterName : "Pemain";
+        const label =
+          typeof meta.label === "string" ? meta.label : "Cek Skill";
+        const total = typeof meta.rollTotal === "number" ? meta.rollTotal : null;
+        const isSuccess =
+          typeof meta.isSuccess === "boolean" ? meta.isSuccess : null;
+        const summary =
+          total !== null
+            ? `${actor} · ${label} = ${total}${isSuccess === true ? " (Berhasil)" : isSuccess === false ? " (Gagal)" : ""}`
+            : `${actor} menyelesaikan ${label}`;
+
+        pushLog({
+          id: `sc-${typeof meta.requestId === "string" ? meta.requestId : Date.now()}`,
+          campaignId,
+          category: "skill",
+          actor,
+          summary,
+          badge:
+            isSuccess === true
+              ? "Berhasil"
+              : isSuccess === false
+                ? "Gagal"
+                : total !== null
+                  ? String(total)
+                  : undefined,
+          tone:
+            isSuccess === true
+              ? "success"
+              : isSuccess === false
+                ? "fail"
+                : "info",
+          createdAt: new Date().toISOString(),
+        });
+        toast.info(summary, { id: "skill-check-live" });
+        void fetchLive(false);
+        return;
+      }
+
+      // 6. Instant Shop / Handout state updates without HTTP round-trip
+      if (eventType === "shop" && meta && typeof meta.shopOpen === "boolean") {
+        const nextOpen = meta.shopOpen;
+        setLiveState((prev) => ({
+          campaignId,
+          shopOpen: nextOpen,
+          hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+          activeEncounterName:
+            prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+          skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+          activeHandout: prev?.activeHandout ?? initialHandout,
+        }));
+        return;
+      }
+
+      if (eventType === "handout" && meta) {
+        if (meta.dismissed === true) {
+          setLiveState((prev) => ({
+            campaignId,
+            shopOpen: prev?.shopOpen ?? initialShopOpen,
+            hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+            activeEncounterName:
+              prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+            skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+            activeHandout: null,
+          }));
+          return;
+        }
+        if (meta.handout && typeof meta.handout === "object") {
+          const h = meta.handout as ActiveCampaignHandout;
+          setLiveState((prev) => ({
+            campaignId,
+            shopOpen: prev?.shopOpen ?? initialShopOpen,
+            hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+            activeEncounterName:
+              prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+            skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+            activeHandout: { ...h, pins: Array.isArray(h.pins) ? h.pins : [] },
+          }));
+          return;
+        }
+      }
+
+      void fetchLive(source === "soft_refresh");
+    },
+  });
+
+  function handleDismissHandout() {
+    startTransition(async () => {
+      const res = await dismissHandoutAction(campaignId);
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal menutup handout.");
+        return;
+      }
+      setHandoutPreviewOpen(false);
+      setLiveState((prev) => ({
+        campaignId,
+        shopOpen: prev?.shopOpen ?? initialShopOpen,
+        hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+        activeEncounterName:
+          prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+        skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+        activeHandout: null,
+      }));
+      toast.success("Handout ditarik kembali dari layar pemain.", {
+        id: "dm-handout-status",
+      });
+    });
+  }
+
+  function handleToggleShop() {
+    const nextOpen = !effectiveShopOpen;
+    startTransition(async () => {
+      const res = await toggleCampaignShopAction({
+        campaignId,
+        isOpen: nextOpen,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal mengubah status toko.");
+        return;
+      }
+      setLiveState((prev) => ({
+        campaignId,
+        shopOpen: nextOpen,
+        hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+        activeEncounterName:
+          prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+        skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+        activeHandout: prev?.activeHandout ?? initialHandout,
+      }));
+      toast.success(
+        nextOpen
+          ? "Toko Desa dibuka untuk seluruh pemain!"
+          : "Toko Desa ditutup.",
+        { id: "dm-shop-status" },
+      );
+    });
+  }
+
+  function handlePartyRest(restType: "short" | "long") {
+    startTransition(async () => {
+      const res = await applyPartyRestAction({ campaignId, restType });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal memproses istirahat party.");
+        return;
+      }
+      const label = restType === "long" ? "Long Rest" : "Short Rest";
+      const summary = `${label} selesai untuk ${res.data.restedCount} karakter party.`;
+      pushLog({
+        id: `rest-${Date.now()}`,
+        campaignId,
+        category: "system",
+        actor: "Dungeon Master",
+        summary,
+        badge: label,
+        tone: "success",
+        createdAt: new Date().toISOString(),
+      });
+      toast.success(summary, { id: "dm-rest-status" });
+    });
+  }
+
+  function handleCancelSkillCheck(reqId: string) {
+    startTransition(async () => {
+      const res = await cancelSkillCheckRequestAction(reqId);
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal membatalkan cek skill.");
+        return;
+      }
+      void fetchLive(true);
+    });
+  }
+
+  async function handleProposalDecision(
+    proposal: PlayerActionProposal,
+    decision: "approve" | "reject",
+  ) {
+    setResolvingProposalId(proposal.id);
+    try {
+      const res = await resolvePlayerActionProposalAction({
+        campaignId,
+        proposalId: proposal.id,
+        decision,
+        targetUserId: proposal.userId,
+        characterId: proposal.characterId,
+        characterName: proposal.characterName,
+        kind: proposal.kind,
+        label: proposal.label,
+        skillKey: proposal.skillKey ?? null,
+        spellLevel: proposal.spellLevel ?? 0,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal memproses ajuan pemain.");
+        return;
+      }
+      removeProposal(proposal.id);
+      pushLog({
+        id: `prop-res-${proposal.id}`,
+        campaignId,
+        category: proposal.kind === "skill" ? "skill" : "spell",
+        actor: proposal.characterName,
+        summary: res.data.summary,
+        badge: decision === "approve" ? "Disetujui" : "Ditolak",
+        tone: decision === "approve" ? "success" : "fail",
+        createdAt: new Date().toISOString(),
+      });
+      toast.success(res.data.summary, { id: "dm-proposal-result" });
+      if (decision === "approve" && proposal.kind === "skill") {
+        void fetchLive(true);
+      }
+    } finally {
+      setResolvingProposalId(null);
+    }
+  }
+
+  const hasActiveHandout = Boolean(effectiveHandout && effectiveHandout.is_active);
+  const badgeCount =
+    campaignProposals.length +
+    pendingSkillChecks.length +
+    (hasActiveHandout ? 1 : 0);
+
+  return (
+    <>
+      {/* Unified Anti-Collision Vertical Stack for DM (Top -> Bottom: Soft Refresh -> 👑 Aksi DM) */}
+      <div className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
+        {/* Expanded DM Control Center Panel */}
+        {hubOpen && (
+          <div className="mb-1 w-[calc(100vw-2rem)] max-w-[352px] overflow-hidden rounded-xl border border-gold/55 bg-obsidian/95 shadow-[0_20px_60px_rgba(0,0,0,0.88)] backdrop-blur-md">
+            {/* Header + Tabs */}
+            <div className="border-b border-border bg-gradient-to-r from-[#282012] via-obsidian to-[#151a24] px-3.5 pt-2.5 pb-2 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Crown className="size-4 text-gold-bright shrink-0" />
+                  <span className="font-display text-sm font-bold text-gold-bright truncate">
+                    Pusat Kontrol DM
+                  </span>
+                  {badgeCount > 0 && (
+                    <Badge className="bg-crimson-rpg text-parchment font-mono text-[10px] px-1.5 py-0">
+                      {badgeCount}
+                    </Badge>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHubOpen(false)}
+                  aria-label="Tutup panel Aksi DM"
+                  className="rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1 rounded-md bg-abyss/90 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("controls")}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 rounded px-2 py-1 font-semibold transition-colors",
+                    activeTab === "controls"
+                      ? "bg-gold text-abyss"
+                      : "text-ink-secondary hover:text-parchment",
+                  )}
+                >
+                  <Crown className="size-3" /> Kontrol Live
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("history")}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 rounded px-2 py-1 font-semibold transition-colors",
+                    activeTab === "history"
+                      ? "bg-gold text-abyss"
+                      : "text-ink-secondary hover:text-parchment",
+                  )}
+                >
+                  <History className="size-3" /> Riwayat Live ({campaignLogs.length})
+                </button>
+              </div>
+            </div>
+
+            {activeTab === "controls" ? (
+              <div className="max-h-[62dvh] overflow-y-auto divide-y divide-border/70 text-xs">
+                {/* 1. Incoming Player Proposals (Ajuan Skill / Cantrip / Spell) */}
+                {campaignProposals.length > 0 && (
+                  <div className="p-3 space-y-2 bg-gold/5">
+                    <p className="flex items-center justify-between text-[11px] font-semibold text-gold-bright">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Sparkles className="size-3.5" /> Ajuan Pemain ({campaignProposals.length})
+                      </span>
+                      <span className="text-[10px] font-normal text-ink-muted">
+                        1-klik Setujui / Tolak
+                      </span>
+                    </p>
+                    <div className="space-y-1.5">
+                      {campaignProposals.map((prop) => {
+                        const busy = resolvingProposalId === prop.id;
+                        return (
+                          <div
+                            key={prop.id}
+                            className="rounded-md border border-gold/40 bg-abyss/90 p-2 space-y-1.5"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="font-semibold text-parchment truncate">
+                                  {prop.characterName}
+                                </p>
+                                <p className="text-[11px] text-gold-bright truncate">
+                                  Ajukan{" "}
+                                  {prop.kind === "skill"
+                                    ? "Skill"
+                                    : prop.kind === "cantrip"
+                                      ? "Cantrip"
+                                      : `Spell Lv ${prop.spellLevel ?? 1}`}
+                                  : <strong>{prop.label}</strong>
+                                </p>
+                              </div>
+                              <span className="font-mono text-[10px] text-ink-muted shrink-0">
+                                {formatShortTime(prop.createdAt)}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="xs"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleProposalDecision(prop, "approve")
+                                }
+                                className="flex-1 bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90"
+                              >
+                                {busy ? (
+                                  <Loader2 className="size-3 animate-spin" />
+                                ) : (
+                                  <Check className="size-3" />
+                                )}
+                                Setujui
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleProposalDecision(prop, "reject")
+                                }
+                                className="border-crimson-rpg/50 bg-crimson-rpg/10 text-crimson-soft hover:bg-crimson-rpg/20"
+                              >
+                                <XCircle className="size-3" /> Tolak
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* 2. Active Handout Preview + Stop */}
+                <div className="p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-parchment">
+                      <Eye className="size-3.5 text-gold" /> Handout Aktif
+                    </span>
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "text-[10px]",
+                        hasActiveHandout
+                          ? "border-gold/50 bg-gold/15 text-gold-bright"
+                          : "border-border text-ink-muted",
+                      )}
+                    >
+                      {hasActiveHandout ? "Live di Layar Pemain" : "Tidak Ada"}
+                    </Badge>
+                  </div>
+
+                  {hasActiveHandout && effectiveHandout ? (
+                    <div className="rounded-md border border-gold/35 bg-abyss/80 p-2 space-y-2">
+                      <div className="flex items-center gap-2.5">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={effectiveHandout.image_url}
+                          alt={effectiveHandout.title}
+                          className="size-11 shrink-0 rounded border border-gold/40 object-cover bg-obsidian"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-semibold text-gold-bright">
+                            {effectiveHandout.title}
+                          </p>
+                          <p className="truncate text-[10px] text-ink-muted">
+                            {effectiveHandout.target_user_ids &&
+                            effectiveHandout.target_user_ids.length > 0
+                              ? `Privat (${effectiveHandout.target_user_ids.length} Pemain)`
+                              : "Tampil ke Semua Pemain"}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() => setHandoutPreviewOpen(true)}
+                          className="flex-1 border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15"
+                        >
+                          <Eye className="size-3" /> Pratinjau
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={isPending}
+                          onClick={handleDismissHandout}
+                          className="flex-1 bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90"
+                        >
+                          <EyeOff className="size-3" /> Stop Tampilkan
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-ink-muted">
+                      Kirim ilustrasi, peta, atau item dari Panduan Cerita DM agar tampil live di HP pemain.
+                    </p>
+                  )}
+                </div>
+
+                {/* 3. Status Toko + Toggle */}
+                <div className="flex items-center justify-between gap-2 p-3">
+                  <div className="min-w-0">
+                    <p className="inline-flex items-center gap-1.5 font-semibold text-parchment">
+                      <Store className="size-3.5 text-emerald-soft" /> Toko / Kedai
+                    </p>
+                    <p className="text-[10px] text-ink-muted">
+                      {effectiveShopOpen
+                        ? "Pemain bisa belanja langsung dari HP"
+                        : "Terkunci — pemain belum bisa belanja"}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={isPending}
+                    onClick={handleToggleShop}
+                    className={cn(
+                      "shrink-0 font-semibold",
+                      effectiveShopOpen
+                        ? "bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90"
+                        : "border border-border bg-surface text-parchment hover:border-gold/40",
+                    )}
+                  >
+                    {effectiveShopOpen ? "Tutup Toko" : "Buka Toko"}
+                  </Button>
+                </div>
+
+                {/* 4. Pending Skill Checks */}
+                <div className="p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-parchment">
+                      <Dices className="size-3.5 text-gold" /> Cek Skill Pending (
+                      {pendingSkillChecks.length})
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      onClick={() => setSkillDialogOpen(true)}
+                      className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                    >
+                      <Send className="size-3" /> Kirim
+                    </Button>
+                  </div>
+
+                  {pendingSkillChecks.length > 0 ? (
+                    <div className="space-y-1">
+                      {pendingSkillChecks.slice(0, 4).map((req) => (
+                        <div
+                          key={req.id}
+                          className="flex items-center justify-between gap-2 rounded border border-border bg-abyss/80 px-2 py-1.5 text-[11px]"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-parchment">
+                              {req.label}
+                            </p>
+                            <p className="truncate text-[10px] text-ink-muted">
+                              <Clock className="inline size-2.5 mr-0.5 text-gold" />
+                              {req.characterName || req.targetPlayerName}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => handleCancelSkillCheck(req.id)}
+                            aria-label="Batalkan cek skill"
+                            className="rounded p-1 text-ink-muted hover:text-crimson-soft"
+                          >
+                            <XCircle className="size-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-ink-muted">
+                      Belum ada permintaan Cek Skill yang menunggu lemparan.
+                    </p>
+                  )}
+                </div>
+
+                {/* 5. DM Quick Actions Grid */}
+                <div className="p-3 space-y-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                    Aksi Cepat DM
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={isPending}
+                      onClick={() => handlePartyRest("short")}
+                      className="border-amber-500/40 bg-abyss text-amber-200 hover:bg-amber-500/15"
+                    >
+                      <Sun className="size-3" /> Short Rest
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={isPending}
+                      onClick={() => handlePartyRest("long")}
+                      className="border-sky-500/40 bg-abyss text-sky-200 hover:bg-sky-500/15"
+                    >
+                      <Moon className="size-3" /> Long Rest
+                    </Button>
+                    <Button
+                      asChild
+                      size="xs"
+                      onClick={() => setHubOpen(false)}
+                      className={cn(
+                        "col-span-2 font-semibold",
+                        effectiveHasCombat
+                          ? "bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90"
+                          : "border border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15",
+                      )}
+                    >
+                      <Link href="/combat">
+                        <Swords className="size-3.5" />
+                        {effectiveHasCombat
+                          ? `Lompat ke Combat: ${effectiveEncounterName ?? "Aktif"}`
+                          : "Buka Combat Tracker"}
+                      </Link>
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              /* Tab 2: Riwayat Live (Scrollable Dice & Combat Log) */
+              <div className="max-h-[62dvh] overflow-y-auto p-3 space-y-2 text-xs">
+                {campaignLogs.length === 0 ? (
+                  <div className="py-8 text-center text-ink-muted space-y-1">
+                    <History className="mx-auto size-5 text-gold/60" />
+                    <p>Belum ada riwayat dadu atau combat pada sesi ini.</p>
+                  </div>
+                ) : (
+                  campaignLogs.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="rounded-md border border-border/80 bg-abyss/80 px-2.5 py-2 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-gold-bright truncate">
+                          {entry.actor}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {entry.badge && (
+                            <Badge
+                              className={cn(
+                                "px-1.5 py-0 text-[9px] font-bold uppercase",
+                                entry.tone === "crit"
+                                  ? "bg-gold text-abyss"
+                                  : entry.tone === "fumble" || entry.tone === "fail"
+                                    ? "bg-crimson-rpg text-parchment"
+                                    : entry.tone === "success"
+                                      ? "bg-emerald-rpg text-parchment"
+                                      : "bg-surface text-ink-secondary border border-border",
+                              )}
+                            >
+                              {entry.badge}
+                            </Badge>
+                          )}
+                          <span className="font-mono text-[10px] text-ink-muted">
+                            {formatShortTime(entry.createdAt)}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="text-[11px] leading-snug text-parchment">
+                        {entry.summary}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Top of DM Stack: Soft Refresh */}
+        {!hubOpen && (
+          <SoftRefreshButton
+            campaignId={campaignId}
+            onAfterRefresh={() => fetchLive(true)}
+          />
+        )}
+
+        {/* Bottom of DM Stack: 👑 Aksi DM FAB */}
+        <button
+          type="button"
+          onClick={() => setHubOpen((prev) => !prev)}
+          aria-expanded={hubOpen}
+          aria-label="Pusat Kontrol Aksi DM"
+          className={cn(
+            "relative flex h-12 max-w-[82vw] items-center gap-2 rounded-full border-2 px-4 shadow-[0_8px_28px_rgba(0,0,0,0.75)] transition-all active:scale-95",
+            hubOpen
+              ? "border-gold-bright bg-gold text-abyss font-bold"
+              : campaignProposals.length > 0
+                ? "border-gold-bright bg-gradient-to-r from-[#31230f] via-obsidian to-[#19202e] text-gold-bright font-semibold"
+                : "border-gold/55 bg-obsidian/95 text-gold-bright hover:border-gold-bright font-medium",
+          )}
+        >
+          <Crown
+            className={cn(
+              "size-4 shrink-0",
+              campaignProposals.length > 0 && !hubOpen && "animate-pulse",
+            )}
+          />
+          <span className="truncate text-xs">
+            {hubOpen
+              ? "Tutup"
+              : campaignProposals.length > 0
+                ? `Aksi DM · ${campaignProposals.length} Ajuan`
+                : "Aksi DM"}
+          </span>
+          {badgeCount > 0 && (
+            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-crimson-rpg font-mono text-[10px] font-bold text-parchment shadow ring-2 ring-obsidian">
+              {badgeCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* Quick Send Skill Check Dialog from 👑 Aksi DM */}
+      <DmSkillCheckDialog
+        open={skillDialogOpen}
+        onOpenChange={setSkillDialogOpen}
+        campaignId={campaignId}
+        rulesetId={rulesetId}
+        targetMode="all"
+      />
+
+      {/* Active Handout Preview Modal for DM */}
+      {effectiveHandout && (
+        <Dialog open={handoutPreviewOpen} onOpenChange={setHandoutPreviewOpen}>
+          <DialogContent className="max-w-[94vw] sm:max-w-2xl max-h-[90dvh] overflow-y-auto border-gold/45 bg-obsidian text-parchment">
+            <DialogHeader>
+              <DialogTitle className="font-display text-lg text-gold-bright">
+                Pratinjau Handout: {effectiveHandout.title}
+              </DialogTitle>
+              {effectiveHandout.subtitle && (
+                <DialogDescription className="text-xs text-ink-secondary">
+                  {effectiveHandout.subtitle}
+                </DialogDescription>
+              )}
+            </DialogHeader>
+            <div className="overflow-hidden rounded-md border border-gold/30 bg-abyss">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={effectiveHandout.image_url}
+                alt={effectiveHandout.title}
+                className="mx-auto max-h-[60dvh] w-auto object-contain"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setHandoutPreviewOpen(false)}
+                className="border-border bg-surface text-parchment"
+              >
+                Tutup
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                disabled={isPending}
+                onClick={handleDismissHandout}
+                className="bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90"
+              >
+                <EyeOff className="size-3.5" /> Stop Tampilkan
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
+  );
+}

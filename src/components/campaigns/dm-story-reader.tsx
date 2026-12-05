@@ -31,6 +31,7 @@ import {
   MessageSquareQuote,
   Pencil,
   Plus,
+  Redo2,
   RefreshCw,
   Save,
   Send,
@@ -39,6 +40,7 @@ import {
   Store,
   Swords,
   Trash2,
+  Undo2,
   UserRound,
   Users,
   XCircle,
@@ -56,6 +58,12 @@ import {
   type CustomMapPin,
   type MapPinType,
 } from "@/game/adventures/custom-story";
+import {
+  createStoryHistory,
+  pushStorySnapshot,
+  redoStoryHistory,
+  undoStoryHistory,
+} from "@/game/adventures/story-history";
 import {
   parseInteractiveText,
   pickLocalized,
@@ -108,8 +116,20 @@ import {
   type ShopBuyerCharacter,
 } from "@/components/campaigns/village-shop-modal";
 import { StoryAssetPicker } from "@/components/campaigns/story-asset-picker";
+import {
+  StoryItemEditorDialog,
+  type StoryItemEditorDraft,
+} from "@/components/campaigns/story-item-editor-dialog";
 import { StoryTriggerEditor } from "@/components/campaigns/story-trigger-editor";
 import { StoryShopEditor } from "@/components/campaigns/story-shop-editor";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   TargetedHandoutButton,
   TargetedRestPopover,
@@ -209,6 +229,15 @@ interface DmStoryReaderProps {
   skillCheckRequests: SkillCheckRequestView[];
 }
 
+function storyTimestampMs(): number {
+  return Date.now();
+}
+
+function storyUidSlug(sliceLast?: number): string {
+  const raw = Date.now().toString(36);
+  return sliceLast ? raw.slice(-sliceLast) : raw;
+}
+
 function buildInitialStory(
   customStory: CustomCampaignStory | null,
   loadedPackId: string | null,
@@ -257,11 +286,22 @@ export function DmStoryReader({
 
   const hasSavedStory = Boolean(customStory || loadedPackId);
 
-  const [story, setStory] = useState<CustomCampaignStory>(() =>
-    buildInitialStory(customStory, loadedPackId),
+  const [storyHistory, setStoryHistory] = useState(() =>
+    createStoryHistory(buildInitialStory(customStory, loadedPackId)),
   );
+  const story = storyHistory.present;
+  const canUndo = storyHistory.past.length > 0;
+  const canRedo = storyHistory.future.length > 0;
+  const lastMutationAtRef = useRef<number>(0);
+
+  function setStory(next: CustomCampaignStory) {
+    setStoryHistory(createStoryHistory(next));
+  }
+
   const [editMode, setEditMode] = useState<boolean>(false);
   const [isDirty, setIsDirty] = useState<boolean>(false);
+  const [itemEditorDraft, setItemEditorDraft] =
+    useState<StoryItemEditorDraft | null>(null);
 
   const progressKey = story.basePackId ?? "custom-story";
 
@@ -456,11 +496,58 @@ export function DmStoryReader({
     completedObjectives.includes(obj.id),
   ).length;
 
-  // Story mutation helper
-  function mutateStory(updater: (prev: CustomCampaignStory) => CustomCampaignStory) {
-    setStory((prev) => updater(prev));
+  // Story mutation helper with 100% client-side Undo/Redo history stack (max 30 steps, 0% server load)
+  function mutateStory(
+    updater: (prev: CustomCampaignStory) => CustomCampaignStory,
+    options?: { discrete?: boolean },
+  ) {
+    const now = storyTimestampMs();
+    const shouldCoalesce =
+      !options?.discrete && now - lastMutationAtRef.current < 650;
+    lastMutationAtRef.current = now;
+    setStoryHistory((hist) =>
+      pushStorySnapshot(hist, updater(hist.present), {
+        coalesce: shouldCoalesce,
+      }),
+    );
     setIsDirty(true);
   }
+
+  const handleUndo = useCallback(() => {
+    setStoryHistory((hist) => {
+      if (hist.past.length === 0) return hist;
+      return undoStoryHistory(hist);
+    });
+    lastMutationAtRef.current = 0;
+    setIsDirty(true);
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setStoryHistory((hist) => {
+      if (hist.future.length === 0) return hist;
+      return redoStoryHistory(hist);
+    });
+    lastMutationAtRef.current = 0;
+    setIsDirty(true);
+  }, []);
+
+  // Keyboard shortcuts Ctrl+Z / Ctrl+Y (Cmd+Z / Cmd+Shift+Z on macOS) in Edit Mode
+  useEffect(() => {
+    if (!editMode) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if (key === "y" || (key === "z" && e.shiftKey)) {
+        e.preventDefault();
+        handleRedo();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editMode, handleUndo, handleRedo]);
 
   function updateCurrentScene(updater: (sc: StoryScene) => StoryScene) {
     mutateStory((prev) => ({
@@ -532,8 +619,8 @@ export function DmStoryReader({
   // Chapter CRUD handlers
   function handleAddChapter() {
     const nextNum = story.scenes.length + 1;
-    const newSceneId = `custom-act-${nextNum}-${Date.now().toString(36)}`;
-    const newTriggerId = `pemicu_${nextNum}_${Date.now().toString(36).slice(-3)}`;
+    const newSceneId = `custom-act-${nextNum}-${storyUidSlug()}`;
+    const newTriggerId = `pemicu_${nextNum}_${storyUidSlug(3)}`;
 
     const newScene: StoryScene = {
       id: newSceneId,
@@ -574,7 +661,7 @@ export function DmStoryReader({
           contextHint: { id: "Edit di Drawer kanan.", en: "Edit in right drawer." },
           actions: [
             {
-              id: `act-${Date.now().toString(36)}`,
+              id: `act-${storyUidSlug()}`,
               label: { id: "Periksa / Ajak Bicara", en: "Inspect / Talk" },
               rollMode: "check",
               checkType: "skill",
@@ -620,7 +707,7 @@ export function DmStoryReader({
 
   function handleDuplicateChapter() {
     const clone: StoryScene = JSON.parse(JSON.stringify(currentScene));
-    const suffix = Date.now().toString(36).slice(-4);
+    const suffix = storyUidSlug(4);
     const newId = `${currentScene.id}-copy-${suffix}`;
     clone.id = newId;
     clone.actNumber = story.scenes.length + 1;
@@ -759,7 +846,7 @@ export function DmStoryReader({
     const x = Math.max(5, Math.min(95, Math.round(((e.clientX - rect.left) / rect.width) * 1000) / 10));
     const y = Math.max(5, Math.min(95, Math.round(((e.clientY - rect.top) / rect.height) * 1000) / 10));
 
-    const newTrigId = `pin_${Date.now().toString(36).slice(-5)}`;
+    const newTrigId = `pin_${storyUidSlug(5)}`;
     const newTrigger: InteractiveTrigger = {
       id: newTrigId,
       phrase: { id: "Pin Interaktif Baru", en: "New Interactive Pin" },
@@ -770,7 +857,7 @@ export function DmStoryReader({
       },
       actions: [
         {
-          id: `act-${Date.now().toString(36)}`,
+          id: `act-${storyUidSlug()}`,
           label: { id: "Periksa Titik Ini", en: "Inspect This Spot" },
           rollMode: "check",
           checkType: "skill",
@@ -858,7 +945,7 @@ export function DmStoryReader({
 
   // Writing Toolkit: "+ Pemicu Interaksi" (wraps highlighted phrase or inserts at cursor)
   function handleInsertUnderlineTrigger(blockIdx: number) {
-    const newTrigId = `pemicu_${Date.now().toString(36).slice(-5)}`;
+    const newTrigId = `pemicu_${storyUidSlug(5)}`;
     const fallback = readerLocale === "en" ? "Interactive Phrase" : "Frasa Interaktif";
     const { nextText, usedPhrase, wrappedSelection } = injectTriggerTokenIntoBlock(
       blockIdx,
@@ -876,7 +963,7 @@ export function DmStoryReader({
       },
       actions: [
         {
-          id: `act-${Date.now().toString(36)}`,
+          id: `act-${storyUidSlug()}`,
           label: { id: "Periksa / Interaksi Utama", en: "Primary Interaction" },
           rollMode: "check",
           checkType: "skill",
@@ -914,7 +1001,7 @@ export function DmStoryReader({
 
   // Writing Toolkit: "+ Tambah NPC Interaktif" (inserts inline Portrait Card + underlined text + opens Drawer)
   function handleInsertInteractiveNpc(blockIdx: number) {
-    const npcId = `npc_${Date.now().toString(36).slice(-5)}`;
+    const npcId = `npc_${storyUidSlug(5)}`;
     const fallback = readerLocale === "en" ? "New NPC" : "NPC Baru";
     const { nextText, usedPhrase } = injectTriggerTokenIntoBlock(
       blockIdx,
@@ -937,7 +1024,7 @@ export function DmStoryReader({
       },
       actions: [
         {
-          id: `act-auto-${Date.now().toString(36)}`,
+          id: `act-auto-${storyUidSlug()}`,
           label: { id: "Sapa & Tanya Kabar Setempat", en: "Greet & Ask About Local News" },
           rollMode: "auto",
           checkType: "skill",
@@ -951,7 +1038,7 @@ export function DmStoryReader({
           onFailure: { id: "", en: "" },
         },
         {
-          id: `act-chk-${Date.now().toString(36)}`,
+          id: `act-chk-${storyUidSlug()}`,
           label: { id: "Bujuk untuk Membuka Rahasia", en: "Persuade to Reveal a Secret" },
           rollMode: "check",
           checkType: "skill",
@@ -1023,30 +1110,117 @@ export function DmStoryReader({
     toast.success(`NPC "${usedPhrase}" ditambahkan! Edit avatar, dialog & skill check di Drawer kanan.`);
   }
 
-  // Writing Toolkit: "+ Sisipkan Item" (adds inline Item / Artifact card right after blockIdx)
+  // Writing Toolkit: "+ Sisipkan Item" (opens full Item Picker / Custom Editor modal)
   function handleInsertInlineItem(blockIdx: number) {
-    updateCurrentVisuals((vis) => ({
-      ...vis,
-      inlineItems: [
-        ...(vis.inlineItems ?? []),
-        {
-          id: `item-${Date.now().toString(36)}`,
-          afterBlockIndex: blockIdx,
-          name: { id: "Artefak / Item Kunci Baru", en: "New Key Item / Artifact" },
+    setItemEditorDraft({
+      afterBlockIndex: blockIdx,
+      name: "",
+      imageUrl: "/items/lentera-penyingkap.jpg",
+      category: "gear",
+      rarity: "common",
+      weight: 1,
+      visibleDescription: "",
+      dmNote: "",
+    });
+  }
+
+  function handleSaveStoryItemDraft(draft: StoryItemEditorDraft) {
+    mutateStory(
+      (prev) => {
+        const vis = prev.visuals[currentScene.id] ?? sceneVisuals;
+        const existingItems = vis.inlineItems ?? [];
+        const nextSpec = {
+          id: draft.id ?? `item-${storyUidSlug()}`,
+          afterBlockIndex: draft.afterBlockIndex,
+          name: { id: draft.name, en: draft.name },
           visibleDescription: {
-            id: "Deskripsi tampilan luar item yang aman dilihat & ditampilkan ke pemain.",
-            en: "Player-safe visible appearance description.",
+            id: draft.visibleDescription,
+            en: draft.visibleDescription,
           },
-          dmNote: {
-            id: "Catatan mekanik / rahasia khusus DM (tidak muncul saat ditampilkan ke pemain).",
-            en: "DM-only mechanical note or secret.",
+          dmNote: { id: draft.dmNote, en: draft.dmNote },
+          imageUrl: draft.imageUrl,
+          rarity: draft.rarity,
+          category: draft.category,
+          weight: draft.weight,
+        };
+        const updatedItems = draft.id
+          ? existingItems.map((it) =>
+              it.id === draft.id ? { ...it, ...nextSpec } : it,
+            )
+          : [...existingItems, nextSpec];
+
+        return {
+          ...prev,
+          visuals: {
+            ...prev.visuals,
+            [currentScene.id]: {
+              ...vis,
+              inlineItems: updatedItems,
+            },
           },
-          imageUrl: "/items/cawan-sumpah.jpg",
-          rarity: "uncommon",
-        },
-      ],
-    }));
-    toast.success("Kartu Item / Artefak disisipkan di bawah paragraf ini!");
+        };
+      },
+      { discrete: true },
+    );
+    toast.success(
+      draft.id
+        ? `Item "${draft.name}" diperbarui!`
+        : `Item "${draft.name}" disisipkan ke cerita!`,
+    );
+  }
+
+  // Writing Toolkit: "+ Paragraf" right after a specific text block (shifts inline cards below by +1)
+  function handleInsertParagraphAfter(
+    blockIdx: number,
+    kind: StoryBlock["kind"],
+  ) {
+    const newBlock: StoryBlock = {
+      kind,
+      text: {
+        id:
+          kind === "read_aloud"
+            ? "Tulis narasi baru yang akan dibacakan ke pemain di sini…"
+            : "Tulis catatan rahasia DM, taktik NPC, atau petunjuk di sini…",
+        en:
+          kind === "read_aloud"
+            ? "Write new read-aloud narration here…"
+            : "Write DM-only note here…",
+      },
+    };
+    mutateStory(
+      (prev) => {
+        const vis = prev.visuals[currentScene.id];
+        return {
+          ...prev,
+          scenes: prev.scenes.map((sc) => {
+            if (sc.id !== currentScene.id) return sc;
+            const nextBlocks = [...sc.blocks];
+            nextBlocks.splice(blockIdx + 1, 0, newBlock);
+            return { ...sc, blocks: nextBlocks };
+          }),
+          visuals: vis
+            ? {
+                ...prev.visuals,
+                [currentScene.id]: {
+                  ...vis,
+                  inlinePortraits: (vis.inlinePortraits ?? []).map((p) =>
+                    p.afterBlockIndex > blockIdx
+                      ? { ...p, afterBlockIndex: p.afterBlockIndex + 1 }
+                      : p,
+                  ),
+                  inlineItems: (vis.inlineItems ?? []).map((it) =>
+                    it.afterBlockIndex > blockIdx
+                      ? { ...it, afterBlockIndex: it.afterBlockIndex + 1 }
+                      : it,
+                  ),
+                },
+              }
+            : prev.visuals,
+        };
+      },
+      { discrete: true },
+    );
+    toast.success("Paragraf baru disisipkan tepat di bawah blok ini!");
   }
 
   function handleExportStoryJson() {
@@ -1819,6 +1993,43 @@ export function DmStoryReader({
               </ActionTooltip>
             </div>
 
+            {editMode && (
+              <div className="inline-flex items-center gap-1">
+                <ActionTooltip
+                  title="Undo (Ctrl+Z)"
+                  content="Batalkan perubahan terakhir di Mode Edit (riwayat hingga 30 langkah, 0% beban server)."
+                >
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={!canUndo}
+                    onClick={handleUndo}
+                    className="border-border bg-abyss text-parchment hover:border-gold/50 disabled:opacity-40"
+                  >
+                    <Undo2 className="size-3" />
+                    <span className="hidden sm:inline">Undo</span>
+                  </Button>
+                </ActionTooltip>
+                <ActionTooltip
+                  title="Redo (Ctrl+Y)"
+                  content="Kembalikan perubahan yang baru saja di-Undo."
+                >
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={!canRedo}
+                    onClick={handleRedo}
+                    className="border-border bg-abyss text-parchment hover:border-gold/50 disabled:opacity-40"
+                  >
+                    <Redo2 className="size-3" />
+                    <span className="hidden sm:inline">Redo</span>
+                  </Button>
+                </ActionTooltip>
+              </div>
+            )}
+
             {(editMode || isDirty) && (
               <Button
                 type="button"
@@ -2345,7 +2556,7 @@ export function DmStoryReader({
                           objectives: [
                             ...sc.objectives,
                             {
-                              id: `${sc.id}-obj-${Date.now().toString(36)}`,
+                              id: `${sc.id}-obj-${storyUidSlug()}`,
                               label: { id: "Objektif baru...", en: "New objective..." },
                             },
                           ],
@@ -2808,7 +3019,7 @@ export function DmStoryReader({
 
                           <ActionTooltip
                             title="+ Sisipkan Item / Artefak"
-                            content="Menambahkan kartu ilustrasi Item / Artefak inline di bawah paragraf ini lengkap dengan tombol Tampilkan ke Pemain."
+                            content="Buka modal Pilih / Edit Item (preset SRD/cerita atau atur sendiri nama, gambar, kategori, berat & deskripsi)."
                           >
                             <Button
                               type="button"
@@ -2818,6 +3029,23 @@ export function DmStoryReader({
                               className="h-6 border-emerald-400/45 bg-obsidian text-emerald-300 hover:bg-emerald-500/15 text-[10px]"
                             >
                               <Gem className="size-2.5" /> + Sisipkan Item
+                            </Button>
+                          </ActionTooltip>
+
+                          <ActionTooltip
+                            title="+ Paragraf Baru"
+                            content="Selipkan blok teks Baca-Keras / Catatan DM baru tepat di bawah blok ini dalam 1 klik."
+                          >
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() =>
+                                handleInsertParagraphAfter(blockIdx, block.kind)
+                              }
+                              className="h-6 border-amber-400/45 bg-obsidian text-amber-200 hover:bg-amber-500/15 text-[10px]"
+                            >
+                              <Plus className="size-2.5" /> + Paragraf
                             </Button>
                           </ActionTooltip>
                         </div>
@@ -3174,10 +3402,32 @@ export function DmStoryReader({
                             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                               <button
                                 type="button"
-                                onClick={() =>
-                                  itemCard.triggerId &&
-                                  setDrawerTriggerId(itemCard.triggerId)
-                                }
+                                onClick={() => {
+                                  if (editMode) {
+                                    setItemEditorDraft({
+                                      id: itemCard.id,
+                                      afterBlockIndex: itemCard.afterBlockIndex,
+                                      name: itemName,
+                                      imageUrl: itemCard.imageUrl,
+                                      category:
+                                        itemCard.category ??
+                                        (itemCard.rarity && itemCard.rarity !== "common"
+                                          ? "magic"
+                                          : "gear"),
+                                      rarity: itemCard.rarity ?? "common",
+                                      weight:
+                                        typeof itemCard.weight === "number"
+                                          ? itemCard.weight
+                                          : 1,
+                                      visibleDescription: visibleDesc,
+                                      dmNote,
+                                    });
+                                    return;
+                                  }
+                                  if (itemCard.triggerId) {
+                                    setDrawerTriggerId(itemCard.triggerId);
+                                  }
+                                }}
                                 className="flex min-w-0 flex-1 items-start gap-3 text-left focus:outline-none"
                               >
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -3189,8 +3439,14 @@ export function DmStoryReader({
                                 <div className="min-w-0 space-y-1">
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <span className="inline-flex items-center gap-1 rounded bg-gold/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-gold-bright">
-                                      <Gem className="size-2.5" /> Item &amp; Artefak Kunci
+                                      <Gem className="size-2.5" /> Item &amp; Artefak
                                     </span>
+                                    <Badge
+                                      variant="outline"
+                                      className="border-border text-[9px] uppercase py-0 text-ink-secondary"
+                                    >
+                                      {itemCard.category ?? "gear"}
+                                    </Badge>
                                     <Badge
                                       variant="outline"
                                       className={cn(
@@ -3200,6 +3456,11 @@ export function DmStoryReader({
                                     >
                                       {rarityMeta.label}
                                     </Badge>
+                                    {typeof itemCard.weight === "number" && (
+                                      <span className="font-mono text-[10px] text-ink-muted">
+                                        {itemCard.weight} lb
+                                      </span>
+                                    )}
                                   </div>
                                   <p className="font-display text-sm font-semibold text-gold-bright">
                                     {itemName}
@@ -3214,12 +3475,13 @@ export function DmStoryReader({
                                 </div>
                               </button>
 
-                              <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+                              <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-center shrink-0">
                                 <TargetedHandoutButton
                                   players={handoutTargetPlayers}
                                   isPending={
                                     isProjecting && projectingKey === projKey
                                   }
+                                  label="Tampilkan ke Pemain"
                                   onProject={(targetUserIds) =>
                                     handleProjectHandout({
                                       key: projKey,
@@ -3232,61 +3494,150 @@ export function DmStoryReader({
                                   }
                                   className="border-gold/50 bg-obsidian text-gold-bright hover:bg-gold hover:text-abyss font-semibold"
                                 />
-                                {!editMode && playerMembers.length > 0 && (
-                                  <Button
-                                    type="button"
-                                    size="xs"
-                                    disabled={isGrantingItem}
-                                    onClick={() =>
-                                      handleGrantNpcItem({
-                                        itemName,
-                                        quantity: 1,
-                                        category:
-                                          itemCard.rarity && itemCard.rarity !== "common"
-                                            ? "magic"
-                                            : "gear",
-                                        rarity: itemCard.rarity ?? "common",
-                                        weight: 1,
-                                        description: visibleDesc,
-                                        giverName: pickLocalized(
-                                          currentScene.locationName,
-                                          readerLocale,
-                                        ),
-                                        targetMode:
-                                          targetSelect === "all" ? "all" : "single",
-                                        targetUserId:
-                                          targetSelect === "all"
-                                            ? undefined
-                                            : targetSelect,
-                                      })
-                                    }
-                                    className="bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90 font-semibold"
-                                  >
-                                    <Gift className="size-3" /> Berikan ke{" "}
-                                    {targetSelect === "all"
-                                      ? "Semua Party"
-                                      : playerMembers.find(
-                                          (m) => m.userId === targetSelect,
-                                        )?.character?.name ?? "Pemain"}
-                                  </Button>
+                                {playerMembers.length > 0 && (
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        disabled={isGrantingItem}
+                                        className="bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90 font-semibold"
+                                      >
+                                        <Gift className="size-3" /> Berikan ke…
+                                      </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent
+                                      align="end"
+                                      className="w-56 border-border bg-popover text-parchment"
+                                    >
+                                      <DropdownMenuLabel className="text-[10px] uppercase text-ink-muted">
+                                        Masukkan ke Inventory ({itemCard.category ?? "gear"})
+                                      </DropdownMenuLabel>
+                                      <DropdownMenuItem
+                                        onClick={() =>
+                                          handleGrantNpcItem({
+                                            itemName,
+                                            quantity: 1,
+                                            category:
+                                              itemCard.category ??
+                                              (itemCard.rarity && itemCard.rarity !== "common"
+                                                ? "magic"
+                                                : "gear"),
+                                            rarity: itemCard.rarity ?? "common",
+                                            weight:
+                                              typeof itemCard.weight === "number"
+                                                ? itemCard.weight
+                                                : 1,
+                                            description: visibleDesc,
+                                            giverName: pickLocalized(
+                                              currentScene.locationName,
+                                              readerLocale,
+                                            ),
+                                            targetMode: "all",
+                                          })
+                                        }
+                                        className="gap-2 cursor-pointer font-semibold text-gold-bright"
+                                      >
+                                        <Users className="size-3.5" /> Semua Party ({playerMembers.length})
+                                      </DropdownMenuItem>
+                                      <DropdownMenuSeparator />
+                                      {playerMembers.map((pm) => (
+                                        <DropdownMenuItem
+                                          key={pm.userId}
+                                          onClick={() =>
+                                            handleGrantNpcItem({
+                                              itemName,
+                                              quantity: 1,
+                                              category:
+                                                itemCard.category ??
+                                                (itemCard.rarity && itemCard.rarity !== "common"
+                                                  ? "magic"
+                                                  : "gear"),
+                                              rarity: itemCard.rarity ?? "common",
+                                              weight:
+                                                typeof itemCard.weight === "number"
+                                                  ? itemCard.weight
+                                                  : 1,
+                                              description: visibleDesc,
+                                              giverName: pickLocalized(
+                                                currentScene.locationName,
+                                                readerLocale,
+                                              ),
+                                              targetMode: "single",
+                                              targetUserId: pm.userId,
+                                            })
+                                          }
+                                          className="gap-2 cursor-pointer text-xs"
+                                        >
+                                          <Gift className="size-3.5 text-emerald-soft" />
+                                          <span className="truncate">
+                                            {pm.character?.name ?? pm.displayName}
+                                          </span>
+                                        </DropdownMenuItem>
+                                      ))}
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
                                 )}
                                 {editMode && (
-                                  <Button
-                                    type="button"
-                                    size="icon-xs"
-                                    variant="ghost"
-                                    onClick={() =>
-                                      updateCurrentVisuals((vis) => ({
-                                        ...vis,
-                                        inlineItems: (vis.inlineItems ?? []).filter(
-                                          (it) => it.id !== itemCard.id,
-                                        ),
-                                      }))
-                                    }
-                                    className="text-crimson-soft"
-                                  >
-                                    <Trash2 className="size-3" />
-                                  </Button>
+                                  <>
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      variant="outline"
+                                      onClick={() =>
+                                        setItemEditorDraft({
+                                          id: itemCard.id,
+                                          afterBlockIndex: itemCard.afterBlockIndex,
+                                          name: itemName,
+                                          imageUrl: itemCard.imageUrl,
+                                          category:
+                                            itemCard.category ??
+                                            (itemCard.rarity && itemCard.rarity !== "common"
+                                              ? "magic"
+                                              : "gear"),
+                                          rarity: itemCard.rarity ?? "common",
+                                          weight:
+                                            typeof itemCard.weight === "number"
+                                              ? itemCard.weight
+                                              : 1,
+                                          visibleDescription: visibleDesc,
+                                          dmNote,
+                                        })
+                                      }
+                                      className="border-gold/45 bg-obsidian text-gold-bright hover:bg-gold/15"
+                                    >
+                                      <Pencil className="size-3" /> Edit
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="icon-xs"
+                                      variant="ghost"
+                                      onClick={() =>
+                                        mutateStory(
+                                          (prev) => {
+                                            const vis =
+                                              prev.visuals[currentScene.id] ?? sceneVisuals;
+                                            return {
+                                              ...prev,
+                                              visuals: {
+                                                ...prev.visuals,
+                                                [currentScene.id]: {
+                                                  ...vis,
+                                                  inlineItems: (vis.inlineItems ?? []).filter(
+                                                    (it) => it.id !== itemCard.id,
+                                                  ),
+                                                },
+                                              },
+                                            };
+                                          },
+                                          { discrete: true },
+                                        )
+                                      }
+                                      className="text-crimson-soft"
+                                    >
+                                      <Trash2 className="size-3" />
+                                    </Button>
+                                  </>
                                 )}
                               </div>
                             </div>
@@ -3984,25 +4335,51 @@ export function DmStoryReader({
                           className="h-8 bg-obsidian border-border text-xs"
                         />
 
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={
-                            isGrantingItem ||
-                            playerMembers.length === 0 ||
-                            !giftItemName.trim()
-                          }
-                          onClick={() => handleGrantNpcItem()}
-                          className="w-full bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90 font-semibold text-xs"
-                        >
-                          {isGrantingItem ? (
-                            <Loader2 className="size-3.5 animate-spin" />
-                          ) : (
-                            <Gift className="size-3.5" />
-                          )}
-                          Berikan {giftItemQty}× {giftItemName.trim() || "Item"} ke{" "}
-                          {targetLabel}
-                        </Button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <TargetedHandoutButton
+                            players={handoutTargetPlayers}
+                            isPending={
+                              isProjecting &&
+                              projectingKey === `drawer-item:${giftItemName}`
+                            }
+                            label="Tampilkan ke Pemain"
+                            onProject={(targetUserIds) =>
+                              handleProjectHandout({
+                                key: `drawer-item:${giftItemName}`,
+                                title: giftItemName.trim() || "Item Petualangan",
+                                subtitle:
+                                  giftItemDesc.trim() ||
+                                  "Item yang ditunjukkan oleh NPC.",
+                                imageUrl:
+                                  sceneVisuals.inlineItems?.find(
+                                    (it) => it.triggerId === drawerTriggerId,
+                                  )?.imageUrl ?? "/items/lentera-penyingkap.jpg",
+                                kind: "item",
+                                targetUserIds,
+                              })
+                            }
+                            className="border-gold/50 bg-obsidian text-gold-bright hover:bg-gold hover:text-abyss font-semibold"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={
+                              isGrantingItem ||
+                              playerMembers.length === 0 ||
+                              !giftItemName.trim()
+                            }
+                            onClick={() => handleGrantNpcItem()}
+                            className="flex-1 bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90 font-semibold text-xs"
+                          >
+                            {isGrantingItem ? (
+                              <Loader2 className="size-3.5 animate-spin" />
+                            ) : (
+                              <Gift className="size-3.5" />
+                            )}
+                            Berikan {giftItemQty}× {giftItemName.trim() || "Item"} ke{" "}
+                            {targetLabel}
+                          </Button>
+                        </div>
                       </div>
                     );
                   })()}
@@ -4111,6 +4488,16 @@ export function DmStoryReader({
         onSave={() => handleSaveStoryToDb()}
       />
 
+      <StoryItemEditorDialog
+        open={Boolean(itemEditorDraft)}
+        onOpenChange={(open) => {
+          if (!open) setItemEditorDraft(null);
+        }}
+        initialDraft={itemEditorDraft}
+        userId={userId}
+        onSave={handleSaveStoryItemDraft}
+      />
+
       {/* 8. 3-State Floating Mini-Map with Custom Upload & Click-to-Place Pins */}
       <FloatingMiniMap
         title={pickLocalized(story.setting, readerLocale)}
@@ -4126,8 +4513,8 @@ export function DmStoryReader({
           mutateStory((prev) => ({ ...prev, worldMapUrl: nextUrl }))
         }
         onAddPin={(x, y) => {
-          const pinId = `mappin-${Date.now().toString(36)}`;
-          const newTrigId = `maptrig_${Date.now().toString(36).slice(-5)}`;
+          const pinId = `mappin-${storyUidSlug()}`;
+          const newTrigId = `maptrig_${storyUidSlug(5)}`;
           const newTrig: InteractiveTrigger = {
             id: newTrigId,
             phrase: { id: "Pin Peta Baru", en: "New Map Pin" },
@@ -4138,7 +4525,7 @@ export function DmStoryReader({
             },
             actions: [
               {
-                id: `act-${Date.now().toString(36)}`,
+                id: `act-${storyUidSlug()}`,
                 label: { id: "Selidiki Lokasi Pin", en: "Investigate Pin Location" },
                 rollMode: "check",
                 checkType: "skill",

@@ -1,11 +1,46 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database, Json } from "@/types/database";
+import type { Database, ItemCategory, ItemRarity, Json } from "@/types/database";
 import { getShopForPack, type VillageShopCatalog } from "@/game/adventures/shops";
+import { getCachedSrdSpells } from "@/lib/data/srd-cache";
 
 export interface PlayerCharacterHudCompanion {
   name: string;
   source: string;
+}
+
+export interface PlayerHudSkillItem {
+  skillKey: string;
+  proficient: boolean;
+  expertise: boolean;
+}
+
+export interface PlayerHudSpellItem {
+  id: string;
+  spellId: string;
+  name: string;
+  level: number;
+  school: string;
+  castingTime: string;
+  rangeText: string;
+  duration: string;
+  concentration: boolean;
+  description: string;
+  isPrepared: boolean;
+}
+
+export interface PlayerHudInventoryItem {
+  id: string;
+  name: string;
+  category: ItemCategory;
+  rarity: ItemRarity;
+  quantity: number;
+  weight: number;
+  equipped: boolean;
+  description: string | null;
+  damageDice: string | null;
+  damageType: string | null;
+  armorClassBase: number | null;
 }
 
 export interface PlayerCharacterHudSnapshot {
@@ -22,8 +57,12 @@ export interface PlayerCharacterHudSnapshot {
   hpMax: number;
   hpTemp: number;
   armorClass: number;
+  speed: number;
   hitDie: number;
   hitDiceUsed: number;
+  savingThrowProficiencies: string[];
+  spellcastingAbility: string | null;
+  spellcasterProgression: string;
   spellSlots: Record<string, { max: number; used: number }>;
   activeConditions: string[];
   pp: number;
@@ -38,6 +77,9 @@ export interface PlayerCharacterHudSnapshot {
     wis: number;
     cha: number;
   };
+  skills: PlayerHudSkillItem[];
+  spells: PlayerHudSpellItem[];
+  inventory: PlayerHudInventoryItem[];
   companion: PlayerCharacterHudCompanion | null;
 }
 
@@ -82,26 +124,46 @@ export async function getPlayerCharacterHudSnapshot(
 
   if (!charId) return null;
 
-  const [charRes, abilRes, featRes] = await Promise.all([
-    supabase
-      .from("characters")
-      .select(
-        "id, name, level, class_name, class_slug, species_name, species_slug, portrait_path, appearance_config, hit_points_current, hit_points_max, hit_points_temp, armor_class, hit_die, hit_dice_used, spell_slots, active_conditions, pp, gp, sp, cp",
-      )
-      .eq("id", charId)
-      .eq("owner_id", userId)
-      .maybeSingle(),
-    supabase
-      .from("character_abilities")
-      .select("str, dex, con, int, wis, cha")
-      .eq("character_id", charId)
-      .maybeSingle(),
-    supabase
-      .from("character_features")
-      .select("name, source")
-      .eq("character_id", charId)
-      .limit(25),
-  ]);
+  const [charRes, abilRes, featRes, skillsRes, invRes, spellsRes, srdSpells] =
+    await Promise.all([
+      supabase
+        .from("characters")
+        .select(
+          "id, name, level, class_name, class_slug, species_name, species_slug, portrait_path, appearance_config, hit_points_current, hit_points_max, hit_points_temp, armor_class, speed, hit_die, hit_dice_used, saving_throw_proficiencies, spellcasting_ability, spellcaster_progression, spell_slots, active_conditions, pp, gp, sp, cp",
+        )
+        .eq("id", charId)
+        .eq("owner_id", userId)
+        .maybeSingle(),
+      supabase
+        .from("character_abilities")
+        .select("str, dex, con, int, wis, cha")
+        .eq("character_id", charId)
+        .maybeSingle(),
+      supabase
+        .from("character_features")
+        .select("name, source")
+        .eq("character_id", charId)
+        .limit(25),
+      supabase
+        .from("character_skills")
+        .select("skill_key, proficiency")
+        .eq("character_id", charId),
+      supabase
+        .from("character_inventory")
+        .select(
+          "id, name, category, rarity, quantity, weight, equipped, description, damage_dice, damage_type, armor_class_base",
+        )
+        .eq("character_id", charId)
+        .order("equipped", { ascending: false })
+        .order("name", { ascending: true })
+        .limit(120),
+      supabase
+        .from("character_spells")
+        .select("id, spell_id, is_prepared")
+        .eq("character_id", charId)
+        .limit(80),
+      getCachedSrdSpells(),
+    ]);
 
   const c = charRes.data;
   if (!c) return null;
@@ -109,6 +171,47 @@ export async function getPlayerCharacterHudSnapshot(
   const matchedFeature = (featRes.data ?? []).find((f) =>
     COMPANION_REGEX.test(f.name),
   );
+
+  const spellById = new Map(srdSpells.map((s) => [s.id, s]));
+  const spells: PlayerHudSpellItem[] = [];
+  for (const cs of spellsRes.data ?? []) {
+    const sp = spellById.get(cs.spell_id);
+    if (!sp) continue;
+    spells.push({
+      id: cs.id,
+      spellId: cs.spell_id,
+      name: sp.name,
+      level: sp.level,
+      school: String(sp.school),
+      castingTime: sp.casting_time,
+      rangeText: sp.range_text,
+      duration: sp.duration,
+      concentration: sp.concentration,
+      description: sp.description,
+      isPrepared: cs.is_prepared,
+    });
+  }
+  spells.sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
+
+  const inventory: PlayerHudInventoryItem[] = (invRes.data ?? []).map((row) => ({
+    id: row.id,
+    name: row.name,
+    category: row.category,
+    rarity: row.rarity,
+    quantity: row.quantity,
+    weight: Number(row.weight) || 0,
+    equipped: row.equipped,
+    description: row.description,
+    damageDice: row.damage_dice,
+    damageType: row.damage_type,
+    armorClassBase: row.armor_class_base,
+  }));
+
+  const skills: PlayerHudSkillItem[] = (skillsRes.data ?? []).map((s) => ({
+    skillKey: s.skill_key,
+    proficient: s.proficiency === "proficient" || s.proficiency === "expertise",
+    expertise: s.proficiency === "expertise",
+  }));
 
   const normalizedSlots: Record<string, { max: number; used: number }> = {};
   if (
@@ -144,8 +247,14 @@ export async function getPlayerCharacterHudSnapshot(
     hpMax: c.hit_points_max,
     hpTemp: c.hit_points_temp,
     armorClass: c.armor_class,
+    speed: c.speed,
     hitDie: c.hit_die,
     hitDiceUsed: c.hit_dice_used,
+    savingThrowProficiencies: Array.isArray(c.saving_throw_proficiencies)
+      ? c.saving_throw_proficiencies
+      : [],
+    spellcastingAbility: c.spellcasting_ability,
+    spellcasterProgression: c.spellcaster_progression,
     spellSlots: normalizedSlots,
     activeConditions: Array.isArray(c.active_conditions)
       ? c.active_conditions
@@ -162,6 +271,9 @@ export async function getPlayerCharacterHudSnapshot(
       wis: 10,
       cha: 10,
     },
+    skills,
+    spells,
+    inventory,
     companion: matchedFeature
       ? {
           name: matchedFeature.name,

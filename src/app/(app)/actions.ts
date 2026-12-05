@@ -3,7 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { roll } from "@/game/dice";
+import { checkAndRecordDiceCooldown } from "@/game/dice/cooldown";
 import { RULESET_IDS } from "@/game/rulesets";
+import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
 import {
   createAdminSupabaseClient,
   createServerSupabaseClient,
@@ -146,6 +148,14 @@ export async function rollDiceServerAction(
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "You must be signed in to record rolls." };
 
+  const cooldown = checkAndRecordDiceCooldown(user.id);
+  if (!cooldown.allowed) {
+    return {
+      ok: false,
+      error: `Tunggu ${cooldown.remainingSeconds}d sebelum melempar dadu lagi.`,
+    };
+  }
+
   const campaignId = parsed.data.campaignId ?? null;
   if (campaignId) {
     const { data: membership } = await supabase
@@ -166,32 +176,62 @@ export async function rollDiceServerAction(
   });
 
   const admin = createAdminSupabaseClient();
-  const { data: savedRow, error } = await admin
-    .from("dice_rolls")
-    .insert({
-      user_id: user.id,
-      campaign_id: campaignId,
-      character_id: parsed.data.characterId ?? null,
-      expression: computed.input,
-      notation: computed.notation,
-      mode: computed.mode,
-      label: computed.label ?? null,
-      total: computed.total,
-      natural_d20: computed.naturalD20,
-      is_critical_hit: computed.isCriticalHit,
-      is_critical_fail: computed.isCriticalFail,
-      breakdown: computed.breakdown,
-      terms: computed.terms as unknown as NonNullable<Json>,
-      visibility: campaignId ? parsed.data.visibility : "private",
-    })
-    .select("*")
-    .single();
+  const [insertRes, profileRes] = await Promise.all([
+    admin
+      .from("dice_rolls")
+      .insert({
+        user_id: user.id,
+        campaign_id: campaignId,
+        character_id: parsed.data.characterId ?? null,
+        expression: computed.input,
+        notation: computed.notation,
+        mode: computed.mode,
+        label: computed.label ?? null,
+        total: computed.total,
+        natural_d20: computed.naturalD20,
+        is_critical_hit: computed.isCriticalHit,
+        is_critical_fail: computed.isCriticalFail,
+        breakdown: computed.breakdown,
+        terms: computed.terms as unknown as NonNullable<Json>,
+        visibility: campaignId ? parsed.data.visibility : "private",
+      })
+      .select("*")
+      .single(),
+    campaignId && parsed.data.visibility !== "private"
+      ? supabase
+          .from("profiles")
+          .select("display_name")
+          .eq("id", user.id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
 
+  const savedRow = insertRes.data;
+  const error = insertRes.error;
   if (error || !savedRow) {
     return { ok: false, error: error?.message ?? "Failed to record dice roll." };
   }
 
-  revalidatePath("/dashboard");
+  if (campaignId && parsed.data.visibility !== "private") {
+    const actorName = profileRes.data?.display_name || "Pemain";
+    const labelPart = computed.label ? `${computed.label} · ` : "";
+    const critPart = computed.isCriticalHit
+      ? " (NAT 20!)"
+      : computed.isCriticalFail
+        ? " (NAT 1!)"
+        : "";
+    const summary = `${labelPart}${computed.notation} = ${computed.total}${critPart}`;
+
+    await broadcastCampaignEventServer(campaignId, "dice", "rolled", {
+      rollId: savedRow.id,
+      actorName,
+      summary,
+      total: computed.total,
+      isCrit: computed.isCriticalHit,
+      isFumble: computed.isCriticalFail,
+    });
+  }
+
   return { ok: true, data: { row: savedRow } };
 }
 

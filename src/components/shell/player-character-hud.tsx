@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -77,7 +77,16 @@ export function PlayerCharacterHud({
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [rollingAbility, setRollingAbility] = useState<AbilityKey | null>(null);
+  const [cooldownSec, setCooldownSec] = useState<number>(0);
   const [isLinking, startLinkTransition] = useTransition();
+
+  useEffect(() => {
+    if (cooldownSec <= 0) return;
+    const timer = setTimeout(() => {
+      setCooldownSec((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [cooldownSec]);
 
   // DM Skill Check Permission Gate: lock ability rolls inside an active campaign until DM grants permission
   const syncedCampaignId = useSkillCheckPermissionStore(
@@ -139,9 +148,16 @@ export function PlayerCharacterHud({
   async function handleQuickAbilityRoll(key: AbilityKey, label: string) {
     if (!character || rollingAbility) return;
     if (skillRollLocked) {
-      toast.info("Menunggu izin Cek Skill dari DM.");
+      toast.info("Menunggu izin Cek Skill dari DM.", { id: "hud-roll-lock" });
       return;
     }
+    if (cooldownSec > 0) {
+      toast.info(`Tunggu ${cooldownSec}d sebelum melempar dadu lagi.`, {
+        id: "dice-cooldown",
+      });
+      return;
+    }
+    setCooldownSec(3);
     setRollingAbility(key);
 
     const score = character.abilities[key] ?? 10;
@@ -417,12 +433,14 @@ export function PlayerCharacterHud({
             <button
               key={key}
               type="button"
-              disabled={rollingAbility !== null || skillRollLocked}
+              disabled={rollingAbility !== null || skillRollLocked || cooldownSec > 0}
               onClick={() => void handleQuickAbilityRoll(key, label)}
               title={
                 skillRollLocked
                   ? "Menunggu izin Cek Skill dari DM"
-                  : `Roll cepat 1d20 ${formatMod(mod)} (${label})`
+                  : cooldownSec > 0
+                    ? `Tunggu ${cooldownSec}d...`
+                    : `Roll cepat 1d20 ${formatMod(mod)} (${label})`
               }
               className={cn(
                 "group flex flex-col items-center justify-center rounded border px-1 py-1 text-center transition-colors",
@@ -446,12 +464,16 @@ export function PlayerCharacterHud({
           );
         })}
       </div>
-      {skillRollLocked && (
+      {skillRollLocked ? (
         <p className="flex items-center gap-1 text-[10px] text-ink-muted">
           <Lock className="size-2.5 shrink-0 text-gold/70" />
           Menunggu izin Cek Skill dari DM
         </p>
-      )}
+      ) : cooldownSec > 0 ? (
+        <p className="text-[10px] font-mono text-gold">
+          Tunggu {cooldownSec}d...
+        </p>
+      ) : null}
     </div>
   );
 

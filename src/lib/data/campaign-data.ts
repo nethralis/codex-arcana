@@ -1,6 +1,9 @@
 import "server-only";
 import { notFound, redirect } from "next/navigation";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  createServerSupabaseClient,
+  getCachedServerUser,
+} from "@/lib/supabase/server";
 import { extractLoadedPackIdFromNotes } from "@/game/adventures/story-parser";
 import {
   parseStoredCampaignStory,
@@ -120,10 +123,10 @@ export interface CampaignDetailData {
 export async function getCampaignDetailData(
   campaignId: string,
 ): Promise<CampaignDetailData> {
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const [supabase, user] = await Promise.all([
+    createServerSupabaseClient(),
+    getCachedServerUser(),
+  ]);
   if (!user) redirect("/login");
 
   const { data: campaign } = await supabase

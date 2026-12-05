@@ -74,6 +74,7 @@ import { presentHandoutAction } from "@/app/(app)/handouts/actions";
 import { getShopForPack } from "@/game/adventures/shops";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
+import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -225,7 +226,7 @@ export function CampaignDetailClient({
           healed > 0 ? ` (+${healed} HP)` : ""
         }!`,
       );
-      router.refresh();
+      scheduleGlobalRouterRefresh(() => router.refresh());
     });
   }
 
@@ -254,7 +255,6 @@ export function CampaignDetailClient({
       setPartyHandoutTitle("");
       setPartyHandoutSubtitle("");
       setPartyHandoutUrl("");
-      router.refresh();
     });
   }
 
@@ -338,7 +338,7 @@ export function CampaignDetailClient({
       const res = await regenerateCampaignInviteAction(campaign.id);
       if (res.ok && res.data) {
         toast.success(`Kode undangan baru: ${res.data.inviteCode}`);
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
         toast.error(res.error ?? "Gagal memperbarui kode undangan");
       }
@@ -350,7 +350,7 @@ export function CampaignDetailClient({
       const res = await setCampaignMemberRoleAction(campaign.id, targetUserId, role);
       if (res.ok) {
         toast.success("Peran anggota diperbarui");
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
         toast.error(res.error ?? "Gagal mengubah peran");
       }
@@ -366,7 +366,7 @@ export function CampaignDetailClient({
           targetUserId === data.userId ? "Berhasil keluar dari campaign" : `${name} telah dikeluarkan`,
         );
         if (targetUserId === data.userId) router.push("/campaigns");
-        else router.refresh();
+        else scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
         toast.error(res.error ?? "Operasi diblokir");
       }
@@ -381,7 +381,7 @@ export function CampaignDetailClient({
       );
       if (res.ok) {
         toast.success("Karakter tertaut diperbarui");
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
         toast.error(res.error ?? "Gagal menautkan karakter");
       }
@@ -407,7 +407,7 @@ export function CampaignDetailClient({
       setNoteContent("");
       setNoteDmOnly(false);
       setNoteOpen(false);
-      router.refresh();
+      scheduleGlobalRouterRefresh(() => router.refresh());
     });
   }
 
@@ -416,7 +416,7 @@ export function CampaignDetailClient({
       const res = await deleteCampaignNoteAction(campaign.id, noteId);
       if (res.ok) {
         toast.success("Catatan dihapus");
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       }
     });
   }
@@ -441,7 +441,7 @@ export function CampaignDetailClient({
       setTlDesc("");
       setTlDmOnly(false);
       setTimelineOpen(false);
-      router.refresh();
+      scheduleGlobalRouterRefresh(() => router.refresh());
     });
   }
 
@@ -490,7 +490,7 @@ export function CampaignDetailClient({
       });
       if (res.ok) {
         toast.success("Pengaturan campaign diperbarui");
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
         toast.error(res.error ?? "Gagal memperbarui campaign");
       }
@@ -1108,7 +1108,7 @@ export function CampaignDetailClient({
                             if (!window.confirm("Hapus catatan sesi ini?")) return;
                             startTransition(async () => {
                               await deleteSessionAction(campaign.id, sess.id);
-                              router.refresh();
+                              scheduleGlobalRouterRefresh(() => router.refresh());
                             });
                           }}
                           className="text-ink-muted hover:text-crimson-soft"
@@ -1326,7 +1326,7 @@ export function CampaignDetailClient({
                         onClick={() => {
                           startTransition(async () => {
                             await deleteTimelineEventAction(campaign.id, ev.id);
-                            router.refresh();
+                            scheduleGlobalRouterRefresh(() => router.refresh());
                           });
                         }}
                         className="text-ink-muted hover:text-crimson-soft"
@@ -1693,7 +1693,7 @@ export function CampaignDetailClient({
                   }
                   toast.success("Info campaign berhasil diperbarui!");
                   setEditInfoOpen(false);
-                  router.refresh();
+                  scheduleGlobalRouterRefresh(() => router.refresh());
                 });
               }}
               className="space-y-3.5"

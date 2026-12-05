@@ -23,6 +23,10 @@ import { Textarea } from "@/components/ui/textarea";
 const RULESET_SKILLS = getRuleset("dnd5e-2024").skills;
 
 const SKILL_OPTIONS = [
+  {
+    value: "ability:initiative",
+    label: "⚡ Initiative (DEX)",
+  },
   ...RULESET_SKILLS.map((s) => ({
     value: `skill:${s.key}`,
     label: `Skill · ${s.name} (${s.ability.toUpperCase()})`,
@@ -230,7 +234,10 @@ export function StoryTriggerEditor({
 
         {trigger.actions.map((action, idx) => {
           const isAuto = action.rollMode === "auto" || action.dc <= 0;
-          const skillComboValue = `${action.checkType === "saving_throw" ? "saving_throw" : "skill"}:${action.skillKey}`;
+          const skillComboValue =
+            action.skillKey === "initiative"
+              ? "ability:initiative"
+              : `${action.checkType === "saving_throw" ? "saving_throw" : "skill"}:${action.skillKey}`;
           const classPresetVal = matchClassPresetValue(action.classTags);
 
           return (
@@ -323,7 +330,16 @@ export function StoryTriggerEditor({
                       value={skillComboValue}
                       onValueChange={(val) => {
                         const [cType, key] = val.split(":");
-                        if (cType === "saving_throw" && key) {
+                        if (cType === "ability" && key === "initiative") {
+                          updateAction(idx, {
+                            checkType: "ability",
+                            skillKey: "initiative",
+                            skillLabel: {
+                              id: "Initiative (DEX)",
+                              en: "Initiative (DEX)",
+                            },
+                          });
+                        } else if (cType === "saving_throw" && key) {
                           const lbl = `${key.toUpperCase()} Save`;
                           updateAction(idx, {
                             checkType: "saving_throw",

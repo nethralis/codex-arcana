@@ -17,10 +17,12 @@ export type AbilityAllocationMethod = "standard_array" | "point_buy" | "manual";
 export type SpellcasterProgression = "none" | "full" | "half" | "pact";
 
 export interface EquippedArmorInput {
-  category: "armor" | "shield";
+  category: "armor" | "shield" | "magic";
   armorClassBase: number;
   /** null = uncapped DEX (light armor), 2 = medium armor, 0 = heavy armor */
   dexCap: number | null;
+  /** Optional magical enhancement bonus (+1, +2, etc.) */
+  magicBonus?: number;
 }
 
 export interface WeaponAttackInput {
@@ -233,7 +235,89 @@ export function calculateMaxHp(
 }
 
 /**
- * Calculates Armor Class from equipped body armor, shield, and class unarmored defense.
+ * Species/Subclass per-level bonus HP (e.g. Dwarf Toughness +1/lvl, Draconic Bloodline +1/lvl at Lv3+).
+ */
+export function calculatePerLevelHpBonus(
+  speciesSlug?: string | null,
+  subclassSlug?: string | null,
+  level = 1,
+): number {
+  const sp = (speciesSlug ?? "").toLowerCase();
+  const sc = (subclassSlug ?? "").toLowerCase();
+  return (sp === "dwarf" ? 1 : 0) + (sc === "draconic" && level >= 3 ? 1 : 0);
+}
+
+/**
+ * Extracts normalized `EquippedArmorInput[]` from inventory rows so Wizard,
+ * Character Sheet, and Server Actions share one exact AC calculation source of truth.
+ */
+export function buildEquippedArmorInputs(
+  items: {
+    name?: string | null;
+    category: string;
+    equipped?: boolean | null;
+    armor_class_base?: number | null;
+    dex_cap?: number | null;
+    magic_bonus?: number | null;
+  }[],
+): EquippedArmorInput[] {
+  let armorSeen = false;
+  let shieldSeen = false;
+  const result: EquippedArmorInput[] = [];
+
+  for (const item of items) {
+    if (item.equipped === false) continue;
+    const magicBonus = typeof item.magic_bonus === "number" ? item.magic_bonus : 0;
+
+    if (
+      item.category === "armor" &&
+      !armorSeen &&
+      typeof item.armor_class_base === "number" &&
+      item.armor_class_base > 0
+    ) {
+      armorSeen = true;
+      result.push({
+        category: "armor",
+        armorClassBase: item.armor_class_base,
+        dexCap: item.dex_cap ?? null,
+        magicBonus,
+      });
+    } else if (item.category === "shield" && !shieldSeen) {
+      shieldSeen = true;
+      result.push({
+        category: "shield",
+        armorClassBase:
+          typeof item.armor_class_base === "number" && item.armor_class_base > 0
+            ? item.armor_class_base
+            : 2,
+        dexCap: null,
+        magicBonus,
+      });
+    } else if (item.category === "magic") {
+      const lowerName = (item.name ?? "").toLowerCase();
+      const acBonus =
+        typeof item.armor_class_base === "number" && item.armor_class_base > 0
+          ? item.armor_class_base
+          : lowerName.includes("cloak of protection") ||
+              lowerName.includes("ring of protection")
+            ? Math.max(1, magicBonus)
+            : 0;
+      if (acBonus > 0) {
+        result.push({
+          category: "magic",
+          armorClassBase: acBonus,
+          dexCap: null,
+          magicBonus: 0,
+        });
+      }
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Calculates Armor Class from equipped body armor, shield, magic AC bonuses, and class unarmored defense.
  */
 export function calculateArmorClass(
   scores: Pick<AbilityScores, "dex" | "con" | "wis">,
@@ -242,8 +326,15 @@ export function calculateArmorClass(
 ): number {
   const dexMod = abilityModifier(scores.dex);
   const bodyArmor = equippedItems.find((i) => i.category === "armor");
-  const hasShield = equippedItems.some((i) => i.category === "shield");
-  const shieldBonus = hasShield ? 2 : 0;
+  const shield = equippedItems.find((i) => i.category === "shield");
+  const hasShield = Boolean(shield);
+  const shieldBonus = shield
+    ? (shield.armorClassBase > 0 ? shield.armorClassBase : 2) +
+      (shield.magicBonus ?? 0)
+    : 0;
+  const miscMagicBonus = equippedItems
+    .filter((i) => i.category === "magic")
+    .reduce((sum, i) => sum + i.armorClassBase + (i.magicBonus ?? 0), 0);
 
   if (bodyArmor) {
     const appliedDex =
@@ -252,18 +343,25 @@ export function calculateArmorClass(
         : bodyArmor.dexCap === 0
           ? 0
           : Math.min(dexMod, bodyArmor.dexCap);
-    return bodyArmor.armorClassBase + appliedDex + shieldBonus;
+    return (
+      bodyArmor.armorClassBase +
+      (bodyArmor.magicBonus ?? 0) +
+      appliedDex +
+      shieldBonus +
+      miscMagicBonus
+    );
   }
 
   // Unarmored Defense (Barbarian: 10 + DEX + CON + shield; Monk: 10 + DEX + WIS without shield)
-  if (classSlug === "barbarian") {
-    return 10 + dexMod + abilityModifier(scores.con) + shieldBonus;
+  const slug = (classSlug ?? "").toLowerCase();
+  if (slug === "barbarian") {
+    return 10 + dexMod + abilityModifier(scores.con) + shieldBonus + miscMagicBonus;
   }
-  if (classSlug === "monk" && !hasShield) {
-    return 10 + dexMod + abilityModifier(scores.wis);
+  if (slug === "monk" && !hasShield) {
+    return 10 + dexMod + abilityModifier(scores.wis) + miscMagicBonus;
   }
 
-  return 10 + dexMod + shieldBonus;
+  return 10 + dexMod + shieldBonus + miscMagicBonus;
 }
 
 /** Computes weapon attack roll bonus and damage dice string. */
@@ -512,6 +610,8 @@ export function computeLevelUpPreview(input: {
   spellcasterProgression: SpellcasterProgression;
   currentSpellSlots?: unknown;
   rulesetId?: RulesetId;
+  speciesSlug?: string | null;
+  subclassSlug?: string | null;
 }): LevelUpPreview | null {
   if (input.level >= 20) return null;
 
@@ -525,8 +625,18 @@ export function computeLevelUpPreview(input: {
   const oldProfBonus = proficiencyBonus(currentLevel);
   const newProfBonus = proficiencyBonus(nextLevel);
 
-  const oldCalcHp = calculateMaxHp(input.hitDie, currentLevel, input.conScore);
-  const newCalcHp = calculateMaxHp(input.hitDie, nextLevel, input.conScore);
+  const oldBonus = calculatePerLevelHpBonus(
+    input.speciesSlug,
+    input.subclassSlug,
+    currentLevel,
+  );
+  const newBonus = calculatePerLevelHpBonus(
+    input.speciesSlug,
+    input.subclassSlug,
+    nextLevel,
+  );
+  const oldCalcHp = calculateMaxHp(input.hitDie, currentLevel, input.conScore, oldBonus);
+  const newCalcHp = calculateMaxHp(input.hitDie, nextLevel, input.conScore, newBonus);
   const hpGain = Math.max(1, newCalcHp - oldCalcHp);
   const oldMaxHp = Math.max(1, input.hitPointsMax);
   const newMaxHp = oldMaxHp + hpGain;

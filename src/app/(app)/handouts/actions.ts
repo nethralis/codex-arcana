@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
@@ -120,8 +119,6 @@ export async function presentHandoutAction(
         },
   );
 
-  revalidatePath("/", "layout");
-  revalidatePath(`/campaigns/${d.campaignId}`);
   return { ok: true, handoutId: created.id };
 }
 
@@ -170,7 +167,5 @@ export async function dismissHandoutAction(
     dismissed: true,
   });
 
-  revalidatePath("/", "layout");
-  revalidatePath(`/campaigns/${campaignId}`);
   return { ok: true };
 }

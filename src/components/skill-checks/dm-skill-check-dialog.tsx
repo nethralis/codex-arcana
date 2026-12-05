@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
   Clock,
@@ -10,6 +9,7 @@ import {
   Lock,
   Send,
   ShieldCheck,
+  Swords,
   Users,
   X,
   XCircle,
@@ -70,7 +70,6 @@ export function DmSkillCheckDialog({
   targetMode,
   targetMember,
 }: DmSkillCheckDialogProps) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
   const rsId: RulesetId = isRulesetId(rulesetId) ? rulesetId : "dnd5e-2024";
@@ -82,14 +81,30 @@ export function DmSkillCheckDialog({
   const [hideDc, setHideDc] = useState<boolean>(true);
   const [rollMode, setRollMode] = useState<RollMode>("normal");
 
-  function handleCheckTypeChange(nextType: SkillCheckType) {
-    setCheckType(nextType);
-    if (nextType === "skill") {
+  const isInitiativeSelected =
+    checkType === "ability" && skillKey === "initiative";
+
+  function handleCheckTypeChange(
+    nextMode: SkillCheckType | "initiative",
+  ) {
+    if (nextMode === "initiative") {
+      setCheckType("ability");
+      setSkillKey("initiative");
+      setDcText("");
+      setHideDc(false);
+      return;
+    }
+    setCheckType(nextMode);
+    if (nextMode === "skill") {
       if (!ruleset.skills.some((s) => s.key === skillKey)) {
         setSkillKey("perception");
       }
+      if (dcText === "") setDcText("13");
     } else {
-      if (!(ABILITIES as readonly string[]).includes(skillKey)) {
+      if (
+        !(ABILITIES as readonly string[]).includes(skillKey) &&
+        !(nextMode === "ability" && skillKey === "initiative")
+      ) {
         setSkillKey("dex");
       }
     }
@@ -123,13 +138,13 @@ export function DmSkillCheckDialog({
         return;
       }
 
+      const checkName = isInitiativeSelected ? "Initiative (DEX)" : "cek skill";
       toast.success(
         targetMode === "all"
-          ? `Izin cek skill dikirim ke ${res.data.count} pemain secara live!`
-          : `Izin cek skill dikirim ke ${targetMember?.characterName ?? targetMember?.displayName ?? "pemain"}!`,
+          ? `Permintaan ${checkName} dikirim ke ${res.data.count} pemain secara live!`
+          : `Permintaan ${checkName} dikirim ke ${targetMember?.characterName ?? targetMember?.displayName ?? "pemain"}!`,
       );
       onOpenChange(false);
-      router.refresh();
     });
   }
 
@@ -164,56 +179,87 @@ export function DmSkillCheckDialog({
           {/* Check Type Switcher */}
           <div className="space-y-1.5">
             <Label className="text-xs">Jenis Pengecekan</Label>
-            <div className="grid grid-cols-3 gap-1.5 rounded border border-border bg-abyss p-1 text-xs">
+            <div className="grid grid-cols-4 gap-1 rounded border border-border bg-abyss p-1 text-xs">
               {(
                 [
                   ["skill", "Skill"],
-                  ["saving_throw", "Saving Throw"],
+                  ["saving_throw", "Save"],
                   ["ability", "Atribut"],
+                  ["initiative", "Initiative"],
                 ] as const
-              ).map(([typeVal, lbl]) => (
-                <button
-                  key={typeVal}
-                  type="button"
-                  onClick={() => handleCheckTypeChange(typeVal)}
-                  className={cn(
-                    "rounded py-1.5 font-medium transition-colors",
-                    checkType === typeVal
-                      ? "bg-gold text-abyss font-semibold"
-                      : "text-ink-secondary hover:text-parchment",
-                  )}
-                >
-                  {lbl}
-                </button>
-              ))}
+              ).map(([typeVal, lbl]) => {
+                const isSelected =
+                  typeVal === "initiative"
+                    ? isInitiativeSelected
+                    : !isInitiativeSelected && checkType === typeVal;
+                return (
+                  <button
+                    key={typeVal}
+                    type="button"
+                    onClick={() => handleCheckTypeChange(typeVal)}
+                    className={cn(
+                      "rounded py-1.5 font-medium transition-colors",
+                      isSelected
+                        ? typeVal === "initiative"
+                          ? "bg-crimson-rpg text-parchment font-semibold"
+                          : "bg-gold text-abyss font-semibold"
+                        : "text-ink-secondary hover:text-parchment",
+                    )}
+                  >
+                    {lbl}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Skill or Ability Dropdown */}
-          <div className="space-y-1.5">
-            <Label className="text-xs">
-              {checkType === "skill"
-                ? "Pilih Skill"
-                : checkType === "saving_throw"
-                  ? "Pilih Saving Throw"
-                  : "Pilih Atribut"}
-            </Label>
-            <FantasySelect
-              value={skillKey}
-              onValueChange={setSkillKey}
-              options={
-                checkType === "skill"
-                  ? ruleset.skills.map((sk) => ({
-                      value: sk.key,
-                      label: `${sk.name} (${sk.ability.toUpperCase()})`,
-                    }))
-                  : ABILITIES.map((ab) => ({
-                      value: ab,
-                      label: `${ABILITY_NAMES[ab]} (${ab.toUpperCase()})`,
-                    }))
-              }
-            />
-          </div>
+          {/* Skill or Ability Dropdown (or Initiative summary card) */}
+          {isInitiativeSelected ? (
+            <div className="rounded-md border border-crimson-rpg/45 bg-crimson-rpg/10 px-3 py-2.5 text-xs space-y-1">
+              <p className="font-semibold text-gold-bright inline-flex items-center gap-1.5">
+                <Swords className="size-3.5 text-crimson-soft" /> Initiative (DEX)
+              </p>
+              <p className="text-[11px] text-ink-secondary leading-snug">
+                Pemain akan melempar <strong className="text-parchment">1d20 + DEX modifier</strong> secara live untuk menentukan urutan giliran sebelum pertarungan dimulai.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <Label className="text-xs">
+                {checkType === "skill"
+                  ? "Pilih Skill"
+                  : checkType === "saving_throw"
+                    ? "Pilih Saving Throw"
+                    : "Pilih Atribut"}
+              </Label>
+              <FantasySelect
+                value={skillKey}
+                onValueChange={setSkillKey}
+                options={
+                  checkType === "skill"
+                    ? ruleset.skills.map((sk) => ({
+                        value: sk.key,
+                        label: `${sk.name} (${sk.ability.toUpperCase()})`,
+                      }))
+                    : checkType === "ability"
+                      ? [
+                          {
+                            value: "initiative",
+                            label: "Initiative (DEX)",
+                          },
+                          ...ABILITIES.map((ab) => ({
+                            value: ab,
+                            label: `${ABILITY_NAMES[ab]} (${ab.toUpperCase()})`,
+                          })),
+                        ]
+                      : ABILITIES.map((ab) => ({
+                          value: ab,
+                          label: `${ABILITY_NAMES[ab]} (${ab.toUpperCase()})`,
+                        }))
+                }
+              />
+            </div>
+          )}
 
           {/* Optional DC + Hide DC Toggle */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -317,18 +363,29 @@ export function DmSkillCheckQueuePanel({
 }: {
   requests: SkillCheckRequestView[];
 }) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [cancelledIds, setCancelledIds] = useState<Set<string>>(() => new Set());
 
-  if (requests.length === 0) return null;
+  const visibleRequests = requests.filter((r) => !cancelledIds.has(r.id));
+  if (visibleRequests.length === 0) return null;
 
   function handleCancel(id: string) {
+    setCancelledIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
     startTransition(async () => {
       const res = await cancelSkillCheckRequestAction(id);
-      if (!res.ok) toast.error(res.error ?? "Gagal membatalkan permintaan.");
-      else {
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal membatalkan permintaan.");
+        setCancelledIds((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      } else {
         toast.success("Permintaan cek skill dibatalkan.");
-        router.refresh();
       }
     });
   }
@@ -340,12 +397,12 @@ export function DmSkillCheckQueuePanel({
           <Dices className="size-4" /> Permintaan Cek Skill Aktif &amp; Terbaru
         </h2>
         <span className="text-[11px] text-ink-muted">
-          {requests.filter((r) => r.status === "pending").length} menunggu
+          {visibleRequests.filter((r) => r.status === "pending").length} menunggu
         </span>
       </div>
 
       <div className="space-y-2">
-        {requests.slice(0, 6).map((req) => (
+        {visibleRequests.slice(0, 6).map((req) => (
           <div
             key={req.id}
             className={cn(

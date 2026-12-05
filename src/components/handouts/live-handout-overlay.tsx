@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   Eye,
@@ -227,7 +226,6 @@ export function LiveHandoutOverlay({
   isDm,
   activeHandout,
 }: LiveHandoutOverlayProps) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [minimizedHandoutId, setMinimizedHandoutId] = useState<string | null>(
     null,
@@ -335,7 +333,6 @@ export function LiveHandoutOverlay({
       setSelectedPinId(null);
       setLiveOverride({ campaignId, handout: null, propSig });
       toast.success("Handout ditarik kembali dari layar pemain.");
-      router.refresh();
     });
   }
 

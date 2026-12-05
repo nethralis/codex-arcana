@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
   Dices,
@@ -36,7 +35,6 @@ export function SkillCheckLiveBanner({
   isDm,
   requests,
 }: SkillCheckLiveBannerProps) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [rollingId, setRollingId] = useState<string | null>(null);
   const [dismissedResultIds, setDismissedResultIds] = useState<string[]>([]);
@@ -183,7 +181,6 @@ export function SkillCheckLiveBanner({
           toast.success(`${d.label}: ${d.rollTotal} (${d.rollBreakdown})`);
         }
         void fetchLiveRequests();
-        router.refresh();
       } finally {
         setRollingId(null);
       }

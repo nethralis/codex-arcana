@@ -1,6 +1,10 @@
 import "server-only";
+import { cache } from "react";
 import { redirect } from "next/navigation";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  createServerSupabaseClient,
+  getCachedServerUser,
+} from "@/lib/supabase/server";
 import type {
   ActivityLogRow,
   CampaignMemberRow,
@@ -76,11 +80,15 @@ export interface AppShellData {
   campaignLiveExtras: CampaignLiveExtras;
 }
 
-export async function requireAppShellData(): Promise<AppShellData> {
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+/**
+ * Request-memoized via `React.cache()` so `(app)/layout.tsx` AND child page loaders
+ * calling `requireAppShellData()` in the same SSR request execute DB queries only ONCE.
+ */
+export const requireAppShellData = cache(async (): Promise<AppShellData> => {
+  const [supabase, user] = await Promise.all([
+    createServerSupabaseClient(),
+    getCachedServerUser(),
+  ]);
 
   if (!user) {
     redirect("/login");
@@ -240,7 +248,7 @@ export async function requireAppShellData(): Promise<AppShellData> {
     activePlayerCharacter,
     campaignLiveExtras,
   };
-}
+});
 
 export interface DashboardData {
   shell: AppShellData;

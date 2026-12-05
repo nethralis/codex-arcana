@@ -4,16 +4,22 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import {
   applyHpDelta,
+  buildEquippedArmorInputs,
   buildSpellSlots,
   calculateArmorClass,
   calculateMaxHp,
+  calculatePerLevelHpBonus,
   computeLevelUpPreview,
   validateAbilityAllocation,
   type AbilityScores,
-  type EquippedArmorInput,
   type SpellSlotsMap,
   type SpellcasterProgression,
 } from "@/game/character/calculations";
+import { abilityModifier } from "@/game/rules/core";
+import {
+  getClassStarterPackItems,
+  getRecommendedStarterSpellIds,
+} from "@/game/character/starter-packs";
 import { RULESET_IDS, isRulesetId, type RulesetId } from "@/game/rulesets";
 import {
   createAdminSupabaseClient,
@@ -29,6 +35,8 @@ async function syncCharacterToActiveCombats(
     hp_current?: number;
     hp_max?: number;
     hp_temp?: number;
+    armor_class?: number;
+    dex_tiebreaker?: number;
     death_save_successes?: number;
     death_save_failures?: number;
   },
@@ -78,9 +86,7 @@ async function syncCharacterToActiveCombats(
       ...(fields.hp_max !== undefined ? { hpMax: fields.hp_max } : {}),
       ...(fields.hp_temp !== undefined ? { hpTemp: fields.hp_temp } : {}),
     });
-    revalidatePath(`/campaigns/${cid}`);
   }
-  revalidatePath("/combat");
 }
 
 export interface CharacterActionResult<T = undefined> {
@@ -134,12 +140,12 @@ const fullCharacterCreateSchema = z.object({
 
 export type FullCharacterCreateInput = z.infer<typeof fullCharacterCreateSchema>;
 
-async function recomputeAndSaveArmorClass(characterId: string) {
+async function recomputeAndSaveArmorClass(characterId: string): Promise<number | null> {
   const supabase = await createServerSupabaseClient();
   const [charRes, abilRes, invRes] = await Promise.all([
     supabase
       .from("characters")
-      .select("class_slug")
+      .select("campaign_id, class_slug")
       .eq("id", characterId)
       .maybeSingle(),
     supabase
@@ -149,25 +155,14 @@ async function recomputeAndSaveArmorClass(characterId: string) {
       .maybeSingle(),
     supabase
       .from("character_inventory")
-      .select("category, armor_class_base, dex_cap, equipped")
+      .select("name, category, armor_class_base, dex_cap, magic_bonus, equipped")
       .eq("character_id", characterId)
       .eq("equipped", true),
   ]);
 
-  if (!charRes.data || !abilRes.data) return;
+  if (!charRes.data || !abilRes.data) return null;
 
-  const equippedArmor: EquippedArmorInput[] = (invRes.data ?? [])
-    .filter(
-      (item): item is typeof item & { category: "armor" | "shield"; armor_class_base: number } =>
-        (item.category === "armor" || item.category === "shield") &&
-        typeof item.armor_class_base === "number",
-    )
-    .map((item) => ({
-      category: item.category,
-      armorClassBase: item.armor_class_base,
-      dexCap: item.dex_cap,
-    }));
-
+  const equippedArmor = buildEquippedArmorInputs(invRes.data ?? []);
   const nextAc = calculateArmorClass(
     abilRes.data,
     equippedArmor,
@@ -178,6 +173,13 @@ async function recomputeAndSaveArmorClass(characterId: string) {
     .from("characters")
     .update({ armor_class: nextAc })
     .eq("id", characterId);
+
+  await syncCharacterToActiveCombats(characterId, charRes.data.campaign_id, {
+    armor_class: nextAc,
+    dex_tiebreaker: abilityModifier(abilRes.data.dex),
+  });
+
+  return nextAc;
 }
 
 export async function createFullCharacterAction(
@@ -282,18 +284,16 @@ export async function createFullCharacterAction(
     return { item, equipped };
   });
 
-  const equippedArmorForAc: EquippedArmorInput[] = inventoryDrafts
-    .filter(
-      (entry): entry is typeof entry & { item: { category: "armor" | "shield"; armor_class_base: number } } =>
-        entry.equipped &&
-        (entry.item.category === "armor" || entry.item.category === "shield") &&
-        typeof entry.item.armor_class_base === "number",
-    )
-    .map((entry) => ({
-      category: entry.item.category,
-      armorClassBase: entry.item.armor_class_base,
-      dexCap: entry.item.dex_cap,
-    }));
+  const equippedArmorForAc = buildEquippedArmorInputs(
+    inventoryDrafts.map(({ item, equipped }) => ({
+      name: item.name,
+      category: item.category,
+      equipped,
+      armor_class_base: item.armor_class_base,
+      dex_cap: item.dex_cap,
+      magic_bonus: item.magic_bonus,
+    })),
+  );
 
   const initialAc = calculateArmorClass(
     data.abilities,
@@ -435,10 +435,15 @@ export async function createFullCharacterAction(
     await supabase.from("character_features").insert(featureInserts);
   }
 
-  // 4. Starting Inventory
-  if (inventoryDrafts.length > 0) {
-    await supabase.from("character_inventory").insert(
-      inventoryDrafts.map(({ item, equipped }) => ({
+  // 4. Starting Inventory (SRD picks + unpacked Class Starting Equipment Pack: Torch, Rations, Rope, Waterskin, Arrows/Tools/Focus)
+  const autoStarterPack = getClassStarterPackItems(classRow.slug, {
+    selectedItemSlugs: inventoryDrafts.map(({ item }) => item.slug),
+    existingItemNames: inventoryDrafts.map(({ item }) => item.name),
+  });
+
+  const inventoryInserts: Database["public"]["Tables"]["character_inventory"]["Insert"][] =
+    [
+      ...inventoryDrafts.map(({ item, equipped }) => ({
         character_id: character.id,
         item_id: item.id,
         name: item.name,
@@ -457,14 +462,50 @@ export async function createFullCharacterAction(
         properties: item.properties,
         description: item.description,
       })),
-    );
+      ...autoStarterPack.map((packItem) => ({
+        character_id: character.id,
+        item_id: null,
+        name: packItem.name,
+        category: packItem.category,
+        rarity: "common" as const,
+        quantity: packItem.quantity,
+        weight: packItem.weight,
+        equipped: false,
+        armor_class_base: null,
+        dex_cap: null,
+        damage_dice: null,
+        damage_type: null,
+        weapon_finesse: false,
+        weapon_ranged: false,
+        magic_bonus: 0,
+        properties: packItem.properties,
+        description: packItem.description,
+      })),
+    ];
+
+  if (inventoryInserts.length > 0) {
+    await supabase.from("character_inventory").insert(inventoryInserts);
   }
 
-  // 5. Initial Spells
-  if (data.initialSpellIds && data.initialSpellIds.length > 0) {
-    const uniqueSpells = Array.from(new Set(data.initialSpellIds));
+  // 5. Initial Spells (respect explicit wizard choices; auto-fill starter spells if spellcaster omitted them)
+  let resolvedSpellIds = Array.from(new Set(data.initialSpellIds ?? []));
+  if (
+    resolvedSpellIds.length === 0 &&
+    data.initialSpellIds === undefined &&
+    classRow.spellcaster_progression !== "none"
+  ) {
+    const { data: srdSpells } = await supabase
+      .from("spells")
+      .select("id, slug, level, classes")
+      .lte("level", 1);
+    resolvedSpellIds = getRecommendedStarterSpellIds(
+      classRow.slug,
+      srdSpells ?? [],
+    );
+  }
+  if (resolvedSpellIds.length > 0) {
     await supabase.from("character_spells").insert(
-      uniqueSpells.map((spellId) => ({
+      resolvedSpellIds.map((spellId) => ({
         character_id: character.id,
         spell_id: spellId,
         is_prepared: true,
@@ -544,9 +585,6 @@ export async function adjustCharacterHpAction(
       : {}),
   });
 
-  revalidatePath(`/characters/${characterId}`);
-  revalidatePath("/dashboard");
-  revalidatePath("/party");
   return { ok: true };
 }
 
@@ -568,7 +606,6 @@ export async function setCharacterTempHpAction(
     hp_temp: clamped,
   });
 
-  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -627,9 +664,6 @@ export async function longRestCharacterAction(
     death_save_failures: 0,
   });
 
-  revalidatePath(`/characters/${characterId}`);
-  revalidatePath("/dashboard");
-  revalidatePath("/party");
   return { ok: true };
 }
 
@@ -702,6 +736,8 @@ export async function levelUpCharacterAction(input: {
     spellcasterProgression: char.spellcaster_progression as SpellcasterProgression,
     currentSpellSlots: char.spell_slots,
     rulesetId,
+    speciesSlug: char.species_slug,
+    subclassSlug: char.subclass_slug,
   });
 
   if (!preview) {
@@ -847,6 +883,14 @@ export async function updateCharacterAbilitiesAction(
   }
 
   const supabase = await createServerSupabaseClient();
+  const { data: char } = await supabase
+    .from("characters")
+    .select(
+      "campaign_id, level, hit_die, hit_points_current, hit_points_max, species_slug, subclass_slug",
+    )
+    .eq("id", characterId)
+    .maybeSingle();
+
   const { error } = await supabase
     .from("character_abilities")
     .upsert({
@@ -856,8 +900,41 @@ export async function updateCharacterAbilitiesAction(
 
   if (error) return { ok: false, error: error.message };
 
+  if (char) {
+    const perLevelBonus = calculatePerLevelHpBonus(
+      char.species_slug,
+      char.subclass_slug,
+      char.level,
+    );
+    const nextMaxHp = calculateMaxHp(
+      char.hit_die,
+      char.level,
+      parsed.data.con,
+      perLevelBonus,
+    );
+    const hpDiff = nextMaxHp - char.hit_points_max;
+    const nextCurrentHp =
+      char.hit_points_current <= 0
+        ? 0
+        : Math.max(1, Math.min(nextMaxHp, char.hit_points_current + hpDiff));
+
+    if (nextMaxHp !== char.hit_points_max || nextCurrentHp !== char.hit_points_current) {
+      await supabase
+        .from("characters")
+        .update({
+          hit_points_max: nextMaxHp,
+          hit_points_current: nextCurrentHp,
+        })
+        .eq("id", characterId);
+
+      await syncCharacterToActiveCombats(characterId, char.campaign_id, {
+        hp_max: nextMaxHp,
+        hp_current: nextCurrentHp,
+      });
+    }
+  }
+
   await recomputeAndSaveArmorClass(characterId);
-  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -887,7 +964,6 @@ export async function setCharacterSkillProficiencyAction(
     if (error) return { ok: false, error: error.message };
   }
 
-  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -910,7 +986,6 @@ export async function updateConditionsAndDeathSavesAction(
     .eq("id", characterId);
 
   if (error) return { ok: false, error: error.message };
-  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -934,7 +1009,6 @@ export async function saveCharacterPrivateNotesAction(
   });
 
   if (error) return { ok: false, error: error.message };
-  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -955,7 +1029,6 @@ export async function addCharacterFeatureAction(
     description: input.description.trim().slice(0, 4000),
   });
   if (error) return { ok: false, error: error.message };
-  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -1029,7 +1102,6 @@ export async function addSrdItemToCharacterAction(
     if (error) return { ok: false, error: error.message };
   }
 
-  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -1101,7 +1173,6 @@ export async function addCustomInventoryItemAction(
   });
 
   if (error) return { ok: false, error: error.message };
-  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -1138,9 +1209,6 @@ export async function toggleEquipInventoryItemAction(
   if (error) return { ok: false, error: error.message };
 
   await recomputeAndSaveArmorClass(characterId);
-  revalidatePath(`/characters/${characterId}`);
-  revalidatePath("/dashboard");
-  revalidatePath("/party");
   return { ok: true };
 }
 
@@ -1169,7 +1237,6 @@ export async function updateInventoryQuantityAction(
     if (error) return { ok: false, error: error.message };
   }
 
-  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -1186,7 +1253,6 @@ export async function removeInventoryItemAction(
   if (error) return { ok: false, error: error.message };
 
   await recomputeAndSaveArmorClass(characterId);
-  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -1208,7 +1274,6 @@ export async function updateCharacterCurrencyAction(
     .eq("id", characterId);
 
   if (error) return { ok: false, error: error.message };
-  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -1230,8 +1295,6 @@ export async function addSpellToCharacterAction(
     { onConflict: "character_id,spell_id" },
   );
   if (error) return { ok: false, error: error.message };
-  revalidatePath(`/characters/${characterId}`);
-  revalidatePath("/spells");
   return { ok: true };
 }
 
@@ -1246,8 +1309,6 @@ export async function removeSpellFromCharacterAction(
     .eq("id", characterSpellId)
     .eq("character_id", characterId);
   if (error) return { ok: false, error: error.message };
-  revalidatePath(`/characters/${characterId}`);
-  revalidatePath("/spells");
   return { ok: true };
 }
 
@@ -1263,7 +1324,6 @@ export async function toggleCharacterSpellStateAction(
     .eq("id", characterSpellId)
     .eq("character_id", characterId);
   if (error) return { ok: false, error: error.message };
-  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -1298,7 +1358,6 @@ export async function updateCharacterSpellSlotAction(
     .eq("id", characterId);
 
   if (error) return { ok: false, error: error.message };
-  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -1327,7 +1386,5 @@ export async function toggleGlobalSpellFavoriteAction(
     if (error) return { ok: false, error: error.message };
   }
 
-  revalidatePath("/spells");
-  revalidatePath("/compendium");
   return { ok: true };
 }

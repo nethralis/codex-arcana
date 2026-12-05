@@ -48,4 +48,15 @@ describe("D&D Item Detail Guide (resolveItemGuide)", () => {
     expect(relic.categoryLabel).toBe("Harta / Artefak");
     expect(relic.rarityLabel).toBe("Rare");
   });
+
+  it("resolves Arrows, Kunci Gudang, and Lencana Penjaga guides cleanly", () => {
+    const arrows = resolveItemGuide({ name: "Arrows (Anak Panah)", category: "gear" }, "id");
+    expect(arrows.purpose).toContain("Amunisi");
+
+    const key = resolveItemGuide({ name: "Kunci Gudang", category: "gear" }, "id");
+    expect(key.purpose).toContain("membuka pintu");
+
+    const badge = resolveItemGuide({ name: "Lencana Penjaga", category: "treasure" }, "id");
+    expect(badge.purpose).toContain("Tanda pengenal");
+  });
 });

@@ -127,13 +127,19 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const { t } = useI18n();
   const [isPending, startTransition] = useTransition();
 
-  // Optimistic & Realtime Broadcast combatant patches (0ms token moves & HP changes, zero full-page reload!)
+  // Optimistic & Realtime Broadcast combatant + encounter patches (0ms updates, zero full-page reload!)
   const [liveCombatantPatches, setLiveCombatantPatches] = useState<
     Record<string, Partial<EncounterCombatantRow>>
   >({});
+  const [liveEncounterPatches, setLiveEncounterPatches] = useState<
+    Record<string, Partial<CombatWorkspaceData["encounters"][number]>>
+  >({});
+  const [removedCombatantIds, setRemovedCombatantIds] = useState<Set<string>>(
+    () => new Set(),
+  );
 
-  // Live Supabase Realtime sync: patch token_moved / hp_updated directly in React state (0ms),
-  // and only schedule 1 globally-debounced router.refresh() for structural encounter updates!
+  // Live Supabase Realtime sync: patch token_moved / hp_updated / turn / fields / attack directly in React state (0ms),
+  // and only schedule 1 globally-debounced router.refresh() (>=2500ms / 4000ms cooldown) for structural updates!
   const realtimeStatus = useCampaignRealtime({
     campaignId: data.activeCampaignId,
     tables: ["encounters", "encounter_combatants", "skill_check_requests"],
@@ -182,6 +188,115 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         }
       }
 
+      if (eventType === "combat" && source === "fields_updated" && meta) {
+        const cid = typeof meta.combatantId === "string" ? meta.combatantId : null;
+        const patch =
+          meta.patch && typeof meta.patch === "object"
+            ? (meta.patch as Partial<EncounterCombatantRow>)
+            : null;
+        if (cid && patch) {
+          setLiveCombatantPatches((prev) => ({
+            ...prev,
+            [cid]: { ...prev[cid], ...patch },
+          }));
+          return;
+        }
+      }
+
+      if (eventType === "combat" && source === "attack_resolved" && meta) {
+        const targetId = typeof meta.targetId === "string" ? meta.targetId : null;
+        const attackerId =
+          typeof meta.attackerId === "string" ? meta.attackerId : null;
+        if (targetId || attackerId) {
+          setLiveCombatantPatches((prev) => {
+            const next = { ...prev };
+            if (attackerId) {
+              next[attackerId] = { ...next[attackerId], action_used: true };
+            }
+            if (targetId) {
+              next[targetId] = {
+                ...next[targetId],
+                ...(typeof meta.hpCurrent === "number"
+                  ? { hp_current: meta.hpCurrent }
+                  : {}),
+                ...(typeof meta.hpTemp === "number"
+                  ? { hp_temp: meta.hpTemp }
+                  : {}),
+                ...(typeof meta.isConcentrating === "boolean"
+                  ? { is_concentrating: meta.isConcentrating }
+                  : {}),
+                ...(typeof meta.deathSaveSuccesses === "number"
+                  ? { death_save_successes: meta.deathSaveSuccesses }
+                  : {}),
+                ...(typeof meta.deathSaveFailures === "number"
+                  ? { death_save_failures: meta.deathSaveFailures }
+                  : {}),
+              };
+            }
+            return next;
+          });
+          return;
+        }
+      }
+
+      if (eventType === "combat" && source.startsWith("turn_") && meta) {
+        const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
+        if (encId && typeof meta.roundNumber === "number" && typeof meta.activeTurnIndex === "number") {
+          setLiveEncounterPatches((prev) => ({
+            ...prev,
+            [encId]: {
+              ...prev[encId],
+              round_number: meta.roundNumber as number,
+              active_turn_index: meta.activeTurnIndex as number,
+            },
+          }));
+          const resetId =
+            typeof meta.resetCombatantId === "string" ? meta.resetCombatantId : null;
+          if (meta.resetAllActions === true) {
+            const enc = data.encounters.find((e) => e.id === encId);
+            if (enc) {
+              setLiveCombatantPatches((prev) => {
+                const next = { ...prev };
+                for (const c of enc.combatants) {
+                  next[c.id] = {
+                    ...next[c.id],
+                    action_used: false,
+                    bonus_action_used: false,
+                    reaction_used: false,
+                    movement_used: 0,
+                  };
+                }
+                return next;
+              });
+            }
+          } else if (resetId) {
+            setLiveCombatantPatches((prev) => ({
+              ...prev,
+              [resetId]: {
+                ...prev[resetId],
+                action_used: false,
+                bonus_action_used: false,
+                reaction_used: false,
+                movement_used: 0,
+              },
+            }));
+          }
+          return;
+        }
+      }
+
+      if (eventType === "combat" && source === "combatant_removed" && meta) {
+        const cid = typeof meta.combatantId === "string" ? meta.combatantId : null;
+        if (cid) {
+          setRemovedCombatantIds((prev) => {
+            const next = new Set(prev);
+            next.add(cid);
+            return next;
+          });
+          return;
+        }
+      }
+
       if (eventType === "combat" && source === "pc_hp_synced" && meta) {
         const charId =
           typeof meta.characterId === "string" ? meta.characterId : null;
@@ -217,11 +332,11 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
       // Skip full-page refresh for pg:encounter_combatants echo immediately after broadcast
       if (source === "pg:encounter_combatants") {
-        scheduleGlobalRouterRefresh(() => router.refresh(), 2200);
+        scheduleGlobalRouterRefresh(() => router.refresh(), 3000);
         return;
       }
 
-      scheduleGlobalRouterRefresh(() => router.refresh(), 1500);
+      scheduleGlobalRouterRefresh(() => router.refresh());
     },
   });
 
@@ -233,18 +348,29 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     data.encounters[0] ??
     null;
 
-  // Merge 0ms optimistic & broadcast patches onto active encounter combatants
+  // Merge 0ms optimistic & broadcast patches onto active encounter & combatants
   const activeEncounter = useMemo(() => {
     if (!rawActiveEncounter) return null;
-    if (Object.keys(liveCombatantPatches).length === 0) return rawActiveEncounter;
+    const encPatch = liveEncounterPatches[rawActiveEncounter.id];
+    const hasCombPatches = Object.keys(liveCombatantPatches).length > 0;
+    const hasRemoved = removedCombatantIds.size > 0;
+    if (!encPatch && !hasCombPatches && !hasRemoved) return rawActiveEncounter;
     return {
       ...rawActiveEncounter,
-      combatants: rawActiveEncounter.combatants.map((c) => {
-        const patch = liveCombatantPatches[c.id];
-        return patch ? { ...c, ...patch } : c;
-      }),
+      ...encPatch,
+      combatants: rawActiveEncounter.combatants
+        .filter((c) => !removedCombatantIds.has(c.id))
+        .map((c) => {
+          const patch = liveCombatantPatches[c.id];
+          return patch ? { ...c, ...patch } : c;
+        }),
     };
-  }, [rawActiveEncounter, liveCombatantPatches]);
+  }, [
+    rawActiveEncounter,
+    liveEncounterPatches,
+    liveCombatantPatches,
+    removedCombatantIds,
+  ]);
 
   // Map party characters by id so PC combatants display their pixel-art portraits
   const partyCharMap = useMemo(
@@ -375,7 +501,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     const safeMax = Math.max(1, Math.trunc(editHpMax) || 1);
     const safeCur = Math.max(0, Math.min(safeMax, Math.trunc(editHpCurrent) || 0));
     startTransition(async () => {
-      const res = await updateCombatantFieldsAction(editingComb.id, {
+      const patch = {
         name: trimmed,
         hp_max: safeMax,
         hp_current: safeCur,
@@ -384,14 +510,18 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         token_image: editTokenImage.trim() || null,
         token_size: editTokenSize,
         notes: editNotes.trim(),
-      });
+      };
+      const res = await updateCombatantFieldsAction(editingComb.id, patch);
       if (!res.ok) {
         toast.error(res.error ?? "Gagal memperbarui data peserta.");
         return;
       }
+      setLiveCombatantPatches((prev) => ({
+        ...prev,
+        [editingComb.id]: { ...prev[editingComb.id], ...patch },
+      }));
       toast.success(`"${trimmed}" berhasil diperbarui!`);
       setEditingComb(null);
-      router.refresh();
     });
   }
 
@@ -403,7 +533,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         return;
       }
       toast.success(`"${res.data.name}" berhasil diduplikat ke Battle Map!`);
-      router.refresh();
+      scheduleGlobalRouterRefresh(() => router.refresh());
     });
   }
 
@@ -417,7 +547,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       }
       toast.success(`Encounter "${res.data.name}" berhasil dibuat!`);
       setSelectedEncId(res.data.id);
-      router.refresh();
+      scheduleGlobalRouterRefresh(() => router.refresh());
     });
   }
 
@@ -431,7 +561,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       const res = await updateCombatantPositionAction({ combatantId, x, y });
       if (!res.ok) {
         toast.error(res.error ?? "Gagal menyimpan posisi token.");
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       }
     });
   }
@@ -441,9 +571,20 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     showGrid?: boolean;
   }) {
     if (!activeEncounter) return;
+    const encId = activeEncounter.id;
+    setLiveEncounterPatches((prev) => ({
+      ...prev,
+      [encId]: {
+        ...prev[encId],
+        ...(patch.battleMapUrl !== undefined
+          ? { battle_map_url: patch.battleMapUrl?.trim() || null }
+          : {}),
+        ...(patch.showGrid !== undefined ? { show_grid: patch.showGrid } : {}),
+      },
+    }));
     startTransition(async () => {
       const res = await updateEncounterMapAction({
-        encounterId: activeEncounter.id,
+        encounterId: encId,
         battleMapUrl: patch.battleMapUrl,
         showGrid: patch.showGrid,
       });
@@ -454,7 +595,6 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       if (patch.battleMapUrl !== undefined) {
         toast.success("Gambar Battle Map berhasil diperbarui!");
       }
-      router.refresh();
     });
   }
 
@@ -519,7 +659,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       setEncDesc("");
       setMonsterQuantities({});
       setBuilderOpen(false);
-      router.refresh();
+      scheduleGlobalRouterRefresh(() => router.refresh());
     });
   }
 
@@ -579,19 +719,129 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     });
   }
 
+  function patchCombatantOptimistic(
+    combatantId: string,
+    patch: Partial<EncounterCombatantRow>,
+  ) {
+    setLiveCombatantPatches((prev) => ({
+      ...prev,
+      [combatantId]: { ...prev[combatantId], ...patch },
+    }));
+    startTransition(async () => {
+      const res = await updateCombatantFieldsAction(combatantId, patch);
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal memperbarui peserta.");
+        scheduleGlobalRouterRefresh(() => router.refresh());
+      }
+    });
+  }
+
+  function handleRemoveCombatantOptimistic(combatantId: string) {
+    setRemovedCombatantIds((prev) => {
+      const next = new Set(prev);
+      next.add(combatantId);
+      return next;
+    });
+    startTransition(async () => {
+      const res = await removeCombatantAction(combatantId);
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal menghapus peserta.");
+        setRemovedCombatantIds((prev) => {
+          const next = new Set(prev);
+          next.delete(combatantId);
+          return next;
+        });
+      }
+    });
+  }
+
   function handleStepTurn(direction: "next" | "prev" | "next_round") {
-    if (!activeEncounter) return;
+    if (!activeEncounter || activeEncounter.combatants.length === 0) return;
+    const count = activeEncounter.combatants.length;
+    const curIdx = Math.min(activeEncounter.active_turn_index, count - 1);
+    let nextRound = activeEncounter.round_number;
+    let nextIdx = curIdx;
+
+    if (direction === "next") {
+      if (curIdx + 1 >= count) {
+        nextRound += 1;
+        nextIdx = 0;
+      } else {
+        nextIdx = curIdx + 1;
+      }
+    } else if (direction === "prev") {
+      if (curIdx - 1 < 0) {
+        nextRound = Math.max(1, nextRound - 1);
+        nextIdx = count - 1;
+      } else {
+        nextIdx = curIdx - 1;
+      }
+    } else {
+      nextRound += 1;
+      nextIdx = 0;
+    }
+
+    // 0ms Optimistic turn & action economy reset (zero router.refresh()!)
+    setLiveEncounterPatches((prev) => ({
+      ...prev,
+      [activeEncounter.id]: {
+        ...prev[activeEncounter.id],
+        round_number: nextRound,
+        active_turn_index: nextIdx,
+      },
+    }));
+    if (direction === "next_round") {
+      setLiveCombatantPatches((prev) => {
+        const next = { ...prev };
+        for (const c of activeEncounter.combatants) {
+          next[c.id] = {
+            ...next[c.id],
+            action_used: false,
+            bonus_action_used: false,
+            reaction_used: false,
+            movement_used: 0,
+          };
+        }
+        return next;
+      });
+    } else if (direction === "next") {
+      const activeComb = activeEncounter.combatants[nextIdx];
+      if (activeComb) {
+        setLiveCombatantPatches((prev) => ({
+          ...prev,
+          [activeComb.id]: {
+            ...prev[activeComb.id],
+            action_used: false,
+            bonus_action_used: false,
+            reaction_used: false,
+            movement_used: 0,
+          },
+        }));
+      }
+    }
+
     startTransition(async () => {
       const res = await stepEncounterTurnAction(activeEncounter.id, direction);
-      if (!res.ok) toast.error(res.error ?? "Gagal mengubah giliran");
-      else router.refresh();
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal mengubah giliran");
+        scheduleGlobalRouterRefresh(() => router.refresh());
+      }
     });
   }
 
   function handleStatusToggle(status: "prep" | "active" | "completed") {
     if (!activeEncounter) return;
+    const encId = activeEncounter.id;
+    setLiveEncounterPatches((prev) => ({
+      ...prev,
+      [encId]: {
+        ...prev[encId],
+        status,
+        ...(status === "active" ? { round_number: 1, active_turn_index: 0 } : {}),
+      },
+    }));
     startTransition(async () => {
-      const res = await updateEncounterStatusAction(activeEncounter.id, status);
+      const res = await updateEncounterStatusAction(encId, status);
       if (res.ok) {
         toast.success(
           status === "active"
@@ -600,9 +850,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
               ? "Pertarungan selesai"
               : "Dikembalikan ke mode persiapan",
         );
-        router.refresh();
       } else {
         toast.error(res.error ?? "Gagal mengubah status");
+        scheduleGlobalRouterRefresh(() => router.refresh());
       }
     });
   }
@@ -613,7 +863,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       const res = await rerollMonsterInitiativesAction(activeEncounter.id);
       if (res.ok) {
         toast.success("Initiative seluruh monster dilempar ulang");
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       }
     });
   }
@@ -622,10 +872,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     const next = comb.conditions.includes(cond)
       ? comb.conditions.filter((c) => c !== cond)
       : [...comb.conditions, cond];
-    startTransition(async () => {
-      await updateCombatantFieldsAction(comb.id, { conditions: next });
-      router.refresh();
-    });
+    patchCombatantOptimistic(comb.id, { conditions: next });
   }
 
   function handleAddMonsterNow() {
@@ -639,7 +886,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       if (res.ok) {
         toast.success("Monster ditambahkan ke urutan Initiative");
         setAddCombOpen(false);
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
         toast.error(res.error ?? "Gagal menambahkan monster");
       }
@@ -665,7 +912,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         toast.success(`${adHocName} berhasil ditambahkan`);
         setAdHocName("");
         setAddCombOpen(false);
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
         toast.error(res.error ?? "Gagal menambahkan peserta");
       }
@@ -687,7 +934,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       toast.success(
         `${res.data.addedCount} anggota party masuk ke encounter (${res.data.names.join(", ")})!`,
       );
-      router.refresh();
+      scheduleGlobalRouterRefresh(() => router.refresh());
     });
   }
 
@@ -733,7 +980,20 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         return;
       }
       setLastAttackResult(res.data);
+      const attackerId = attackAttacker.id;
+      const targetId = attackTargetId;
       setAttackAttacker(null);
+
+      // 0ms Optimistic HP & Action Used update (zero router.refresh()!)
+      setLiveCombatantPatches((prev) => ({
+        ...prev,
+        [attackerId]: { ...prev[attackerId], action_used: true },
+        [targetId]: {
+          ...prev[targetId],
+          hp_current: res.data!.targetHpAfter,
+          ...(res.data!.instantDeath ? { death_save_failures: 3 } : {}),
+        },
+      }));
 
       // Trigger dramatic center-screen d20 roll overlay with exact server result
       const r = res.data.resolution;
@@ -792,7 +1052,6 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           `${res.data.targetName} wajib melakukan Constitution Save DC ${res.data.concentrationCheckDc} untuk Konsentrasi!`,
         );
       }
-      router.refresh();
     });
   }
 
@@ -1043,7 +1302,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       if (!window.confirm(`Hapus encounter "${activeEncounter.name}"?`)) return;
                       startTransition(async () => {
                         await deleteEncounterAction(activeEncounter.id);
-                        router.refresh();
+                        scheduleGlobalRouterRefresh(() => router.refresh());
                       });
                     }}
                     className="text-crimson-soft hover:bg-crimson-rpg/15"
@@ -1493,10 +1752,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 onEditCombatant={openEditCombatantDialog}
                 onDuplicateCombatant={handleDuplicateCombatant}
                 onDeleteCombatant={(comb) => {
-                  startTransition(async () => {
-                    await removeCombatantAction(comb.id);
-                    router.refresh();
-                  });
+                  handleRemoveCombatantOptimistic(comb.id);
                 }}
                 onOpenAddCombatant={() => setAddCombOpen(true)}
                 onQuickAttack={openAttackDialog}
@@ -1569,11 +1825,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                   onBlur={(e) => {
                                     const val = Number(e.target.value);
                                     if (!Number.isNaN(val) && val !== comb.initiative) {
-                                      startTransition(async () => {
-                                        await updateCombatantFieldsAction(comb.id, {
-                                          initiative: Math.trunc(val),
-                                        });
-                                        router.refresh();
+                                      patchCombatantOptimistic(comb.id, {
+                                        initiative: Math.trunc(val),
                                       });
                                     }
                                   }}
@@ -1775,14 +2028,11 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                         type="button"
                                         size="xs"
                                         variant="outline"
-                                        onClick={() => {
-                                          startTransition(async () => {
-                                            await updateCombatantFieldsAction(comb.id, {
-                                              is_concentrating: !comb.is_concentrating,
-                                            });
-                                            router.refresh();
-                                          });
-                                        }}
+                                        onClick={() =>
+                                          patchCombatantOptimistic(comb.id, {
+                                            is_concentrating: !comb.is_concentrating,
+                                          })
+                                        }
                                         className={cn(
                                           "border-border text-xs",
                                           comb.is_concentrating
@@ -1802,14 +2052,11 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                     >
                                       <button
                                         type="button"
-                                        onClick={() => {
-                                          startTransition(async () => {
-                                            await updateCombatantFieldsAction(comb.id, {
-                                              is_hidden: !comb.is_hidden,
-                                            });
-                                            router.refresh();
-                                          });
-                                        }}
+                                        onClick={() =>
+                                          patchCombatantOptimistic(comb.id, {
+                                            is_hidden: !comb.is_hidden,
+                                          })
+                                        }
                                         className="rounded p-1.5 text-ink-muted hover:bg-surface hover:text-parchment"
                                       >
                                         {comb.is_hidden ? (
@@ -1855,12 +2102,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                     <ActionTooltip content={`Hapus ${comb.name} dari encounter`}>
                                       <button
                                         type="button"
-                                        onClick={() => {
-                                          startTransition(async () => {
-                                            await removeCombatantAction(comb.id);
-                                            router.refresh();
-                                          });
-                                        }}
+                                        onClick={() =>
+                                          handleRemoveCombatantOptimistic(comb.id)
+                                        }
                                         className="rounded p-1.5 text-ink-muted hover:text-crimson-soft"
                                         aria-label={`Hapus ${comb.name}`}
                                       >
@@ -1895,14 +2139,11 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                         </DropdownMenuItem>
                                       )}
                                       <DropdownMenuItem
-                                        onClick={() => {
-                                          startTransition(async () => {
-                                            await updateCombatantFieldsAction(comb.id, {
-                                              is_concentrating: !comb.is_concentrating,
-                                            });
-                                            router.refresh();
-                                          });
-                                        }}
+                                        onClick={() =>
+                                          patchCombatantOptimistic(comb.id, {
+                                            is_concentrating: !comb.is_concentrating,
+                                          })
+                                        }
                                         className="gap-2 cursor-pointer"
                                       >
                                         <Sparkles className="size-3.5 text-[#89c4ff]" />
@@ -1911,14 +2152,11 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                           : "Tandai Konsentrasi"}
                                       </DropdownMenuItem>
                                       <DropdownMenuItem
-                                        onClick={() => {
-                                          startTransition(async () => {
-                                            await updateCombatantFieldsAction(comb.id, {
-                                              is_hidden: !comb.is_hidden,
-                                            });
-                                            router.refresh();
-                                          });
-                                        }}
+                                        onClick={() =>
+                                          patchCombatantOptimistic(comb.id, {
+                                            is_hidden: !comb.is_hidden,
+                                          })
+                                        }
                                         className="gap-2 cursor-pointer"
                                       >
                                         {comb.is_hidden ? (
@@ -1944,12 +2182,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                       </DropdownMenuItem>
                                       <DropdownMenuSeparator />
                                       <DropdownMenuItem
-                                        onClick={() => {
-                                          startTransition(async () => {
-                                            await removeCombatantAction(comb.id);
-                                            router.refresh();
-                                          });
-                                        }}
+                                        onClick={() =>
+                                          handleRemoveCombatantOptimistic(comb.id)
+                                        }
                                         className="gap-2 cursor-pointer text-crimson-soft focus:text-crimson-soft"
                                       >
                                         <Trash2 className="size-3.5" /> Hapus Peserta
@@ -1976,14 +2211,11 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                 <button
                                   type="button"
                                   disabled={!data.isDm}
-                                  onClick={() => {
-                                    startTransition(async () => {
-                                      await updateCombatantFieldsAction(comb.id, {
-                                        [field]: !used,
-                                      });
-                                      router.refresh();
-                                    });
-                                  }}
+                                  onClick={() =>
+                                    patchCombatantOptimistic(comb.id, {
+                                      [field]: !used,
+                                    })
+                                  }
                                   className={cn(
                                     "rounded border px-2 py-0.5 font-medium transition-colors",
                                     used
@@ -2011,11 +2243,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                         comb.movement_used + 5 > comb.movement_max
                                           ? 0
                                           : comb.movement_used + 5;
-                                      startTransition(async () => {
-                                        await updateCombatantFieldsAction(comb.id, {
-                                          movement_used: nextMove,
-                                        });
-                                        router.refresh();
+                                      patchCombatantOptimistic(comb.id, {
+                                        movement_used: nextMove,
                                       });
                                     }}
                                     className="ml-1 text-gold hover:underline"
@@ -2123,17 +2352,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                     key={n}
                                     type="button"
                                     disabled={!data.isDm}
-                                    onClick={() => {
-                                      startTransition(async () => {
-                                        await updateCombatantFieldsAction(comb.id, {
-                                          death_save_successes:
-                                            comb.death_save_successes === n
-                                              ? n - 1
-                                              : n,
-                                        });
-                                        router.refresh();
-                                      });
-                                    }}
+                                    onClick={() =>
+                                      patchCombatantOptimistic(comb.id, {
+                                        death_save_successes:
+                                          comb.death_save_successes === n ? n - 1 : n,
+                                      })
+                                    }
                                     className={cn(
                                       "size-3.5 rounded-full border",
                                       n <= comb.death_save_successes
@@ -2150,17 +2374,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                     key={n}
                                     type="button"
                                     disabled={!data.isDm}
-                                    onClick={() => {
-                                      startTransition(async () => {
-                                        await updateCombatantFieldsAction(comb.id, {
-                                          death_save_failures:
-                                            comb.death_save_failures === n
-                                              ? n - 1
-                                              : n,
-                                        });
-                                        router.refresh();
-                                      });
-                                    }}
+                                    onClick={() =>
+                                      patchCombatantOptimistic(comb.id, {
+                                        death_save_failures:
+                                          comb.death_save_failures === n ? n - 1 : n,
+                                      })
+                                    }
                                     className={cn(
                                       "size-3.5 rounded-full border",
                                       n <= comb.death_save_failures

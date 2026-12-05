@@ -49,6 +49,7 @@ import {
 } from "@/components/ui/dialog";
 import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
 import { useI18n } from "@/lib/i18n/use-i18n";
+import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { cn } from "@/lib/utils";
 
 const CATEGORIES: { value: "all" | ItemCategory; label: string }[] = [
@@ -70,12 +71,14 @@ export function InventoryTab({
   strengthScore,
   inventory,
   compendiumItems,
+  onInventoryChange,
 }: {
   character: CharacterRow;
   isOwner: boolean;
   strengthScore: number;
   inventory: CharacterInventoryRow[];
   compendiumItems: ItemRow[];
+  onInventoryChange?: (next: CharacterInventoryRow[]) => void;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -163,7 +166,6 @@ export function InventoryTab({
       const res = await updateCharacterCurrencyAction(character.id, coins);
       if (res.ok) {
         toast.success("Currency pouch updated");
-        router.refresh();
       } else {
         toast.error(res.error ?? "Failed to update coins");
       }
@@ -171,37 +173,74 @@ export function InventoryTab({
   }
 
   function handleToggleEquip(item: CharacterInventoryRow) {
+    const nextEquipped = !item.equipped;
+    const prev = inventory;
+    if (onInventoryChange) {
+      const nextList = inventory.map((row) => {
+        if (row.id === item.id) {
+          return { ...row, equipped: nextEquipped };
+        }
+        if (
+          nextEquipped &&
+          (item.category === "armor" || item.category === "shield") &&
+          row.category === item.category
+        ) {
+          return { ...row, equipped: false };
+        }
+        return row;
+      });
+      onInventoryChange(nextList);
+    }
     startTransition(async () => {
       const res = await toggleEquipInventoryItemAction(
         character.id,
         item.id,
-        !item.equipped,
+        nextEquipped,
       );
-      if (!res.ok) toast.error(res.error ?? "Could not toggle equipment");
-      else router.refresh();
+      if (!res.ok) {
+        toast.error(res.error ?? "Could not toggle equipment");
+        onInventoryChange?.(prev);
+      }
     });
   }
 
   function handleQtyDelta(item: CharacterInventoryRow, delta: number) {
+    const nextQty = item.quantity + delta;
+    const prev = inventory;
+    if (onInventoryChange) {
+      const nextList =
+        nextQty <= 0
+          ? inventory.filter((r) => r.id !== item.id)
+          : inventory.map((r) =>
+              r.id === item.id ? { ...r, quantity: nextQty } : r,
+            );
+      onInventoryChange(nextList);
+    }
     startTransition(async () => {
       const res = await updateInventoryQuantityAction(
         character.id,
         item.id,
-        item.quantity + delta,
+        nextQty,
       );
-      if (!res.ok) toast.error(res.error ?? "Could not update quantity");
-      else router.refresh();
+      if (!res.ok) {
+        toast.error(res.error ?? "Could not update quantity");
+        onInventoryChange?.(prev);
+      }
     });
   }
 
   function handleDeleteItem(item: CharacterInventoryRow) {
+    const prev = inventory;
+    if (onInventoryChange) {
+      onInventoryChange(inventory.filter((r) => r.id !== item.id));
+    }
     startTransition(async () => {
       const res = await removeInventoryItemAction(character.id, item.id);
       if (res.ok) {
         toast.success(`Removed ${item.name}`);
-        router.refresh();
       } else {
         toast.error(res.error ?? "Could not remove item");
+        onInventoryChange?.(prev);
       }
     });
   }
@@ -211,7 +250,7 @@ export function InventoryTab({
       const res = await addSrdItemToCharacterAction(character.id, itemId, 1);
       if (res.ok) {
         toast.success(`Added ${itemName}`);
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
         toast.error(res.error ?? "Could not add item");
       }
@@ -247,7 +286,7 @@ export function InventoryTab({
       setCName("");
       setCDesc("");
       setCustomOpen(false);
-      router.refresh();
+      scheduleGlobalRouterRefresh(() => router.refresh());
     });
   }
 

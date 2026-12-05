@@ -23,6 +23,7 @@ import { abilityModifier } from "@/game/rules/core";
 import { rollDiceServerAction } from "@/app/(app)/actions";
 import { linkCharacterToCampaignAction } from "@/app/(app)/campaigns/actions";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
@@ -182,7 +183,7 @@ export function PlayerCharacterHud({
       setPickerOpen(false);
       toast.success("Karakter berhasil ditautkan ke campaign ini!");
       await fetchLiveCharacter();
-      router.refresh();
+      scheduleGlobalRouterRefresh(() => router.refresh());
     });
   }
 

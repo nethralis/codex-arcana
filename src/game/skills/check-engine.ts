@@ -8,6 +8,7 @@ import {
 } from "../rulesets";
 import { abilityModifier, formatModifier } from "../rules/core";
 import {
+  initiativeModifier,
   savingThrowModifier,
   skillModifier,
   type AbilityScores,
@@ -56,12 +57,16 @@ function isAbilityKey(key: string): key is Ability {
   return (ABILITIES as readonly string[]).includes(key);
 }
 
-/** Resolves a human-readable label for a Skill, Saving Throw, or Ability Check. */
+/** Resolves a human-readable label for a Skill, Saving Throw, Ability Check, or Initiative. */
 export function resolveSkillCheckLabel(
   checkType: SkillCheckType,
   skillKey: string,
   rulesetId: string = "dnd5e-2024",
 ): string {
+  if (skillKey.toLowerCase() === "initiative") {
+    return "Initiative (DEX)";
+  }
+
   const rsId: RulesetId = isRulesetId(rulesetId) ? rulesetId : "dnd5e-2024";
   const ruleset = getRuleset(rsId);
 
@@ -85,11 +90,15 @@ export function resolveSkillCheckLabel(
 
 /**
  * Computes the deterministic D&D 5e modifier for a character's Skill Check,
- * Saving Throw, or raw Ability Check.
+ * Saving Throw, raw Ability Check, or Initiative (DEX).
  */
 export function computeCharacterCheckModifier(
   input: ComputeCheckModifierInput,
 ): number {
+  if (input.skillKey.toLowerCase() === "initiative") {
+    return initiativeModifier(input.abilities.dex);
+  }
+
   const rsId: RulesetId = isRulesetId(input.rulesetId ?? "")
     ? (input.rulesetId as RulesetId)
     : "dnd5e-2024";
@@ -109,7 +118,9 @@ export function computeCharacterCheckModifier(
     : "str";
   if (input.checkType === "saving_throw") {
     const isProf = Boolean(
-      input.savingThrowProficiencies?.includes(ability),
+      input.savingThrowProficiencies
+        ?.map((p) => p.toLowerCase())
+        .includes(ability),
     );
     return savingThrowModifier(input.abilities[ability], level, isProf);
   }

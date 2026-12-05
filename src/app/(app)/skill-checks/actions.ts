@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import {
   createAdminSupabaseClient,
@@ -189,10 +188,6 @@ export async function createSkillCheckRequestAction(
 
   await broadcastCampaignEventServer(d.campaignId, "skill_check", "created");
 
-  revalidatePath("/party");
-  revalidatePath("/combat");
-  revalidatePath("/dashboard");
-  revalidatePath("/characters");
   return { ok: true, data: { count: rowsToInsert.length } };
 }
 
@@ -214,9 +209,6 @@ export async function cancelSkillCheckRequestAction(
     "skill_check",
     "cancelled",
   );
-  revalidatePath("/party");
-  revalidatePath("/combat");
-  revalidatePath("/dashboard");
   return { ok: true };
 }
 
@@ -418,11 +410,6 @@ export async function resolveSkillCheckRequestAction(input: {
     "skill_check",
     "resolved",
   );
-
-  revalidatePath("/party");
-  revalidatePath("/combat");
-  revalidatePath("/dashboard");
-  revalidatePath("/characters");
 
   return {
     ok: true,

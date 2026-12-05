@@ -143,19 +143,15 @@ export async function getPlayerCharacterHudSnapshot(
 
 /**
  * Loads player-safe live campaign extras for the Floating Action Hub:
- * - Campaign's shop catalog (so Players can open the shop from ANY page when DM opens it)
+ * - Campaign's shop catalog via lightweight RPC `get_campaign_shop` (NEVER selects full `campaign_stories.story_data`!)
  * - Active combat encounter indicator (so Players get a 1-tap jump to `/combat`)
  */
 export async function getCampaignLiveExtras(
   supabase: SupabaseClient<Database>,
   campaignId: string,
 ): Promise<CampaignLiveExtras> {
-  const [storyRes, activeEncRes] = await Promise.all([
-    supabase
-      .from("campaign_stories")
-      .select("base_pack_id, story_data")
-      .eq("campaign_id", campaignId)
-      .maybeSingle(),
+  const [shopRpcRes, activeEncRes] = await Promise.all([
+    supabase.rpc("get_campaign_shop", { p_campaign_id: campaignId }),
     supabase
       .from("encounters")
       .select("id, name")
@@ -167,19 +163,26 @@ export async function getCampaignLiveExtras(
   ]);
 
   let campaignShop: VillageShopCatalog | null = null;
-  const rawData = storyRes.data?.story_data;
-  if (rawData && typeof rawData === "object" && !Array.isArray(rawData)) {
-    const maybeShop = (rawData as Record<string, unknown>).shop;
-    if (
-      maybeShop &&
-      typeof maybeShop === "object" &&
-      Array.isArray((maybeShop as { items?: unknown }).items)
-    ) {
-      campaignShop = maybeShop as VillageShopCatalog;
-    }
+  const rawShop = shopRpcRes.data;
+  if (
+    rawShop &&
+    typeof rawShop === "object" &&
+    !Array.isArray(rawShop) &&
+    Array.isArray((rawShop as { items?: unknown }).items)
+  ) {
+    campaignShop = rawShop as unknown as VillageShopCatalog;
   }
-  if (!campaignShop && storyRes.data?.base_pack_id) {
-    campaignShop = getShopForPack(storyRes.data.base_pack_id);
+
+  // Lightweight fallback (column `base_pack_id` ONLY — never pulls giant `story_data` JSONB!)
+  if (!campaignShop) {
+    const { data: packMeta } = await supabase
+      .from("campaign_stories")
+      .select("base_pack_id")
+      .eq("campaign_id", campaignId)
+      .maybeSingle();
+    if (packMeta?.base_pack_id) {
+      campaignShop = getShopForPack(packMeta.base_pack_id);
+    }
   }
 
   return {

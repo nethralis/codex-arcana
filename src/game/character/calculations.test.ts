@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   applyHpDelta,
+  buildEquippedArmorInputs,
   buildSpellSlots,
   calculateArmorClass,
   calculateInventorySummary,
   calculateMaxHp,
+  calculatePerLevelHpBonus,
   calculatePointBuySpent,
   calculateWeaponAttack,
   computeLevelUpPreview,
@@ -130,6 +132,67 @@ describe("HP and AC calculations", () => {
         { category: "armor", armorClassBase: 16, dexCap: 0 },
       ]),
     ).toBe(16);
+  });
+
+  it("includes magic bonus on armor, shield, and Cloak of Protection via buildEquippedArmorInputs", () => {
+    const scores = { dex: 14, con: 12, wis: 10 }; // DEX +2
+    const equipped = buildEquippedArmorInputs([
+      {
+        name: "Leather Armor +1",
+        category: "armor",
+        equipped: true,
+        armor_class_base: 11,
+        dex_cap: null,
+        magic_bonus: 1,
+      },
+      {
+        name: "Shield",
+        category: "shield",
+        equipped: true,
+        armor_class_base: null, // defaults cleanly to +2
+        dex_cap: null,
+        magic_bonus: 0,
+      },
+      {
+        name: "Cloak of Protection",
+        category: "magic",
+        equipped: true,
+        armor_class_base: null,
+        dex_cap: null,
+        magic_bonus: 1,
+      },
+      {
+        name: "Plate Armor",
+        category: "armor",
+        equipped: false, // ignored because unequipped
+        armor_class_base: 18,
+        dex_cap: 0,
+        magic_bonus: 0,
+      },
+    ]);
+    // 11 + 1 (magic) + 2 (DEX) + 2 (Shield) + 1 (Cloak) = 17
+    expect(calculateArmorClass(scores, equipped, "fighter")).toBe(17);
+  });
+
+  it("applies Dwarf & Draconic per-level HP bonus consistently during level up", () => {
+    expect(calculatePerLevelHpBonus("dwarf", null, 1)).toBe(1);
+    expect(calculatePerLevelHpBonus("human", "draconic", 2)).toBe(0);
+    expect(calculatePerLevelHpBonus("human", "draconic", 3)).toBe(1);
+
+    // Dwarf Fighter Lv1 -> Lv2 (d10, CON 14 = +2, Dwarf +1):
+    // Lv1 = 10 + 2 + 1 = 13; Lv2 = 13 + (6 + 2 + 1) = 22 -> gain = 9
+    const preview = computeLevelUpPreview({
+      level: 1,
+      experiencePoints: 300,
+      hitDie: 10,
+      hitPointsCurrent: 13,
+      hitPointsMax: 13,
+      conScore: 14,
+      spellcasterProgression: "none",
+      speciesSlug: "dwarf",
+    });
+    expect(preview?.hpGain).toBe(9);
+    expect(preview?.newMaxHp).toBe(22);
   });
 });
 

@@ -86,6 +86,20 @@ describe("computeCharacterCheckModifier", () => {
       }),
     ).toBe(2);
   });
+
+  it("supports Initiative (DEX) check label and modifier", () => {
+    expect(resolveSkillCheckLabel("ability", "initiative")).toBe(
+      "Initiative (DEX)",
+    );
+    expect(
+      computeCharacterCheckModifier({
+        checkType: "ability",
+        skillKey: "initiative",
+        level: 5,
+        abilities: SAMPLE_ABILITIES, // DEX 14 -> +2
+      }),
+    ).toBe(2);
+  });
 });
 
 describe("resolveSkillCheckRoll", () => {

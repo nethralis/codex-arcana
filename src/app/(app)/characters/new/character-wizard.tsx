@@ -35,9 +35,11 @@ import {
   proficiencyBonus,
 } from "@/game/rules/core";
 import {
+  buildEquippedArmorInputs,
   calculateArmorClass,
   calculateInventorySummary,
   calculateMaxHp,
+  calculatePerLevelHpBonus,
   calculatePointBuySpent,
   initiativeModifier,
   passivePerception,
@@ -46,8 +48,11 @@ import {
   validateAbilityAllocation,
   type AbilityAllocationMethod,
   type AbilityScores,
-  type EquippedArmorInput,
 } from "@/game/character/calculations";
+import {
+  getClassStarterPackItems,
+  getRecommendedStarterSpellIds,
+} from "@/game/character/starter-packs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -236,7 +241,11 @@ export function CharacterWizard({
     return compendium.items.filter((i) => slugSet.has(i.slug)).map((i) => i.id);
   });
   const [startingGold, setStartingGold] = useState<number>(15);
-  const [selectedSpellIds, setSelectedSpellIds] = useState<string[]>([]);
+  const [selectedSpellIds, setSelectedSpellIds] = useState<string[]>(() => {
+    const defaultClass =
+      compendium.classes.find((c) => c.slug === "fighter") ?? compendium.classes[0];
+    return getRecommendedStarterSpellIds(defaultClass?.slug, compendium.spells);
+  });
 
   // Active reference records
   const selectedSpecies = useMemo(
@@ -266,13 +275,13 @@ export function CharacterWizard({
     [compendium.backgrounds, backgroundSlug],
   );
 
-  // Apply recommended equipment when switching class (keep Race portrait untouched!)
+  // Apply recommended equipment & starter spells when switching class (keep Race portrait untouched!)
   function selectClassCard(slug: string) {
     setClassSlug(slug);
     setSubclassSlug("");
     setChosenClassSkills([]);
     setExpertiseSkills([]);
-    setSelectedSpellIds([]);
+    setSelectedSpellIds(getRecommendedStarterSpellIds(slug, compendium.spells));
     setAppearanceConfig((prev) => ({
       ...prev,
       frameTheme: CLASS_FRAME_MAP[slug] ?? "jrpg_gold",
@@ -320,33 +329,25 @@ export function CharacterWizard({
   }, [compendium.items, selectedItemIds]);
 
   const derivedAc = useMemo(() => {
-    let armorSeen = false;
-    let shieldSeen = false;
-    const eq: EquippedArmorInput[] = [];
-    for (const item of selectedItems) {
-      if (item.category === "armor" && !armorSeen && item.armor_class_base) {
-        armorSeen = true;
-        eq.push({
-          category: "armor",
-          armorClassBase: item.armor_class_base,
-          dexCap: item.dex_cap,
-        });
-      } else if (item.category === "shield" && !shieldSeen && item.armor_class_base) {
-        shieldSeen = true;
-        eq.push({
-          category: "shield",
-          armorClassBase: item.armor_class_base,
-          dexCap: item.dex_cap,
-        });
-      }
-    }
+    const eq = buildEquippedArmorInputs(
+      selectedItems.map((item) => ({
+        name: item.name,
+        category: item.category,
+        equipped: true,
+        armor_class_base: item.armor_class_base,
+        dex_cap: item.dex_cap,
+        magic_bonus: item.magic_bonus,
+      })),
+    );
     return calculateArmorClass(abilities, eq, selectedClass?.slug);
   }, [selectedItems, abilities, selectedClass]);
 
   const derivedMaxHp = useMemo(() => {
-    const bonus =
-      (selectedSpecies?.slug === "dwarf" ? 1 : 0) +
-      (selectedSubclass?.slug === "draconic" && level >= 3 ? 1 : 0);
+    const bonus = calculatePerLevelHpBonus(
+      selectedSpecies?.slug,
+      selectedSubclass?.slug,
+      level,
+    );
     return calculateMaxHp(
       selectedClass?.hit_die ?? 8,
       level,
@@ -374,8 +375,23 @@ export function CharacterWizard({
   );
   const pointBuyInfo = calculatePointBuySpent(abilities, rulesetId);
 
+  const autoStarterPackItems = useMemo(
+    () =>
+      getClassStarterPackItems(selectedClass?.slug, {
+        selectedItemSlugs: selectedItems.map((i) => i.slug),
+        existingItemNames: selectedItems.map((i) => i.name),
+      }),
+    [selectedClass, selectedItems],
+  );
+
   const inventoryPreview = calculateInventorySummary(
-    selectedItems.map((i) => ({ quantity: 1, weight: Number(i.weight) })),
+    [
+      ...selectedItems.map((i) => ({ quantity: 1, weight: Number(i.weight) })),
+      ...autoStarterPackItems.map((p) => ({
+        quantity: p.quantity,
+        weight: p.weight,
+      })),
+    ],
     abilities.str,
     { cp: 0, sp: 0, ep: 0, gp: startingGold, pp: 0 },
     rulesetId,
@@ -1657,6 +1673,33 @@ export function CharacterWizard({
               </div>
             </div>
 
+            {autoStarterPackItems.length > 0 && (
+              <div className="rounded-md border border-gold/35 bg-gold/5 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-gold-bright">
+                    Paket Perlengkapan Otomatis Class ({selectedClass?.name ?? "Adventurer"})
+                  </p>
+                  <Badge className="bg-emerald-rpg/20 text-emerald-soft border border-emerald-rpg/40 text-[10px]">
+                    Otomatis Masuk Inventory
+                  </Badge>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {autoStarterPackItems.map((packItem) => (
+                    <span
+                      key={packItem.key}
+                      title={packItem.description}
+                      className="inline-flex items-center gap-1 rounded border border-gold/25 bg-obsidian/80 px-2 py-0.5 text-[11px] text-parchment"
+                    >
+                      <span className="font-mono text-gold-bright">
+                        {packItem.quantity}×
+                      </span>
+                      <span>{packItem.name}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <Input
               value={itemSearch}
               onChange={(e) => setItemSearch(e.target.value)}
@@ -1699,13 +1742,31 @@ export function CharacterWizard({
             {classSpells.length > 0 && (
               <div className="space-y-3 border-t border-border pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-display text-base font-semibold text-gold-bright flex items-center gap-1.5">
-                    <Sparkles className="size-4" /> {t.builder.initialSpells} (
-                    {selectedSpellIds.length} {t.builder.selectedCount})
-                  </h3>
-                  <span className="text-xs text-ink-muted">
-                    {t.builder.swapSpellsHint}
-                  </span>
+                  <div>
+                    <h3 className="font-display text-base font-semibold text-gold-bright flex items-center gap-1.5">
+                      <Sparkles className="size-4" /> {t.builder.initialSpells} (
+                      {selectedSpellIds.length} {t.builder.selectedCount})
+                    </h3>
+                    <span className="text-xs text-ink-muted">
+                      Rekomendasi mantra awal untuk {selectedClass?.name ?? "Class"} sudah otomatis dipilih (bebas diubah).
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() =>
+                      setSelectedSpellIds(
+                        getRecommendedStarterSpellIds(
+                          selectedClass?.slug,
+                          compendium.spells,
+                        ),
+                      )
+                    }
+                    className="border-gold/35 bg-surface text-xs text-gold-bright"
+                  >
+                    <RotateCcw className="size-3" /> Reset Mantra Rekomendasi
+                  </Button>
                 </div>
                 <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
                   {classSpells.map((sp) => {

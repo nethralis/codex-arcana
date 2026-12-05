@@ -10,11 +10,11 @@ describe("createGlobalRefreshScheduler (anti-overload for Vercel + Supabase)", (
     vi.useRealTimers();
   });
 
-  it("coalesces 5 simultaneous Realtime refreshes behind a single >=1500ms debounce", () => {
+  it("coalesces 5 simultaneous Realtime refreshes behind a single >=2500ms debounce", () => {
     let clock = 10_000;
     const scheduler = createGlobalRefreshScheduler({
-      debounceMs: 1500,
-      cooldownMs: 2500,
+      debounceMs: 2500,
+      cooldownMs: 4000,
       isDocumentVisible: () => true,
       now: () => clock,
     });
@@ -29,33 +29,33 @@ describe("createGlobalRefreshScheduler (anti-overload for Vercel + Supabase)", (
     scheduler.schedule(refresh);
     scheduler.schedule(refresh);
 
-    // Still 0 refreshes before 1500ms quiet window completes
-    vi.advanceTimersByTime(1400);
-    clock += 1400;
+    // Still 0 refreshes before 2500ms quiet window completes
+    vi.advanceTimersByTime(2400);
+    clock += 2400;
     expect(refresh).toHaveBeenCalledTimes(0);
 
-    // Fires exactly ONCE after 1500ms
+    // Fires exactly ONCE after 2500ms
     vi.advanceTimersByTime(150);
     clock += 150;
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("enforces cooldown between consecutive refreshes", () => {
+  it("enforces >=4000ms cooldown between consecutive refreshes", () => {
     const scheduler = createGlobalRefreshScheduler({
-      debounceMs: 1500,
-      cooldownMs: 2500,
+      debounceMs: 2500,
+      cooldownMs: 4000,
       isDocumentVisible: () => true,
     });
     const refresh = vi.fn();
 
     scheduler.schedule(refresh);
-    vi.advanceTimersByTime(1500);
+    vi.advanceTimersByTime(2500);
     expect(refresh).toHaveBeenCalledTimes(1);
 
-    // New event arrives 200ms after the last refresh -> must wait for remaining 2300ms cooldown
+    // New event arrives 200ms after the last refresh -> must wait for remaining 3800ms cooldown
     vi.advanceTimersByTime(200);
     scheduler.schedule(refresh);
-    vi.advanceTimersByTime(2200);
+    vi.advanceTimersByTime(3700);
     expect(refresh).toHaveBeenCalledTimes(1);
 
     vi.advanceTimersByTime(150);
@@ -66,8 +66,8 @@ describe("createGlobalRefreshScheduler (anti-overload for Vercel + Supabase)", (
     let visible = false;
     let clock = 10_000;
     const scheduler = createGlobalRefreshScheduler({
-      debounceMs: 1500,
-      cooldownMs: 2500,
+      debounceMs: 2500,
+      cooldownMs: 4000,
       resumeDelayMs: 300,
       isDocumentVisible: () => visible,
       now: () => clock,

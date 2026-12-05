@@ -23,6 +23,7 @@ import {
   Eye,
   Flame,
   Gem,
+  Gift,
   HelpCircle,
   Lightbulb,
   Loader2,
@@ -78,10 +79,13 @@ import {
   applyPartyRestAction,
   duplicateCampaignAction,
   exportCampaignJsonAction,
+  grantNpcItemToPlayersAction,
   saveCampaignStoryAction,
   saveStoryProgressAction,
   toggleCampaignShopAction,
 } from "@/app/(app)/campaigns/story-actions";
+import { buildNpcGiftPresets } from "@/game/adventures/npc-gift";
+import type { ItemCategory, ItemRarity } from "@/types/database";
 import type { RollMode } from "@/game/dice";
 import { createSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions";
 import {
@@ -91,6 +95,7 @@ import {
   type PublicHandoutPin,
 } from "@/game/adventures/pin-visibility";
 import { presentHandoutAction } from "@/app/(app)/handouts/actions";
+import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { DmSkillCheckQueuePanel } from "@/components/skill-checks/dm-skill-check-dialog";
 import {
   FloatingMiniMap,
@@ -301,6 +306,15 @@ export function DmStoryReader({
   const [isTogglingShop, startToggleShop] = useTransition();
   const [drawerRollMode, setDrawerRollMode] = useState<RollMode>("normal");
 
+  // NPC Item Gift state inside Interaction Drawer
+  const [giftItemName, setGiftItemName] = useState<string>("Obor Minyak");
+  const [giftItemQty, setGiftItemQty] = useState<number>(1);
+  const [giftItemCategory, setGiftItemCategory] = useState<ItemCategory>("gear");
+  const [giftItemRarity, setGiftItemRarity] = useState<ItemRarity>("common");
+  const [giftItemWeight, setGiftItemWeight] = useState<number>(1);
+  const [giftItemDesc, setGiftItemDesc] = useState<string>("");
+  const [isGrantingItem, startGrantItem] = useTransition();
+
   const playerMembers = members.filter((m) => m.role !== "dm");
   const textareaRefs = useRef<Record<number, HTMLTextAreaElement | null>>({});
   const sceneImageContainerRef = useRef<HTMLDivElement | null>(null);
@@ -485,7 +499,6 @@ export function DmStoryReader({
       }
       setIsDirty(false);
       toast.success("Semua perubahan cerita, map & pin tersimpan ke database!");
-      router.refresh();
     });
   }
 
@@ -1190,7 +1203,7 @@ export function DmStoryReader({
             ? `Long Rest selesai untuk ${scopeLabel}! HP penuh (+${totalHealed} HP), Hit Dice & seluruh Spell Slot pulih.${deadNote}`
             : `Short Rest selesai untuk ${scopeLabel} (+${totalHealed} HP pulih dari Hit Dice & Pact Slot segar kembali).${deadNote}`,
         );
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       } finally {
         setRestingKind(null);
       }
@@ -1198,6 +1211,9 @@ export function DmStoryReader({
   }
 
   function handleToggleShopOpen(nextOpen: boolean) {
+    // 0ms Optimistic UI toggle (zero router.refresh()!)
+    const prevOpen = shopOpenToPlayers;
+    setShopOpenToPlayers(nextOpen);
     startToggleShop(async () => {
       const res = await toggleCampaignShopAction({
         campaignId,
@@ -1205,6 +1221,7 @@ export function DmStoryReader({
         shopCatalog: story.shop,
       });
       if (!res.ok || !res.data) {
+        setShopOpenToPlayers(prevOpen);
         toast.error(res.error ?? "Gagal mengubah status toko.");
         return;
       }
@@ -1214,7 +1231,6 @@ export function DmStoryReader({
           ? "Toko dibuka! Pemain kini bisa berbelanja langsung dari halaman campaign."
           : "Toko ditutup — pemain tidak bisa berbelanja di luar izin DM.",
       );
-      router.refresh();
     });
   }
 
@@ -1250,7 +1266,6 @@ export function DmStoryReader({
             ? `"${params.title}" ditampilkan privat ke ${params.targetUserIds!.length} pemain terpilih!`
             : `"${params.title}" ditampilkan live ke semua pemain!`,
         );
-        router.refresh();
       } finally {
         setProjectingKey(null);
       }
@@ -1288,7 +1303,7 @@ export function DmStoryReader({
       toast.success(
         `Paket "${pack.title}" dimuat! Semua babak, peta, NPC & toko bebas kamu edit kapan saja.`,
       );
-      router.refresh();
+      scheduleGlobalRouterRefresh(() => router.refresh());
     });
   }
 
@@ -1325,10 +1340,103 @@ export function DmStoryReader({
             ? `Cek ${skillTitle} (DC ${action.dc}) dikirim ke ${res.data.count} pemain!`
             : `Cek ${skillTitle} (DC ${action.dc}) dikirim ke ${chosenMember?.character?.name ?? chosenMember?.displayName ?? "pemain"}!`,
         );
-        router.refresh();
       } finally {
         setSendingActionId(null);
       }
+    });
+  }
+
+  function handleSendInitiativeCheck() {
+    setSendingActionId("__initiative__");
+    const isAll = targetSelect === "all";
+    const chosenMember = isAll
+      ? null
+      : playerMembers.find((m) => m.userId === targetSelect) ?? null;
+
+    startSendCheck(async () => {
+      try {
+        const res = await createSkillCheckRequestAction({
+          campaignId,
+          targetMode: isAll ? "all" : "single",
+          targetUserId: chosenMember?.userId,
+          characterId: chosenMember?.character?.id ?? null,
+          checkType: "ability",
+          skillKey: "initiative",
+          label: "Initiative (DEX)",
+          dc: null,
+          hideDc: false,
+          rollMode: drawerRollMode,
+        });
+
+        if (!res.ok || !res.data) {
+          toast.error(res.error ?? "Gagal mengirim cek Initiative.");
+          return;
+        }
+
+        toast.success(
+          isAll
+            ? `Cek Initiative (DEX) dikirim ke seluruh party (${res.data.count} pemain)!`
+            : `Cek Initiative (DEX) dikirim ke ${chosenMember?.character?.name ?? chosenMember?.displayName ?? "pemain"}!`,
+        );
+      } finally {
+        setSendingActionId(null);
+      }
+    });
+  }
+
+  function handleGrantNpcItem(override?: {
+    itemName: string;
+    quantity?: number;
+    category?: ItemCategory;
+    rarity?: ItemRarity;
+    weight?: number;
+    description?: string;
+    giverName?: string;
+    targetMode?: "single" | "all";
+    targetUserId?: string;
+  }) {
+    const effectiveName = (override?.itemName ?? giftItemName).trim();
+    if (!effectiveName) {
+      toast.error("Masukkan nama item yang ingin diberikan.");
+      return;
+    }
+
+    const effectiveTargetMode =
+      override?.targetMode ?? (targetSelect === "all" ? "all" : "single");
+    const effectiveTargetUserId =
+      effectiveTargetMode === "single"
+        ? (override?.targetUserId ?? targetSelect)
+        : undefined;
+    const effectiveGiver =
+      override?.giverName ??
+      (drawerTrigger
+        ? pickLocalized(drawerTrigger.phrase, readerLocale)
+        : pickLocalized(currentScene.locationName, readerLocale));
+
+    startGrantItem(async () => {
+      const res = await grantNpcItemToPlayersAction({
+        campaignId,
+        targetMode: effectiveTargetMode,
+        targetUserId: effectiveTargetUserId,
+        itemName: effectiveName,
+        quantity: override?.quantity ?? Math.max(1, Math.trunc(giftItemQty) || 1),
+        category: override?.category ?? giftItemCategory,
+        rarity: override?.rarity ?? giftItemRarity,
+        weight: override?.weight ?? giftItemWeight,
+        description: override?.description ?? giftItemDesc.trim(),
+        giverName: effectiveGiver,
+      });
+
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal memberikan item ke pemain.");
+        return;
+      }
+
+      const names = res.data.recipients.map((r) => r.characterName).join(", ");
+      toast.success(
+        `${res.data.quantity}× ${res.data.itemName} dari ${res.data.giverName} langsung masuk Inventory ${names}!`,
+        { duration: 5000 },
+      );
     });
   }
 
@@ -3124,6 +3232,44 @@ export function DmStoryReader({
                                   }
                                   className="border-gold/50 bg-obsidian text-gold-bright hover:bg-gold hover:text-abyss font-semibold"
                                 />
+                                {!editMode && playerMembers.length > 0 && (
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    disabled={isGrantingItem}
+                                    onClick={() =>
+                                      handleGrantNpcItem({
+                                        itemName,
+                                        quantity: 1,
+                                        category:
+                                          itemCard.rarity && itemCard.rarity !== "common"
+                                            ? "magic"
+                                            : "gear",
+                                        rarity: itemCard.rarity ?? "common",
+                                        weight: 1,
+                                        description: visibleDesc,
+                                        giverName: pickLocalized(
+                                          currentScene.locationName,
+                                          readerLocale,
+                                        ),
+                                        targetMode:
+                                          targetSelect === "all" ? "all" : "single",
+                                        targetUserId:
+                                          targetSelect === "all"
+                                            ? undefined
+                                            : targetSelect,
+                                      })
+                                    }
+                                    className="bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90 font-semibold"
+                                  >
+                                    <Gift className="size-3" /> Berikan ke{" "}
+                                    {targetSelect === "all"
+                                      ? "Semua Party"
+                                      : playerMembers.find(
+                                          (m) => m.userId === targetSelect,
+                                        )?.character?.name ?? "Pemain"}
+                                  </Button>
+                                )}
                                 {editMode && (
                                   <Button
                                     type="button"
@@ -3309,13 +3455,32 @@ export function DmStoryReader({
                   </strong>
                 </span>
               </span>
-              <Button
-                asChild
-                size="xs"
-                className="bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90 shrink-0"
-              >
-                <Link href="/combat">Buka Combat</Link>
-              </Button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {playerMembers.length > 0 && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={isSendingCheck}
+                    onClick={handleSendInitiativeCheck}
+                    className="border-gold/50 bg-obsidian text-gold-bright hover:bg-gold hover:text-abyss font-semibold"
+                  >
+                    {isSendingCheck && sendingActionId === "__initiative__" ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : (
+                      <Dices className="size-3" />
+                    )}
+                    Cek Initiative Party
+                  </Button>
+                )}
+                <Button
+                  asChild
+                  size="xs"
+                  className="bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90 shrink-0"
+                >
+                  <Link href="/combat">Buka Combat</Link>
+                </Button>
+              </div>
             </div>
           )}
 
@@ -3680,6 +3845,30 @@ export function DmStoryReader({
                         ))}
                       </div>
                     </div>
+                    <div className="pt-1 border-t border-border/60">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={isSendingCheck || playerMembers.length === 0}
+                        onClick={handleSendInitiativeCheck}
+                        className="w-full border-crimson-rpg/50 bg-crimson-rpg/15 text-parchment hover:bg-crimson-rpg hover:text-parchment font-semibold"
+                      >
+                        {isSendingCheck && sendingActionId === "__initiative__" ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <Swords className="size-3.5 text-gold-bright" />
+                        )}
+                        Kirim Cek Initiative (DEX) ke{" "}
+                        {targetSelect === "all"
+                          ? `Semua Party (${playerMembers.length})`
+                          : playerMembers.find((m) => m.userId === targetSelect)
+                              ?.character?.name ??
+                            playerMembers.find((m) => m.userId === targetSelect)
+                              ?.displayName ??
+                            "Pemain"}
+                      </Button>
+                    </div>
                   </div>
 
                   {generalDrawerActions.length > 0 && (
@@ -3703,6 +3892,120 @@ export function DmStoryReader({
                       )}
                     </div>
                   )}
+
+                  {/* DM Quick NPC Item Gift -> Direct to Character Inventory + Live Player Pop-Up */}
+                  {(() => {
+                    const giftPresets = buildNpcGiftPresets(
+                      drawerTrigger,
+                      sceneVisuals.inlineItems,
+                      readerLocale,
+                    );
+                    const selectedTargetMember =
+                      targetSelect === "all"
+                        ? null
+                        : playerMembers.find((m) => m.userId === targetSelect) ?? null;
+                    const targetLabel =
+                      targetSelect === "all"
+                        ? `Semua Party (${playerMembers.length})`
+                        : selectedTargetMember?.character?.name ??
+                          selectedTargetMember?.displayName ??
+                          "Pemain";
+
+                    return (
+                      <div className="rounded-md border border-emerald-rpg/45 bg-gradient-to-br from-[#10231b] via-abyss/90 to-obsidian p-3 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                            <Gift className="size-3.5 text-gold-bright" />
+                            Hadiah Item dari{" "}
+                            {pickLocalized(drawerTrigger.phrase, readerLocale)}
+                          </span>
+                          <Badge className="bg-emerald-rpg/20 text-emerald-soft border border-emerald-rpg/40 text-[9px]">
+                            Langsung ke Inventory
+                          </Badge>
+                        </div>
+
+                        {/* Contextual 1-click item presets */}
+                        <div className="flex flex-wrap gap-1.5">
+                          {giftPresets.map((preset) => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => {
+                                setGiftItemName(preset.name);
+                                setGiftItemQty(preset.quantity);
+                                setGiftItemCategory(preset.category);
+                                setGiftItemRarity(preset.rarity);
+                                setGiftItemWeight(preset.weight);
+                                setGiftItemDesc(preset.description);
+                              }}
+                              className={cn(
+                                "rounded border px-2 py-0.5 text-[10.5px] transition-colors",
+                                giftItemName.trim().toLowerCase() ===
+                                  preset.name.trim().toLowerCase()
+                                  ? "border-gold bg-gold/20 text-gold-bright font-semibold"
+                                  : "border-border bg-obsidian/80 text-ink-secondary hover:border-gold/40 hover:text-parchment",
+                              )}
+                            >
+                              + {preset.name}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="grid grid-cols-12 gap-2">
+                          <div className="col-span-8">
+                            <Input
+                              value={giftItemName}
+                              onChange={(e) => setGiftItemName(e.target.value)}
+                              placeholder="Nama item (mis. Obor Minyak, Kunci Gudang)"
+                              className="h-8 bg-obsidian border-border text-xs"
+                            />
+                          </div>
+                          <div className="col-span-4">
+                            <Input
+                              type="number"
+                              min={1}
+                              max={99}
+                              value={giftItemQty}
+                              onChange={(e) =>
+                                setGiftItemQty(
+                                  Math.max(1, Math.min(99, Number(e.target.value) || 1)),
+                                )
+                              }
+                              aria-label="Jumlah item"
+                              className="h-8 bg-obsidian border-border font-mono text-xs text-center"
+                            />
+                          </div>
+                        </div>
+
+                        <Input
+                          value={giftItemDesc}
+                          onChange={(e) => setGiftItemDesc(e.target.value)}
+                          placeholder="Catatan singkat kegunaan item (opsional)"
+                          className="h-8 bg-obsidian border-border text-xs"
+                        />
+
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={
+                            isGrantingItem ||
+                            playerMembers.length === 0 ||
+                            !giftItemName.trim()
+                          }
+                          onClick={() => handleGrantNpcItem()}
+                          className="w-full bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90 font-semibold text-xs"
+                        >
+                          {isGrantingItem ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Gift className="size-3.5" />
+                          )}
+                          Berikan {giftItemQty}× {giftItemName.trim() || "Item"} ke{" "}
+                          {targetLabel}
+                        </Button>
+                      </div>
+                    );
+                  })()}
 
                   {skillCheckRequests.length > 0 && (
                     <div className="pt-2 border-t border-border">

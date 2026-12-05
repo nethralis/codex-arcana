@@ -48,6 +48,10 @@ import {
 import {
   DND_CONDITIONS,
   applyHpDelta,
+  buildEquippedArmorInputs,
+  calculateArmorClass,
+  calculateMaxHp,
+  calculatePerLevelHpBonus,
   calculateWeaponAttack,
   computeLevelUpPreview,
   initiativeModifier,
@@ -136,6 +140,64 @@ export function CharacterSheetClient({
       ? hpOverride.temp
       : character.hit_points_temp;
 
+  // 0ms Optimistic overrides for Inventory (AC + Attacks), Abilities, Skills, Conditions & Death Saves
+  const invPropSig = inventory
+    .map((i) => `${i.id}:${i.equipped ? 1 : 0}:${i.quantity}`)
+    .join("|");
+  const [invOverride, setInvOverride] = useState<{
+    propSig: string;
+    items: typeof inventory;
+  } | null>(null);
+  const liveInventory = useMemo(
+    () =>
+      invOverride && invOverride.propSig === invPropSig
+        ? invOverride.items
+        : inventory,
+    [invOverride, invPropSig, inventory],
+  );
+
+  const abilPropSig = `${abilities.str}:${abilities.dex}:${abilities.con}:${abilities.int}:${abilities.wis}:${abilities.cha}`;
+  const [abilOverride, setAbilOverride] = useState<{
+    propSig: string;
+    scores: AbilityScores;
+  } | null>(null);
+  const liveAbilities = useMemo(
+    () =>
+      abilOverride && abilOverride.propSig === abilPropSig
+        ? { ...abilities, ...abilOverride.scores }
+        : abilities,
+    [abilOverride, abilPropSig, abilities],
+  );
+
+  const skillPropSig = skills
+    .map((s) => `${s.skill_key}:${s.proficiency}`)
+    .sort()
+    .join("|");
+  const [skillOverride, setSkillOverride] = useState<{
+    propSig: string;
+    map: Map<string, SkillProficiencyLevel>;
+  } | null>(null);
+
+  const condPropSig = `${character.active_conditions.join(",")}|${character.death_save_successes}:${character.death_save_failures}`;
+  const [condOverride, setCondOverride] = useState<{
+    propSig: string;
+    conditions: string[];
+    deathSuccesses: number;
+    deathFailures: number;
+  } | null>(null);
+  const liveConditions =
+    condOverride && condOverride.propSig === condPropSig
+      ? condOverride.conditions
+      : character.active_conditions;
+  const liveDeathSuccesses =
+    condOverride && condOverride.propSig === condPropSig
+      ? condOverride.deathSuccesses
+      : character.death_save_successes;
+  const liveDeathFailures =
+    condOverride && condOverride.propSig === condPropSig
+      ? condOverride.deathFailures
+      : character.death_save_failures;
+
   // Live 2-way Realtime sync: apply HP payload directly at 0ms, debounce structural refreshes
   useCampaignRealtime({
     campaignId: character.campaign_id,
@@ -160,10 +222,10 @@ export function CharacterSheetClient({
         return;
       }
       if (source === "pg:characters") {
-        scheduleGlobalRouterRefresh(() => router.refresh(), 2200);
+        scheduleGlobalRouterRefresh(() => router.refresh(), 3000);
         return;
       }
-      scheduleGlobalRouterRefresh(() => router.refresh(), 1500);
+      scheduleGlobalRouterRefresh(() => router.refresh());
     },
   });
 
@@ -195,16 +257,39 @@ export function CharacterSheetClient({
     cha: abilities.cha,
   });
 
-  const skillMap = useMemo(
-    () => new Map(skills.map((s) => [s.skill_key, s.proficiency])),
-    [skills],
-  );
+  const skillMap = useMemo(() => {
+    if (skillOverride && skillOverride.propSig === skillPropSig) {
+      return skillOverride.map;
+    }
+    return new Map(
+      skills.map((s) => [s.skill_key, s.proficiency as SkillProficiencyLevel]),
+    );
+  }, [skillOverride, skillPropSig, skills]);
 
   const percProf = (skillMap.get("perception") ?? "none") as SkillProficiencyLevel;
-  const passPerc = passivePerception(abilities.wis, character.level, percProf);
-  const initMod = initiativeModifier(abilities.dex);
+  const passPerc = passivePerception(liveAbilities.wis, character.level, percProf);
+  const initMod = initiativeModifier(liveAbilities.dex);
   const profBonus = proficiencyBonus(character.level);
   const nextXp = xpForNextLevel(character.level, rulesetId);
+
+  // Authoritative live AC computed from equipped armor, shield, magic AC items & class unarmored defense
+  const liveArmorClass = useMemo(
+    () =>
+      calculateArmorClass(
+        liveAbilities,
+        buildEquippedArmorInputs(liveInventory),
+        character.class_slug,
+      ),
+    [liveAbilities, liveInventory, character.class_slug],
+  );
+
+  const normalizedSavingThrowProfs = useMemo(
+    () =>
+      new Set(
+        (character.saving_throw_proficiencies ?? []).map((s) => s.toLowerCase()),
+      ),
+    [character.saving_throw_proficiencies],
+  );
 
   const levelUpPreview = useMemo(
     () =>
@@ -212,23 +297,27 @@ export function CharacterSheetClient({
         level: character.level,
         experiencePoints: character.experience_points,
         hitDie: character.hit_die,
-        hitPointsCurrent: character.hit_points_current,
-        hitPointsMax: character.hit_points_max,
-        conScore: abilities.con,
+        hitPointsCurrent: liveHpCurrent,
+        hitPointsMax: liveHpMax,
+        conScore: liveAbilities.con,
         spellcasterProgression:
           character.spellcaster_progression as SpellcasterProgression,
         currentSpellSlots: character.spell_slots,
         rulesetId,
+        speciesSlug: character.species_slug,
+        subclassSlug: character.subclass_slug,
       }),
     [
       character.level,
       character.experience_points,
       character.hit_die,
-      character.hit_points_current,
-      character.hit_points_max,
-      abilities.con,
+      liveHpCurrent,
+      liveHpMax,
+      liveAbilities.con,
       character.spellcaster_progression,
       character.spell_slots,
+      character.species_slug,
+      character.subclass_slug,
       rulesetId,
     ],
   );
@@ -254,7 +343,7 @@ export function CharacterSheetClient({
         `🎉 Selamat! ${res.data.characterName} naik ke Level ${res.data.newLevel} (+${res.data.hpGain} HP Max → ${res.data.newMaxHp} HP)!`,
         { duration: 5000 },
       );
-      router.refresh();
+      scheduleGlobalRouterRefresh(() => router.refresh());
     });
   }
 
@@ -265,7 +354,7 @@ export function CharacterSheetClient({
 
   // Compute Attacks from equipped weapons + unarmed strike
   const computedAttacks = useMemo(() => {
-    const equippedWeapons = inventory
+    const equippedWeapons = liveInventory
       .filter((item) => item.equipped && item.damage_dice)
       .map((item) =>
         calculateWeaponAttack(
@@ -277,7 +366,7 @@ export function CharacterSheetClient({
             ranged: item.weapon_ranged,
             magicBonus: item.magic_bonus,
           },
-          abilities,
+          liveAbilities,
           character.level,
         ),
       );
@@ -289,12 +378,12 @@ export function CharacterSheetClient({
         damageType: "bludgeoning",
         finesse: character.class_slug === "monk",
       },
-      abilities,
+      liveAbilities,
       character.level,
     );
 
     return [...equippedWeapons, unarmed];
-  }, [inventory, abilities, character.level, character.class_slug]);
+  }, [liveInventory, liveAbilities, character.level, character.class_slug]);
 
   function rollCheck(mod: number) {
     openDiceDrawer(mod >= 0 ? `1d20+${mod}` : `1d20${mod}`);
@@ -351,13 +440,20 @@ export function CharacterSheetClient({
   }
 
   function handleLongRest() {
+    setHpOverride({
+      propSig: hpPropSig,
+      current: liveHpMax,
+      max: liveHpMax,
+      temp: 0,
+    });
     startTransition(async () => {
       const res = await longRestCharacterAction(character.id);
       if (res.ok) {
         toast.success("Long Rest complete — HP and Spell Slots restored");
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
         toast.error(res.error ?? "Long Rest failed");
+        scheduleGlobalRouterRefresh(() => router.refresh());
       }
     });
   }
@@ -371,46 +467,67 @@ export function CharacterSheetClient({
         : current === "proficient"
           ? "expertise"
           : "none";
+    const nextMap = new Map(skillMap);
+    if (next === "none") nextMap.delete(skillKey);
+    else nextMap.set(skillKey, next);
+    setSkillOverride({ propSig: skillPropSig, map: nextMap });
     startTransition(async () => {
       const res = await setCharacterSkillProficiencyAction(
         character.id,
         skillKey,
         next,
       );
-      if (!res.ok) toast.error(res.error ?? "Could not update skill");
-      else router.refresh();
+      if (!res.ok) {
+        toast.error(res.error ?? "Could not update skill");
+        setSkillOverride(null);
+      }
     });
   }
 
   function toggleCondition(cond: string) {
     if (!isOwner) return;
-    const active = character.active_conditions;
-    const next = active.includes(cond)
-      ? active.filter((c) => c !== cond)
-      : [...active, cond];
+    const next = liveConditions.includes(cond)
+      ? liveConditions.filter((c) => c !== cond)
+      : [...liveConditions, cond];
+    setCondOverride({
+      propSig: condPropSig,
+      conditions: next,
+      deathSuccesses: liveDeathSuccesses,
+      deathFailures: liveDeathFailures,
+    });
     startTransition(async () => {
       const res = await updateConditionsAndDeathSavesAction(character.id, {
         conditions: next,
-        deathSaveSuccesses: character.death_save_successes,
-        deathSaveFailures: character.death_save_failures,
+        deathSaveSuccesses: liveDeathSuccesses,
+        deathSaveFailures: liveDeathFailures,
       });
-      if (!res.ok) toast.error(res.error ?? "Failed to update condition");
-      else router.refresh();
+      if (!res.ok) {
+        toast.error(res.error ?? "Failed to update condition");
+        setCondOverride(null);
+      }
     });
   }
 
   function updateDeathSave(kind: "success" | "failure", count: number) {
     if (!isOwner) return;
+    const nextSucc = kind === "success" ? count : liveDeathSuccesses;
+    const nextFail = kind === "failure" ? count : liveDeathFailures;
+    setCondOverride({
+      propSig: condPropSig,
+      conditions: liveConditions,
+      deathSuccesses: nextSucc,
+      deathFailures: nextFail,
+    });
     startTransition(async () => {
       const res = await updateConditionsAndDeathSavesAction(character.id, {
-        conditions: character.active_conditions,
-        deathSaveSuccesses:
-          kind === "success" ? count : character.death_save_successes,
-        deathSaveFailures:
-          kind === "failure" ? count : character.death_save_failures,
+        conditions: liveConditions,
+        deathSaveSuccesses: nextSucc,
+        deathSaveFailures: nextFail,
       });
-      if (!res.ok) toast.error(res.error ?? "Failed to update death saves");
-      else router.refresh();
+      if (!res.ok) {
+        toast.error(res.error ?? "Failed to update death saves");
+        setCondOverride(null);
+      }
     });
   }
 
@@ -425,7 +542,7 @@ export function CharacterSheetClient({
       if (res.ok) {
         toast.success("Level & XP updated");
         setEditLevelOpen(false);
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
         toast.error(res.error ?? "Update failed");
       }
@@ -434,17 +551,43 @@ export function CharacterSheetClient({
 
   function handleSaveAbilities(e: React.FormEvent) {
     e.preventDefault();
+    const perLevelBonus = calculatePerLevelHpBonus(
+      character.species_slug,
+      character.subclass_slug,
+      character.level,
+    );
+    const nextMaxHp = calculateMaxHp(
+      character.hit_die,
+      character.level,
+      draftAbilities.con,
+      perLevelBonus,
+    );
+    const hpDiff = nextMaxHp - liveHpMax;
+    const nextCurrentHp =
+      liveHpCurrent <= 0
+        ? 0
+        : Math.max(1, Math.min(nextMaxHp, liveHpCurrent + hpDiff));
+
+    setAbilOverride({ propSig: abilPropSig, scores: { ...draftAbilities } });
+    setHpOverride({
+      propSig: hpPropSig,
+      current: nextCurrentHp,
+      max: nextMaxHp,
+      temp: liveHpTemp,
+    });
+
     startTransition(async () => {
       const res = await updateCharacterAbilitiesAction(
         character.id,
         draftAbilities,
       );
       if (res.ok) {
-        toast.success("Ability scores updated");
+        toast.success("Ability scores, AC & HP Max updated");
         setEditAbilitiesOpen(false);
-        router.refresh();
       } else {
         toast.error(res.error ?? "Update failed");
+        setAbilOverride(null);
+        setHpOverride(null);
       }
     });
   }
@@ -478,24 +621,24 @@ export function CharacterSheetClient({
         genderPresentation: character.gender_presentation,
         portraitPath: character.portrait_path,
         appearanceConfig: character.appearance_config,
-        armorClass: character.armor_class,
-        hpCurrent: character.hit_points_current,
-        hpMax: character.hit_points_max,
+        armorClass: liveArmorClass,
+        hpCurrent: liveHpCurrent,
+        hpMax: liveHpMax,
         speed: character.speed,
-        abilities,
+        abilities: liveAbilities,
         proficientSkills: ruleset.skills
           .filter((sk) => (skillMap.get(sk.key) ?? "none") !== "none")
           .map((sk) => {
             const prof = (skillMap.get(sk.key) ?? "none") as SkillProficiencyLevel;
             const mod = skillModifier(
-              abilities[sk.ability],
+              liveAbilities[sk.ability],
               character.level,
               prof,
             );
             return `${sk.name} (${formatModifier(mod)})`;
           }),
         languages: character.languages,
-        equipmentNames: inventory.map((i) =>
+        equipmentNames: liveInventory.map((i) =>
           i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name,
         ),
         spellNames: spells.map((sp) => sp.spell.name),
@@ -753,7 +896,7 @@ export function CharacterSheetClient({
                 />
               </div>
               <p className="font-mono text-xl font-bold text-gold-bright inline-flex items-center gap-1">
-                <Shield className="size-4 text-gold" /> {character.armor_class}
+                <Shield className="size-4 text-gold" /> {liveArmorClass}
               </p>
             </div>
 
@@ -897,12 +1040,12 @@ export function CharacterSheetClient({
                       onClick={() =>
                         updateDeathSave(
                           "success",
-                          character.death_save_successes === n ? n - 1 : n,
+                          liveDeathSuccesses === n ? n - 1 : n,
                         )
                       }
                       className={cn(
                         "size-3.5 rounded-full border",
-                        n <= character.death_save_successes
+                        n <= liveDeathSuccesses
                           ? "border-emerald-soft bg-emerald-soft"
                           : "border-border bg-surface",
                       )}
@@ -919,12 +1062,12 @@ export function CharacterSheetClient({
                       onClick={() =>
                         updateDeathSave(
                           "failure",
-                          character.death_save_failures === n ? n - 1 : n,
+                          liveDeathFailures === n ? n - 1 : n,
                         )
                       }
                       className={cn(
                         "size-3.5 rounded-full border",
-                        n <= character.death_save_failures
+                        n <= liveDeathFailures
                           ? "border-crimson-soft bg-crimson-soft"
                           : "border-border bg-surface",
                       )}
@@ -936,7 +1079,7 @@ export function CharacterSheetClient({
 
             <div className="flex flex-wrap gap-1">
               {DND_CONDITIONS.slice(0, 10).map((cond) => {
-                const active = character.active_conditions.includes(cond);
+                const active = liveConditions.includes(cond);
                 return (
                   <button
                     key={cond}
@@ -982,7 +1125,7 @@ export function CharacterSheetClient({
 
             <div className="grid grid-cols-3 gap-2">
               {ABILITIES.map((ab) => {
-                const score = abilities[ab];
+                const score = liveAbilities[ab];
                 const mod = abilityModifier(score);
                 return (
                   <button
@@ -1012,10 +1155,9 @@ export function CharacterSheetClient({
             </h2>
             <div className="grid grid-cols-2 gap-1.5">
               {ABILITIES.map((ab) => {
-                const isProf =
-                  character.saving_throw_proficiencies.includes(ab);
+                const isProf = normalizedSavingThrowProfs.has(ab);
                 const mod = savingThrowModifier(
-                  abilities[ab],
+                  liveAbilities[ab],
                   character.level,
                   isProf,
                 );
@@ -1057,7 +1199,7 @@ export function CharacterSheetClient({
                 const prof = (skillMap.get(sk.key) ??
                   "none") as SkillProficiencyLevel;
                 const mod = skillModifier(
-                  abilities[sk.ability],
+                  liveAbilities[sk.ability],
                   character.level,
                   prof,
                 );
@@ -1174,9 +1316,12 @@ export function CharacterSheetClient({
               <InventoryTab
                 character={character}
                 isOwner={isOwner}
-                strengthScore={abilities.str}
-                inventory={inventory}
+                strengthScore={liveAbilities.str}
+                inventory={liveInventory}
                 compendiumItems={sheet.compendiumItems}
+                onInventoryChange={(nextItems) =>
+                  setInvOverride({ propSig: invPropSig, items: nextItems })
+                }
               />
             </TabsContent>
 
@@ -1185,7 +1330,7 @@ export function CharacterSheetClient({
               <SpellbookTab
                 character={character}
                 isOwner={isOwner}
-                abilities={abilities}
+                abilities={liveAbilities}
                 characterSpells={spells}
                 compendiumSpells={sheet.compendiumSpells}
               />

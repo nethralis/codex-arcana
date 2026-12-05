@@ -1,6 +1,9 @@
 import "server-only";
 import { notFound, redirect } from "next/navigation";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  createServerSupabaseClient,
+  getCachedServerUser,
+} from "@/lib/supabase/server";
 import {
   getCachedSrdBackgrounds,
   getCachedSrdClasses,
@@ -82,10 +85,10 @@ export interface FullCharacterSheetData {
 export async function getFullCharacterSheetData(
   characterId: string,
 ): Promise<FullCharacterSheetData> {
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const [supabase, user] = await Promise.all([
+    createServerSupabaseClient(),
+    getCachedServerUser(),
+  ]);
   if (!user) redirect("/login");
 
   const { data: character } = await supabase
@@ -206,10 +209,10 @@ export interface SpellbookPageData {
 }
 
 export async function getSpellbookPageData(): Promise<SpellbookPageData> {
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const [supabase, user] = await Promise.all([
+    createServerSupabaseClient(),
+    getCachedServerUser(),
+  ]);
   if (!user) redirect("/login");
 
   const [spells, favsRes, charsRes] = await Promise.all([

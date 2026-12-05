@@ -45,6 +45,7 @@ import { SkillCheckLiveBanner } from "@/components/skill-checks/skill-check-live
 import { LiveHandoutOverlay } from "@/components/handouts/live-handout-overlay";
 import { PlayerCharacterHud } from "@/components/shell/player-character-hud";
 import { PlayerActionHub } from "@/components/shell/player-action-hub";
+import { ItemGiftPopup } from "@/components/shell/item-gift-popup";
 import { SoftRefreshButton } from "@/components/shell/soft-refresh-button";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -881,6 +882,12 @@ export function AppShell({
         </div>
       )}
       <CenterDiceOverlay />
+      {data.activeCampaign && (
+        <ItemGiftPopup
+          campaignId={data.activeCampaign.id}
+          currentUserId={data.userId}
+        />
+      )}
     </div>
     </ActiveRoleProvider>
   );

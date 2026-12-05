@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
@@ -55,6 +56,19 @@ export async function createServerSupabaseClient() {
     },
   });
 }
+
+/**
+ * Request-memoized authenticated user lookup (`React.cache`).
+ * Ensures `supabase.auth.getUser()` is executed at most ONCE per SSR request
+ * even when layout.tsx and multiple page/data loaders inspect the caller.
+ */
+export const getCachedServerUser = cache(async () => {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  return user;
+});
 
 /**
  * Privileged server-only Supabase client with a 10s query timeout.

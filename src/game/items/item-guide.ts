@@ -604,6 +604,110 @@ const ITEM_GUIDE_CATALOG: GuidePattern[] = [
     },
   },
   {
+    keywords: ["arrow", "anak panah", "bolt", "baut panah"],
+    guide: {
+      purpose: {
+        id: "Amunisi utama untuk serangan jarak jauh menggunakan Busur (Shortbow/Longbow) atau Crossbow.",
+        en: "Primary ammunition fired from Bows (Shortbow/Longbow) or Crossbows during ranged attacks.",
+      },
+      rule: {
+        id: "Setiap tembakan memakai 1 amunisi; setelah pertarungan berakhir kamu dapat memungut kembali setengahnya.",
+        en: "Each shot consumes 1 piece; after combat you can recover half of your expended ammunition.",
+      },
+    },
+  },
+  {
+    keywords: ["lute", "alat musik", "instrument", "kecapi", "seruling", "harp"],
+    guide: {
+      purpose: {
+        id: "Alat musik untuk aksi Performance di kedai/kota sekaligus berfungsi sebagai Spellcasting Focus bagi Bard.",
+        en: "Musical instrument for Performance checks and serves as a Bard's Spellcasting Focus.",
+      },
+      rule: {
+        id: "Menggantikan komponen Material gratis mantra Bard; tambah Proficiency jika mahir alat musik ini.",
+        en: "Replaces free Material components for Bard spells; add Proficiency Bonus if proficient.",
+      },
+    },
+  },
+  {
+    keywords: ["herbalism", "kit herbal", "alkimia"],
+    guide: {
+      purpose: {
+        id: "Digunakan untuk mengenali tanaman obat/racun di alam liar serta meracik Potion of Healing & Antitoxin saat istirahat.",
+        en: "Identify medicinal or toxic plants in the wild and brew Potions of Healing or Antitoxin during downtime.",
+      },
+      rule: {
+        id: "Wajib dikuasai untuk membuat Potion of Healing secara mandiri.",
+        en: "Proficiency enables crafting Potions of Healing and Antitoxin.",
+      },
+    },
+  },
+  {
+    keywords: ["cloak of protection", "jubah pelindung"],
+    guide: {
+      purpose: {
+        id: "Jubah sihir pelindung yang meningkatkan pertahanan (AC) dan seluruh Saving Throw pemakainya.",
+        en: "Enchanted cloak that bolsters both Armor Class and all Saving Throws while worn.",
+      },
+      rule: {
+        id: "+1 AC dan +1 ke semua Saving Throw saat di-equip (butuh Attunement).",
+        en: "+1 to AC and all Saving Throws while equipped (requires Attunement).",
+      },
+    },
+  },
+  {
+    keywords: ["bag of holding", "tas dimensi"],
+    guide: {
+      purpose: {
+        id: "Tas sihir berruang dimensi luas untuk menyimpan ratusan pound harta karun & perlengkapan tanpa membebani karakter.",
+        en: "Extradimensional satchel storing hundreds of pounds of loot and gear without slowing you down.",
+      },
+      rule: {
+        id: "Muat hingga 500 lb (64 kaki kubik) sementara berat luarnya selalu tetap 5 lb.",
+        en: "Holds up to 500 lb (64 cubic feet) while always weighing a flat 5 lb.",
+      },
+    },
+  },
+  {
+    keywords: ["kunci", "key"],
+    guide: {
+      purpose: {
+        id: "Kunci cerita atau hadiah NPC untuk membuka pintu terkunci, gudang, peti rahasia, atau gerbang makam tanpa perlu membobol gembok.",
+        en: "Story or NPC-gifted key that unlocks specific doors, vaults, chests, or crypt gates without lockpicking.",
+      },
+      rule: {
+        id: "Item kunci petualangan — simpan baik-baik dan sebutkan ke DM saat menemukan gembok yang cocok.",
+        en: "Key adventure item — mention it to the DM whenever you encounter a matching lock.",
+      },
+    },
+  },
+  {
+    keywords: ["lencana", "badge", "emblem", "medali", "signet"],
+    guide: {
+      purpose: {
+        id: "Tanda pengenal resmi atau bukti kepercayaan dari NPC/faksi untuk masuk area terbatas atau membuka dialog khusus.",
+        en: "Official insignia or token of trust from an NPC/faction granting passage or social leverage.",
+      },
+      rule: {
+        id: "Tunjukkan kepada penjaga atau NPC terkait untuk mempermudah cek Persuasion / akses wilayah.",
+        en: "Present to guards or faction contacts to aid Persuasion checks or gain access.",
+      },
+    },
+  },
+  {
+    keywords: ["surat", "letter", "gulungan", "scroll", "jurnal", "journal", "peta", "map"],
+    guide: {
+      purpose: {
+        id: "Dokumen petunjuk, pesan rahasia, atau peta lokasi penting yang memandu langkah party di petualangan.",
+        en: "Clue document, secret dispatch, or map guiding the party's next move in the adventure.",
+      },
+      rule: {
+        id: "Periksa catatan atau tanyakan ke DM bila ada simbol, kode, atau lokasi tersembunyi di dalamnya.",
+        en: "Inspect carefully or ask the DM about hidden clues, ciphers, or landmarks.",
+      },
+    },
+  },
+  {
     keywords: ["pack", "paket petualang"],
     guide: {
       purpose: {

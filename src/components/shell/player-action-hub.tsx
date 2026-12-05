@@ -2,7 +2,6 @@
 
 import { useCallback, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   ChevronDown,
   ChevronRight,
@@ -98,7 +97,6 @@ export function PlayerActionHub({
   initialCharacter,
   initialExtras,
 }: PlayerActionHubProps) {
-  const router = useRouter();
   const requestOpenHandout = usePlayerHubStore((s) => s.requestOpenHandout);
 
   const [hubOpen, setHubOpen] = useState(false);
@@ -374,7 +372,6 @@ export function PlayerActionHub({
       });
 
       await fetchLive();
-      router.refresh();
     });
   }
 

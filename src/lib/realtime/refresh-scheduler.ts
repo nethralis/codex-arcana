@@ -1,9 +1,9 @@
 "use client";
 
 export interface GlobalRefreshSchedulerOptions {
-  /** Minimum quiet window before executing router.refresh() (default: 1500ms) */
+  /** Minimum quiet window before executing router.refresh() (default: 2500ms) */
   debounceMs?: number;
-  /** Minimum cooldown between consecutive router.refresh() calls (default: 2500ms) */
+  /** Minimum cooldown between consecutive router.refresh() calls (default: 4000ms) */
   cooldownMs?: number;
   /** Gentle delay when resuming a hidden tab that missed updates (default: 300ms) */
   resumeDelayMs?: number;
@@ -21,8 +21,8 @@ export interface GlobalRefreshScheduler {
   reset: () => void;
 }
 
-export const DEFAULT_GLOBAL_REFRESH_DEBOUNCE_MS = 1500;
-export const DEFAULT_GLOBAL_REFRESH_COOLDOWN_MS = 2500;
+export const DEFAULT_GLOBAL_REFRESH_DEBOUNCE_MS = 2500;
+export const DEFAULT_GLOBAL_REFRESH_COOLDOWN_MS = 4000;
 const DEFAULT_RESUME_DELAY_MS = 300;
 
 function defaultIsDocumentVisible(): boolean {
@@ -33,8 +33,8 @@ function defaultIsDocumentVisible(): boolean {
 /**
  * Tab-wide singleton scheduler for Next.js `router.refresh()`.
  * Prevents Vercel serverless overload & Supabase connection exhaustion by:
- * 1. Coalescing all concurrent Realtime refresh requests behind a single >=1500ms debounce timer.
- * 2. Enforcing a >=2500ms cooldown between consecutive SSR refreshes.
+ * 1. Coalescing all concurrent Realtime refresh requests behind a single >=2500ms debounce timer.
+ * 2. Enforcing a >=4000ms cooldown between consecutive SSR refreshes.
  * 3. Pausing all background refreshes while `document.hidden` (`needsRefresh = true`),
  *    then flushing exactly 1 refresh when the user returns to the tab.
  */
@@ -42,10 +42,11 @@ export function createGlobalRefreshScheduler(
   opts: GlobalRefreshSchedulerOptions = {},
 ): GlobalRefreshScheduler {
   const defaultDebounceMs = Math.max(
-    1500,
+    DEFAULT_GLOBAL_REFRESH_DEBOUNCE_MS,
     opts.debounceMs ?? DEFAULT_GLOBAL_REFRESH_DEBOUNCE_MS,
   );
   const cooldownMs = Math.max(
+    DEFAULT_GLOBAL_REFRESH_COOLDOWN_MS,
     defaultDebounceMs,
     opts.cooldownMs ?? DEFAULT_GLOBAL_REFRESH_COOLDOWN_MS,
   );

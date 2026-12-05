@@ -13,6 +13,7 @@ import type {
 } from "@/types/database";
 import { getPublicSupabaseEnv } from "@/lib/env";
 import { SERVER_QUERY_TIMEOUT_MS } from "@/lib/supabase/server";
+import { assertNonEmptySrdRows } from "./srd-cache-guard";
 
 const SRD_REVALIDATE_SECONDS = 3600; // 1 hour cache for static SRD D&D reference tables
 
@@ -40,24 +41,6 @@ function createSrdReadClient() {
       autoRefreshToken: false,
     },
   });
-}
-
-/**
- * Throws when a Supabase query errors or returns an empty array so Next.js `unstable_cache`
- * NEVER poisons the 1-hour cache with empty or failed results.
- */
-function assertNonEmptySrdRows<T>(
-  label: string,
-  data: T[] | null,
-  error: { message: string } | null,
-): T[] {
-  if (error) {
-    throw new Error(`[SRD cache:${label}] ${error.message}`);
-  }
-  if (!data || data.length === 0) {
-    throw new Error(`[SRD cache:${label}] Empty result set (skipping cache)`);
-  }
-  return data;
 }
 
 const _cachedSrdSpecies = unstable_cache(

@@ -13,9 +13,12 @@ import {
 } from "@/game/adventures/custom-story";
 import { getShopById, type VillageShopCatalog } from "@/game/adventures/shops";
 import { extractLoadedPackIdFromNotes } from "@/game/adventures/story-parser";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  createAdminSupabaseClient,
+  createServerSupabaseClient,
+} from "@/lib/supabase/server";
 import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
-import type { Json } from "@/types/database";
+import type { ItemCategory, ItemRarity, Json } from "@/types/database";
 
 export interface StoryActionResult<T = undefined> {
   ok: boolean;
@@ -139,8 +142,6 @@ export async function saveCampaignStoryAction(input: {
       .eq("id", input.campaignId);
   }
 
-  revalidatePath(`/campaigns/${input.campaignId}`);
-  revalidatePath("/world");
   return { ok: true };
 }
 
@@ -789,11 +790,6 @@ export async function applyPartyRestAction(
         : `DM mengaktifkan Short Rest untuk ${restedCount} karakter${restedNames ? ` (${restedNames})` : ""}.${deadSuffix}`,
   });
 
-  revalidatePath(`/campaigns/${campaignId}`);
-  revalidatePath("/party");
-  revalidatePath("/characters");
-  revalidatePath("/dashboard");
-
   await broadcastCampaignEventServer(campaignId, "rest", restType, {
     restType: raw.rest_type ?? restType,
     restedCount,
@@ -801,7 +797,6 @@ export async function applyPartyRestAction(
   });
   await broadcastCampaignEventServer(campaignId, "character", "party_rest");
   await broadcastCampaignEventServer(campaignId, "combat", "party_rest");
-  revalidatePath("/combat");
 
   return {
     ok: true,
@@ -913,8 +908,6 @@ export async function toggleCampaignShopAction(input: {
     { shopOpen: parsed.data.isOpen },
   );
 
-  revalidatePath(`/campaigns/${parsed.data.campaignId}`);
-  revalidatePath("/party");
   return { ok: true, data: { shopOpen: parsed.data.isOpen } };
 }
 
@@ -1049,10 +1042,6 @@ export async function purchaseShopItemAction(
 
   await broadcastCampaignEventServer(campaignId, "character", "shop_purchase");
 
-  revalidatePath(`/campaigns/${campaignId}`);
-  revalidatePath(`/characters/${characterId}`);
-  revalidatePath("/party");
-
   return {
     ok: true,
     data: {
@@ -1064,6 +1053,256 @@ export async function purchaseShopItemAction(
       gp: raw.gp ?? 0,
       sp: raw.sp ?? 0,
       cp: raw.cp ?? 0,
+    },
+  };
+}
+
+const grantNpcItemSchema = z.object({
+  campaignId: z.string().uuid(),
+  targetMode: z.enum(["single", "all"]),
+  targetUserId: z.string().uuid().optional(),
+  itemName: z.string().trim().min(1, "Masukkan nama item").max(120),
+  quantity: z.number().int().min(1).max(99).default(1),
+  category: z
+    .enum([
+      "weapon",
+      "armor",
+      "shield",
+      "gear",
+      "tool",
+      "consumable",
+      "magic",
+      "treasure",
+      "custom",
+    ])
+    .default("gear"),
+  rarity: z
+    .enum([
+      "common",
+      "uncommon",
+      "rare",
+      "very_rare",
+      "legendary",
+      "artifact",
+    ])
+    .default("common"),
+  weight: z.number().min(0).max(500).default(1),
+  description: z.string().trim().max(1000).optional().default(""),
+  giverName: z.string().trim().min(1).max(120).default("Dungeon Master"),
+});
+
+export interface GrantNpcItemResultData {
+  itemName: string;
+  quantity: number;
+  giverName: string;
+  recipients: {
+    userId: string;
+    characterId: string;
+    characterName: string;
+  }[];
+}
+
+/**
+ * DM-only: Grants an NPC/story item directly into the selected player's (or entire party's)
+ * `character_inventory` and broadcasts a live pop-up notification to recipients' screens.
+ */
+export async function grantNpcItemToPlayersAction(
+  input: z.infer<typeof grantNpcItemSchema>,
+): Promise<StoryActionResult<GrantNpcItemResultData>> {
+  const parsed = grantNpcItemSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Data hadiah item tidak valid.",
+    };
+  }
+
+  const d = parsed.data;
+  if (d.targetMode === "single" && !d.targetUserId) {
+    return { ok: false, error: "Pilih pemain tujuan terlebih dahulu." };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
+
+  const { data: membership } = await supabase
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", d.campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership || membership.role !== "dm") {
+    return {
+      ok: false,
+      error: "Hanya Dungeon Master yang dapat memberikan item hadiah ke pemain.",
+    };
+  }
+
+  // Strictly after DM verification, resolve target players & their linked campaign characters
+  const admin = createAdminSupabaseClient();
+  let memberQuery = admin
+    .from("campaign_members")
+    .select("user_id, character_id, role")
+    .eq("campaign_id", d.campaignId);
+
+  if (d.targetMode === "single" && d.targetUserId) {
+    memberQuery = memberQuery.eq("user_id", d.targetUserId);
+  } else {
+    memberQuery = memberQuery.neq("role", "dm");
+  }
+
+  const [membersRes, campCharsRes] = await Promise.all([
+    memberQuery,
+    admin
+      .from("characters")
+      .select("id, owner_id, name")
+      .eq("campaign_id", d.campaignId)
+      .order("updated_at", { ascending: false }),
+  ]);
+
+  const targetMembers = membersRes.data ?? [];
+  if (targetMembers.length === 0) {
+    return {
+      ok: false,
+      error: "Tidak ada pemain di campaign ini yang dapat menerima item.",
+    };
+  }
+
+  const linkedIds = targetMembers
+    .map((m) => m.character_id)
+    .filter((id): id is string => Boolean(id));
+
+  const linkedCharsRes =
+    linkedIds.length > 0
+      ? await admin
+          .from("characters")
+          .select("id, owner_id, name")
+          .in("id", linkedIds)
+      : { data: [] };
+
+  const linkedById = new Map((linkedCharsRes.data ?? []).map((c) => [c.id, c]));
+  const fallbackByOwner = new Map<string, { id: string; name: string }>();
+  for (const c of campCharsRes.data ?? []) {
+    if (!fallbackByOwner.has(c.owner_id)) {
+      fallbackByOwner.set(c.owner_id, { id: c.id, name: c.name });
+    }
+  }
+
+  const recipients: {
+    userId: string;
+    characterId: string;
+    characterName: string;
+  }[] = [];
+
+  for (const m of targetMembers) {
+    const resolvedChar =
+      (m.character_id ? linkedById.get(m.character_id) : null) ??
+      fallbackByOwner.get(m.user_id) ??
+      null;
+    if (resolvedChar) {
+      recipients.push({
+        userId: m.user_id,
+        characterId: resolvedChar.id,
+        characterName: resolvedChar.name,
+      });
+    }
+  }
+
+  if (recipients.length === 0) {
+    return {
+      ok: false,
+      error:
+        "Pemain tujuan belum menautkan karakter ke campaign ini. Minta pemain memilih/membuat karakter terlebih dahulu.",
+    };
+  }
+
+  const stackable =
+    d.category !== "weapon" &&
+    d.category !== "armor" &&
+    d.category !== "shield";
+
+  const recipientCharIds = recipients.map((r) => r.characterId);
+  const { data: existingInv } = await admin
+    .from("character_inventory")
+    .select("id, character_id, name, quantity, equipped")
+    .in("character_id", recipientCharIds);
+
+  const normalizedName = d.itemName.toLowerCase();
+
+  for (const rec of recipients) {
+    const existingRow = stackable
+      ? (existingInv ?? []).find(
+          (row) =>
+            row.character_id === rec.characterId &&
+            !row.equipped &&
+            row.name.trim().toLowerCase() === normalizedName,
+        )
+      : null;
+
+    if (existingRow) {
+      const { error: updErr } = await admin
+        .from("character_inventory")
+        .update({ quantity: Math.min(9999, existingRow.quantity + d.quantity) })
+        .eq("id", existingRow.id);
+      if (updErr) return { ok: false, error: updErr.message };
+    } else {
+      const { error: insErr } = await admin.from("character_inventory").insert({
+        character_id: rec.characterId,
+        item_id: null,
+        name: d.itemName,
+        category: d.category as ItemCategory,
+        rarity: d.rarity as ItemRarity,
+        quantity: d.quantity,
+        weight: d.weight,
+        equipped: false,
+        description:
+          d.description || `Diberikan oleh ${d.giverName} dalam petualangan.`,
+        properties: [`Hadiah: ${d.giverName}`],
+      });
+      if (insErr) return { ok: false, error: insErr.message };
+    }
+  }
+
+  const recipientNames = recipients.map((r) => r.characterName).join(", ");
+  await admin.from("activity_log").insert({
+    campaign_id: d.campaignId,
+    actor_id: user.id,
+    entity_type: "campaign",
+    entity_id: d.campaignId,
+    verb: "npc.item_granted",
+    summary: `${d.giverName} memberikan ${d.quantity}× ${d.itemName} kepada ${recipientNames} — masuk ke Inventory!`.slice(
+      0,
+      300,
+    ),
+    visibility: "party",
+  });
+
+  await broadcastCampaignEventServer(
+    d.campaignId,
+    "character",
+    "item_granted",
+    {
+      giverName: d.giverName,
+      itemName: d.itemName,
+      quantity: d.quantity,
+      category: d.category,
+      rarity: d.rarity,
+      description: d.description,
+      recipients,
+    },
+  );
+
+  return {
+    ok: true,
+    data: {
+      itemName: d.itemName,
+      quantity: d.quantity,
+      giverName: d.giverName,
+      recipients,
     },
   };
 }

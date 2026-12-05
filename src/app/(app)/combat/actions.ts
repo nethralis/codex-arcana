@@ -448,7 +448,6 @@ export async function addPartyToEncounterAction(
     "combat",
     "party_added",
   );
-  revalidatePath("/combat");
 
   return {
     ok: true,
@@ -509,7 +508,6 @@ export async function addMonsterToEncounterAction(
   const { error } = await supabase.from("encounter_combatants").insert(inserts);
   if (error) return { ok: false, error: error.message };
   await broadcastEncounterUpdate(encounterId, "monster_added");
-  revalidatePath("/combat");
   return { ok: true };
 }
 
@@ -552,7 +550,11 @@ export async function addAdHocCombatantAction(input: {
         : null,
   });
   if (error) return { ok: false, error: error.message };
-  revalidatePath("/combat");
+  await broadcastCampaignEventServer(
+    input.campaignId,
+    "combat",
+    "combatant_added",
+  );
   return { ok: true };
 }
 
@@ -575,7 +577,6 @@ export async function updateEncounterMapAction(input: {
     .eq("id", input.encounterId);
   if (error) return { ok: false, error: error.message };
   await broadcastEncounterUpdate(input.encounterId, "map_updated");
-  revalidatePath("/combat");
   return { ok: true };
 }
 
@@ -642,7 +643,6 @@ export async function updateCombatantPositionAction(input: {
     x: clampedX,
     y: clampedY,
   });
-  revalidatePath("/combat");
   return { ok: true };
 }
 
@@ -721,7 +721,6 @@ export async function duplicateCombatantAction(
   }
 
   await broadcastEncounterUpdate(source.encounter_id, "combatant_duplicated");
-  revalidatePath("/combat");
   return { ok: true, data: { id: created.id, name: created.name } };
 }
 
@@ -811,12 +810,21 @@ export async function removeCombatantAction(
   combatantId: string,
 ): Promise<CombatActionResult> {
   const supabase = await createServerSupabaseClient();
-  const { error } = await supabase
+  const { data: removed, error } = await supabase
     .from("encounter_combatants")
     .delete()
-    .eq("id", combatantId);
+    .eq("id", combatantId)
+    .select("campaign_id, encounter_id")
+    .maybeSingle();
   if (error) return { ok: false, error: error.message };
-  revalidatePath("/combat");
+  if (removed?.campaign_id) {
+    await broadcastCampaignEventServer(
+      removed.campaign_id,
+      "combat",
+      "combatant_removed",
+      { combatantId, encounterId: removed.encounter_id },
+    );
+  }
   return { ok: true };
 }
 
@@ -836,7 +844,6 @@ export async function updateEncounterStatusAction(
     .eq("id", encounterId);
   if (error) return { ok: false, error: error.message };
   await broadcastEncounterUpdate(encounterId, "status_changed");
-  revalidatePath("/combat");
   return { ok: true };
 }
 
@@ -858,7 +865,7 @@ export async function rerollMonsterInitiativesAction(
       .eq("id", row.id);
   }
 
-  revalidatePath("/combat");
+  await broadcastEncounterUpdate(encounterId, "initiative_rerolled");
   return { ok: true };
 }
 
@@ -915,6 +922,7 @@ export async function stepEncounterTurnAction(
     .eq("id", encounterId);
   if (error) return { ok: false, error: error.message };
 
+  let resetCombatantId: string | null = null;
   if (direction === "next_round") {
     await supabase
       .from("encounter_combatants")
@@ -928,6 +936,7 @@ export async function stepEncounterTurnAction(
   } else if (direction === "next") {
     const activeComb = nextState.combatants[nextState.activeTurnIndex];
     if (activeComb) {
+      resetCombatantId = activeComb.id;
       await supabase
         .from("encounter_combatants")
         .update({
@@ -940,8 +949,18 @@ export async function stepEncounterTurnAction(
     }
   }
 
-  await broadcastEncounterUpdate(encounterId, `turn_${direction}`);
-  revalidatePath("/combat");
+  await broadcastCampaignEventServer(
+    encRes.data.campaign_id,
+    "combat",
+    `turn_${direction}`,
+    {
+      encounterId,
+      roundNumber: nextState.roundNumber,
+      activeTurnIndex: nextState.activeTurnIndex,
+      resetAllActions: direction === "next_round",
+      resetCombatantId,
+    },
+  );
   return { ok: true };
 }
 
@@ -957,8 +976,6 @@ async function syncPcCombatantToCharacter(
   if (!characterId) return;
   const admin = createAdminSupabaseClient();
   await admin.from("characters").update(fields).eq("id", characterId);
-  revalidatePath(`/characters/${characterId}`);
-  revalidatePath("/party");
 }
 
 export async function applyCombatantHpAction(
@@ -1025,7 +1042,6 @@ export async function applyCombatantHpAction(
     });
   }
 
-  revalidatePath("/combat");
   return {
     ok: true,
     data: {
@@ -1049,7 +1065,9 @@ export async function updateCombatantFieldsAction(
     .from("encounter_combatants")
     .update(patch)
     .eq("id", combatantId)
-    .select("kind, character_id, hp_current, hp_temp, death_save_successes, death_save_failures")
+    .select(
+      "campaign_id, encounter_id, kind, character_id, hp_current, hp_temp, death_save_successes, death_save_failures",
+    )
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
 
@@ -1067,9 +1085,31 @@ export async function updateCombatantFieldsAction(
       death_save_successes: updated.death_save_successes,
       death_save_failures: updated.death_save_failures,
     });
+    await broadcastCampaignEventServer(
+      updated.campaign_id,
+      "character",
+      "hp_updated",
+      {
+        characterId: updated.character_id,
+        hpCurrent: updated.hp_current,
+        hpTemp: updated.hp_temp,
+      },
+    );
   }
 
-  revalidatePath("/combat");
+  if (updated?.campaign_id) {
+    await broadcastCampaignEventServer(
+      updated.campaign_id,
+      "combat",
+      "fields_updated",
+      {
+        combatantId,
+        encounterId: updated.encounter_id,
+        patch,
+      },
+    );
+  }
+
   return { ok: true };
 }
 
@@ -1312,6 +1352,10 @@ export async function resolveAttackAction(
 
   // Strictly after server-side role & active-turn verification, apply authoritative HP update + activity_log
   let targetHpAfter = target.hp_current;
+  let targetHpTempAfter = target.hp_temp;
+  let targetIsConcentrating = target.is_concentrating;
+  let targetDeathSuccesses = target.death_save_successes;
+  let targetDeathFailures = target.death_save_failures;
   let concentrationCheckDc: number | null = null;
   let instantDeath = false;
 
@@ -1322,6 +1366,10 @@ export async function resolveAttackAction(
       { isCriticalHit: resolution.isCrit },
     );
     targetHpAfter = computed.hpCurrent;
+    targetHpTempAfter = computed.hpTemp;
+    targetIsConcentrating = computed.isConcentrating;
+    targetDeathSuccesses = computed.deathSaveSuccesses;
+    targetDeathFailures = computed.deathSaveFailures;
     concentrationCheckDc = computed.concentrationCheckDc;
     instantDeath = computed.instantDeath;
 
@@ -1385,16 +1433,30 @@ export async function resolveAttackAction(
     encounter.campaign_id,
     "combat",
     "attack_resolved",
+    {
+      encounterId: encounter.id,
+      attackerId: attacker.id,
+      targetId: target.id,
+      hpCurrent: targetHpAfter,
+      hpTemp: targetHpTempAfter,
+      isConcentrating: targetIsConcentrating,
+      deathSaveSuccesses: targetDeathSuccesses,
+      deathSaveFailures: targetDeathFailures,
+    },
   );
   if (target.kind === "pc" && target.character_id) {
     await broadcastCampaignEventServer(
       encounter.campaign_id,
       "character",
       "pc_damaged",
+      {
+        characterId: target.character_id,
+        hpCurrent: targetHpAfter,
+        hpTemp: targetHpTempAfter,
+      },
     );
   }
 
-  revalidatePath("/combat");
   return {
     ok: true,
     data: {
@@ -1548,15 +1610,7 @@ export async function distributeCombatRewardsAction(
 
     await broadcastCampaignEventServer(raw.campaign_id, "combat", "rewards");
     await broadcastCampaignEventServer(raw.campaign_id, "character", "rewards");
-    revalidatePath(`/campaigns/${raw.campaign_id}`);
   }
-
-  for (const cid of d.characterIds) {
-    revalidatePath(`/characters/${cid}`);
-  }
-  revalidatePath("/combat");
-  revalidatePath("/party");
-  revalidatePath("/dashboard");
 
   return {
     ok: true,

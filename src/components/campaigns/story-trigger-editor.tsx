@@ -5,6 +5,7 @@ import {
   CLASS_TAG_PRESETS,
   matchClassPresetValue,
 } from "@/game/adventures/custom-story";
+import { COMPANION_PRESETS } from "@/game/adventures/companion-presets";
 import type {
   InteractiveActionOption,
   InteractiveTrigger,
@@ -189,6 +190,26 @@ export function StoryTriggerEditor({
             }
             placeholder="“Selamat datang, para petualang...”"
             className="bg-obsidian border-border text-xs"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <Label className="text-[11px]">
+            🐾 Preset Companion / Satwa (Opsional — untuk Animal Handling)
+          </Label>
+          <FantasySelect
+            size="sm"
+            value={trigger.companionPresetId ?? "none"}
+            onValueChange={(v) =>
+              updateField("companionPresetId", v === "none" ? undefined : v)
+            }
+            options={[
+              { value: "none", label: "Tidak ada / Deteksi otomatis" },
+              ...COMPANION_PRESETS.map((p) => ({
+                value: p.id,
+                label: `${p.name} (${p.species} · AC ${p.ac} · HP ${p.hp})`,
+              })),
+            ]}
           />
         </div>
 

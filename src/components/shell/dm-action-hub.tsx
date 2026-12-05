@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Check,
   Clock,
@@ -10,8 +11,10 @@ import {
   Eye,
   EyeOff,
   History,
+  Image as ImageIcon,
   Loader2,
   Moon,
+  PawPrint,
   Send,
   Sparkles,
   Store,
@@ -40,6 +43,10 @@ import {
   type PlayerActionProposal,
   type PlayerProposalKind,
 } from "@/stores/dm-live-feed-store";
+import {
+  useDmGalleryStore,
+  type StoryGalleryTab,
+} from "@/stores/dm-gallery-store";
 import { DmSkillCheckDialog } from "@/components/skill-checks/dm-skill-check-dialog";
 import { SoftRefreshButton } from "@/components/shell/soft-refresh-button";
 import { Badge } from "@/components/ui/badge";
@@ -94,6 +101,9 @@ export function DmActionHub({
   initialExtras,
   initialActivities,
 }: DmActionHubProps) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const requestOpenGallery = useDmGalleryStore((s) => s.requestOpenGallery);
   const [hubOpen, setHubOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<DmHubTab>("controls");
   const [skillDialogOpen, setSkillDialogOpen] = useState(false);
@@ -219,10 +229,34 @@ export function DmActionHub({
       "shop",
       "rest",
       "campaign",
+      "character",
     ],
     debounceMs: 120,
     refreshRouter: false,
     onUpdate: (eventType, source, meta) => {
+      // 0. Live Companion Granted -> record into Riwayat Live
+      if (eventType === "character" && source === "companion_granted" && meta) {
+        const compName =
+          typeof meta.companionName === "string"
+            ? meta.companionName
+            : "Companion";
+        const charName =
+          typeof meta.characterName === "string"
+            ? meta.characterName
+            : "Pemain";
+        pushLog({
+          id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          campaignId,
+          category: "system",
+          actor: charName,
+          summary: `${charName} memperoleh Companion baru: ${compName}.`,
+          badge: "Companion",
+          tone: "success",
+          createdAt: new Date().toISOString(),
+        });
+        return;
+      }
+
       // 1. Incoming Player Action Proposal ("Ajukan Pakai")
       if (eventType === "proposal" && source === "created" && meta) {
         const id = typeof meta.id === "string" ? meta.id : `prop-${Date.now()}`;
@@ -588,6 +622,17 @@ export function DmActionHub({
     }
   }
 
+  function handleOpenStoryGallery(tab: StoryGalleryTab = "npc") {
+    setHubOpen(false);
+    const campaignPath = `/campaigns/${campaignId}`;
+    if (pathname === campaignPath) {
+      requestOpenGallery(tab);
+      return;
+    }
+    requestOpenGallery(tab);
+    router.push(`${campaignPath}?tab=story&gallery=${tab}`);
+  }
+
   const hasActiveHandout = Boolean(effectiveHandout && effectiveHandout.is_active);
   const badgeCount =
     campaignProposals.length +
@@ -903,6 +948,24 @@ export function DmActionHub({
                       className="border-sky-500/40 bg-abyss text-sky-200 hover:bg-sky-500/15"
                     >
                       <Moon className="size-3" /> Long Rest
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => handleOpenStoryGallery("npc")}
+                      className="border-gold/45 bg-gold/10 text-gold-bright hover:bg-gold/20"
+                    >
+                      <ImageIcon className="size-3" /> Galeri Aset
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => handleOpenStoryGallery("companions")}
+                      className="border-emerald-rpg/45 bg-emerald-rpg/10 text-emerald-soft hover:bg-emerald-rpg/20"
+                    >
+                      <PawPrint className="size-3" /> Companion
                     </Button>
                     <Button
                       asChild

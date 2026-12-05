@@ -11,6 +11,57 @@ export interface GlossaryEntry {
 }
 
 export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
+  // ── 6 ABILITY SCORES ───────────────────────────────────────────────────────
+  str: {
+    key: "str",
+    title: { id: "STR (Strength / Kekuatan)", en: "STR (Strength)" },
+    summary: {
+      id: "Kekuatan otot fisik karaktermu. Dipakai untuk serangan senjata jarak dekat berat (Pedang, Kapak), mendorong/mengangkat beban, dan skill Athletics.",
+      en: "Physical brawn and athletic power. Used for melee weapon attacks, lifting/pushing, and Athletics checks.",
+    },
+  },
+  dex: {
+    key: "dex",
+    title: { id: "DEX (Dexterity / Ketangkasan)", en: "DEX (Dexterity)" },
+    summary: {
+      id: "Kelincahan, refleks, dan keseimbangan. Menentukan AC (zirah ringan/sedang), urutan Inisiatif, serangan busur & senjata Finesse, serta Stealth/Acrobatics.",
+      en: "Agility, reflexes, and balance. Governs AC, Initiative order, bows & Finesse weapons, and Stealth/Acrobatics.",
+    },
+  },
+  con: {
+    key: "con",
+    title: { id: "CON (Constitution / Daya Tahan)", en: "CON (Constitution)" },
+    summary: {
+      id: "Kesehatan fisik dan stamina tubuh. Menambah jumlah HP maksimum setiap naik level serta menjaga Konsentrasi mantra saat terkena serangan.",
+      en: "Health, stamina, and vital force. Increases max HP every level and protects spell Concentration when taking damage.",
+    },
+  },
+  int: {
+    key: "int",
+    title: { id: "INT (Intelligence / Kecerdasan)", en: "INT (Intelligence)" },
+    summary: {
+      id: "Daya ingat, logika, dan pengetahuan akademis. Menjadi atribut sihir utama Wizard serta skill Investigation, Arcana, History, Nature, dan Religion.",
+      en: "Mental acuity, recall, and reasoning. Primary spellcasting stat for Wizards and fuels Investigation, Arcana, and History.",
+    },
+  },
+  wis: {
+    key: "wis",
+    title: { id: "WIS (Wisdom / Kebijaksanaan)", en: "WIS (Wisdom)" },
+    summary: {
+      id: "Kepekaan panca indra, intuisi, dan keteguhan batin. Atribut sihir Cleric/Druid/Ranger serta skill Perception, Insight, Survival, dan Animal Handling.",
+      en: "Awareness, intuition, and attunement. Primary spell stat for Clerics/Druids/Rangers and powers Perception, Insight, and Survival.",
+    },
+  },
+  cha: {
+    key: "cha",
+    title: { id: "CHA (Charisma / Karisma)", en: "CHA (Charisma)" },
+    summary: {
+      id: "Pesona, kepercayaan diri, dan wibawa sosial. Atribut sihir Bard/Paladin/Sorcerer/Warlock serta skill Persuasion, Deception, Intimidation, dan Performance.",
+      en: "Force of personality and charm. Primary spell stat for Bards/Paladins/Sorcerers/Warlocks and drives social skills.",
+    },
+  },
+
+  // ── CORE STATS & MECHANICS ─────────────────────────────────────────────────
   ac: {
     key: "ac",
     title: { id: "AC (Armor Class)", en: "AC (Armor Class)" },
@@ -33,9 +84,9 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
   },
   temp_hp: {
     key: "temp_hp",
-    title: { id: "Temporary HP", en: "Temporary HP" },
+    title: { id: "Temp HP (Temporary HP)", en: "Temporary HP" },
     summary: {
-      id: "Perisai HP tambahan yang menyerap damage terlebih dahulu sebelum HP asli berkurang. Tidak dapat dipulihkan dengan healing.",
+      id: "Perisai HP sementara yang menyerap damage terlebih dahulu sebelum HP asli berkurang. Tidak dapat dipulihkan dengan healing.",
       en: "Buffer Hit Points absorbed before real HP take damage. Cannot be restored by healing.",
     },
   },
@@ -43,7 +94,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "initiative",
     title: { id: "Inisiatif (DEX)", en: "Initiative (DEX)" },
     summary: {
-      id: "Lemparan 1d20 + modifier DEX di awal pertarungan untuk menentukan siapa yang bertindak lebih dulu.",
+      id: "Lemparan 1d20 + modifier DEX di awal pertarungan untuk menentukan urutan siapa yang bergerak lebih dulu.",
       en: "A 1d20 + DEX modifier roll at the start of combat determining turn order.",
     },
   },
@@ -51,15 +102,15 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "speed",
     title: { id: "Kecepatan (Speed)", en: "Speed" },
     summary: {
-      id: "Jarak maksimal karaktermu berjalan dalam 1 giliran tempur (30 kaki ≈ 6 kotak peta).",
-      en: "Maximum distance you can move on your turn in combat (30 ft ≈ 6 map squares).",
+      id: "Jarak maksimal karaktermu berjalan dalam 1 giliran tempur (30 ft ≈ 6 kotak peta, 1 kotak = 5 ft).",
+      en: "Maximum distance you can move on your turn in combat (30 ft ≈ 6 map squares, 1 square = 5 ft).",
     },
   },
   proficiency: {
     key: "proficiency",
-    title: { id: "Bonus Profisiensi (PB)", en: "Proficiency Bonus (PB)" },
+    title: { id: "PB (Proficiency Bonus)", en: "Proficiency Bonus (PB)" },
     summary: {
-      id: "Bonus keahlian berdasarkan level (+2 di Lv 1–4, +3 di Lv 5–8) yang otomatis ditambahkan pada serangan, skill, saving throw, dan mantra yang dikuasai.",
+      id: "Bonus keahlian otomatis berdasarkan level (+2 di Lv 1–4, +3 di Lv 5–8) yang ditambahkan ke serangan, skill, saving throw, dan mantra yang kamu kuasai.",
       en: "Level-based mastery bonus (+2 at Lv 1–4, +3 at Lv 5–8) added to proficient attacks, skills, saves, and spells.",
     },
   },
@@ -67,8 +118,8 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "hit_dice",
     title: { id: "Hit Dice", en: "Hit Dice" },
     summary: {
-      id: "Dadu cadangan tenaga yang bisa dilempar saat Short Rest untuk memulihkan HP (hasil dadu + CON mod). Pulih kembali saat Long Rest.",
-      en: "Stamina dice you spend during a Short Rest to recover HP (die roll + CON mod). Restored on a Long Rest.",
+      id: "Dadu cadangan tenaga yang bisa dipakai saat Short Rest untuk memulihkan HP (hasil dadu + CON mod). Pulih kembali saat Long Rest.",
+      en: "Stamina dice spent during a Short Rest to recover HP (die roll + CON mod). Restored on a Long Rest.",
     },
   },
   death_saves: {
@@ -85,9 +136,9 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
   },
   saving_throw: {
     key: "saving_throw",
-    title: { id: "Saving Throw", en: "Saving Throw" },
+    title: { id: "Saving Throws", en: "Saving Throws" },
     summary: {
-      id: "Lemparan refleks atau ketahanan tubuh/mental untuk menghindari efek jebakan, racun, atau mantra musuh (1d20 + mod atribut + PB jika mahir).",
+      id: "Lemparan refleks atau ketahanan tubuh/mental untuk menahan efek jebakan, racun, atau mantra musuh (1d20 + mod atribut + PB jika mahir).",
       en: "A defensive roll to resist traps, poisons, or enemy spells (1d20 + ability mod + PB if proficient).",
     },
   },
@@ -95,10 +146,84 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "passive_perception",
     title: { id: "Passive Perception", en: "Passive Perception" },
     summary: {
-      id: "Kewaspadaan otomatis tanpa melempar dadu (10 + bonus Perception). DM memakainya untuk mengecek apakah kamu sadar ada penyergapan atau jebakan.",
-      en: "Automatic awareness without rolling (10 + Perception modifier), used by the DM to detect ambushes or hidden traps.",
+      id: "Kewaspadaan otomatis tanpa lempar dadu (10 + bonus Perception). DM memakainya untuk mengecek apakah kamu sadar ada penyergapan atau jebakan.",
+      en: "Automatic awareness without rolling (10 + Perception modifier), used by the DM to spot ambushes or hidden traps.",
     },
   },
+  advantage: {
+    key: "advantage",
+    title: { id: "Advantage (Keunggulan)", en: "Advantage" },
+    summary: {
+      id: "Lempar 2 dadu d20 sekaligus lalu ambil angka yang PALING TINGGI. Sangat meningkatkan peluang berhasil dan Critical Hit!",
+      en: "Roll two d20s and keep the HIGHER result, dramatically improving your odds of success.",
+    },
+  },
+  disadvantage: {
+    key: "disadvantage",
+    title: { id: "Disadvantage (Kerugian)", en: "Disadvantage" },
+    summary: {
+      id: "Lempar 2 dadu d20 sekaligus lalu wajib ambil angka yang PALING RENDAH. Biasanya muncul akibat kondisi seperti Poisoned atau Blinded.",
+      en: "Roll two d20s and keep the LOWER result, typically imposed by conditions like Poisoned or Blinded.",
+    },
+  },
+  dc: {
+    key: "dc",
+    title: { id: "DC (Difficulty Class)", en: "DC (Difficulty Class)" },
+    summary: {
+      id: "Angka target kesulitan dari DM (mis. 10 = Mudah, 15 = Sedang, 20 = Sulit). Hasil 1d20 + bonusmu harus sama atau lebih tinggi dari DC untuk berhasil.",
+      en: "Target difficulty number set by the DM (10 Easy, 15 Medium, 20 Hard). Your d20 + modifier must meet or beat the DC.",
+    },
+  },
+  critical_hit: {
+    key: "critical_hit",
+    title: { id: "Critical Hit (Nat 20)", en: "Critical Hit (Nat 20)" },
+    summary: {
+      id: "Keluar angka 20 murni di d20 saat menyerang! Serangan otomatis kena tanpa peduli AC musuh dan semua dadu damage digandakan (2×).",
+      en: "Rolling a natural 20 on an attack roll! Automatically hits regardless of AC and doubles all damage dice.",
+    },
+  },
+  short_rest: {
+    key: "short_rest",
+    title: { id: "Short Rest (Istirahat Pendek)", en: "Short Rest" },
+    summary: {
+      id: "Istirahat sekitar 1 jam untuk membalut luka: kamu bisa memakai Hit Dice untuk memulihkan HP serta memulihkan fitur tertentu (seperti Slot Warlock).",
+      en: "A 1-hour breather where you can spend Hit Dice to heal HP and recharge short-rest class abilities.",
+    },
+  },
+  long_rest: {
+    key: "long_rest",
+    title: { id: "Long Rest (Istirahat Panjang)", en: "Long Rest" },
+    summary: {
+      id: "Tidur/berkemah penuh 8 jam: seluruh HP pulih 100%, semua Spell Slot kembali penuh, dan setengah Hit Dice yang terpakai pulih.",
+      en: "An 8-hour sleep/camp: restores all HP, refills every Spell Slot, and recovers half of spent Hit Dice.",
+    },
+  },
+  action: {
+    key: "action",
+    title: { id: "Action (Aksi Utama)", en: "Action" },
+    summary: {
+      id: "Tindakan utamamu di setiap giliran tempur: Menyerang (Attack), Merapal Mantra, Dash (lari 2×), Dodge, Disengage, atau Help.",
+      en: "Your primary move each combat turn: Attack, Cast a Spell, Dash, Dodge, Disengage, or Help.",
+    },
+  },
+  bonus_action: {
+    key: "bonus_action",
+    title: { id: "Bonus Action (Aksi Bonus)", en: "Bonus Action" },
+    summary: {
+      id: "Tindakan cepat tambahan yang HANYA bisa dipakai jika kamu punya fitur, mantra, atau senjata khusus (mis. Healing Word, Rogue Cunning Action, minum Potion 2024).",
+      en: "An extra swift action usable ONLY when a feature, spell, or rule explicitly grants one (e.g., Healing Word, Cunning Action).",
+    },
+  },
+  reaction: {
+    key: "reaction",
+    title: { id: "Reaction (Reaksi)", en: "Reaction" },
+    summary: {
+      id: "Respons instan 1× per ronde di luar giliranmu saat ada pemicu (mis. Opportunity Attack saat musuh kabur, atau mantra Shield).",
+      en: "An instant 1/round response outside your turn triggered by an event (e.g., Opportunity Attack or the Shield spell).",
+    },
+  },
+
+  // ── MAGIC & CHARACTER PROGRESSION ──────────────────────────────────────────
   cantrip: {
     key: "cantrip",
     title: { id: "Cantrip (Mantra Lv 0)", en: "Cantrip (Level 0 Spell)" },
@@ -111,7 +236,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "spell_slot",
     title: { id: "Spell Slot (Slot Mantra)", en: "Spell Slot" },
     summary: {
-      id: "Energi sihir harian untuk merapal mantra Level 1 ke atas. Terpakai 1 slot setiap kali merapal dan pulih saat Long Rest (Warlock pulih saat Short Rest).",
+      id: "Energi sihir harian untuk merapal mantra Level 1 ke atas. Terpakai 1 slot setiap merapal dan pulih penuh saat Long Rest (Warlock pulih saat Short Rest).",
       en: "Daily magical fuel required to cast Level 1+ spells. Restored on a Long Rest (Short Rest for Warlock Pact Slots).",
     },
   },
@@ -139,6 +264,14 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
       en: "Bonus added to your 1d20 roll when casting attack-roll spells against an enemy's AC (PB + spellcasting mod).",
     },
   },
+  ritual: {
+    key: "ritual",
+    title: { id: "Ritual", en: "Ritual" },
+    summary: {
+      id: "Mantra bertanda Ritual bisa dirapal GRATIS tanpa menghabiskan Spell Slot asalkan kamu meluangkan waktu tambahan +10 menit di luar pertarungan.",
+      en: "A Ritual spell can be cast without spending a Spell Slot by adding 10 extra minutes to its casting time.",
+    },
+  },
   subclass: {
     key: "subclass",
     title: { id: "Subkelas (Spesialisasi Lv 3)", en: "Subclass (Unlocks at Lv 3)" },
@@ -147,7 +280,162 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
       en: "Specialized class archetype (e.g., Evoker, Assassin, Battle Master) that unlocks once your character reaches Level 3.",
     },
   },
-  // ── D&D 5e CONDITIONS ──────────────────────────────────────────────────────
+  expertise: {
+    key: "expertise",
+    title: { id: "Expertise (Keahlian Ganda ★)", en: "Expertise (Double PB ★)" },
+    summary: {
+      id: "Keahlian tingkat master pada sebuah skill — kamu menambahkan 2× Proficiency Bonus (bukan cuma 1×) setiap kali memakai skill tersebut!",
+      en: "Master-level skill specialization that adds DOUBLE your Proficiency Bonus whenever you roll that skill.",
+    },
+  },
+
+  // ── 18 D&D 5e SKILLS ───────────────────────────────────────────────────────
+  acrobatics: {
+    key: "acrobatics",
+    title: { id: "Acrobatics (DEX)", en: "Acrobatics (DEX)" },
+    summary: {
+      id: "Menjaga keseimbangan di permukaan licin/sempit, salto, mendarat mulus, atau meloloskan diri dari cengkeraman musuh.",
+      en: "Keeping balance on slippery or narrow surfaces, tumbling, landing safely, or slipping free of a grapple.",
+    },
+  },
+  animal_handling: {
+    key: "animal_handling",
+    title: { id: "Animal Handling (WIS)", en: "Animal Handling (WIS)" },
+    summary: {
+      id: "Menenangkan hewan liar/tunggangan, membaca niat satwa, atau menjinakkan hewan agar menjadi Companion setia.",
+      en: "Calming startled animals, reading beast intentions, controlling mounts, or befriending an animal companion.",
+    },
+  },
+  arcana: {
+    key: "arcana",
+    title: { id: "Arcana (INT)", en: "Arcana (INT)" },
+    summary: {
+      id: "Pengetahuan tentang mantra, rune sihir, artefak magis, dan makhluk dari alam mistis.",
+      en: "Lore of spells, magical runes, enchanted items, eldritch symbols, and otherworldly planes.",
+    },
+  },
+  athletics: {
+    key: "athletics",
+    title: { id: "Athletics (STR)", en: "Athletics (STR)" },
+    summary: {
+      id: "Memanjat tebing, berenang melawan arus deras, melompat jauh, serta mendorong (Shove) atau mengunci (Grapple) lawan.",
+      en: "Climbing cliffs, swimming rough currents, long jumps, and grappling or shoving foes in combat.",
+    },
+  },
+  deception: {
+    key: "deception",
+    title: { id: "Deception (CHA)", en: "Deception (CHA)" },
+    summary: {
+      id: "Berbohong meyakinkan, menggertak, menyembunyikan niat asli, atau mempertahankan penyamaran di depan NPC.",
+      en: "Telling convincing lies, bluffing, disguising intent, or keeping a straight face under scrutiny.",
+    },
+  },
+  history: {
+    key: "history",
+    title: { id: "History (INT)", en: "History (INT)" },
+    summary: {
+      id: "Mengingat sejarah kerajaan, perang kuno, silsilah bangsawan, lambang klan, dan legenda masa lampau.",
+      en: "Recalling historical events, ancient kingdoms, noble lineages, heraldry, and past wars.",
+    },
+  },
+  insight: {
+    key: "insight",
+    title: { id: "Insight (WIS)", en: "Insight (WIS)" },
+    summary: {
+      id: "Membaca bahasa tubuh dan emosi lawan bicara untuk mendeteksi apakah NPC sedang berbohong, gugup, atau menyembunyikan sesuatu.",
+      en: "Reading body language and tone to sense whether someone is lying, nervous, or hiding motives.",
+    },
+  },
+  intimidation: {
+    key: "intimidation",
+    title: { id: "Intimidation (CHA)", en: "Intimidation (CHA)" },
+    summary: {
+      id: "Menggertak, mengancam, atau menekan NPC/musuh agar menyerah, mundur, atau membocorkan informasi.",
+      en: "Using threats, hostile presence, or sheer force of will to make someone back down or comply.",
+    },
+  },
+  investigation: {
+    key: "investigation",
+    title: { id: "Investigation (INT)", en: "Investigation (INT)" },
+    summary: {
+      id: "Menganalisis petunjuk secara teliti untuk menemukan pintu rahasia, mekanisme jebakan, atau memecahkan teka-teki TKP.",
+      en: "Inspecting clues closely to deduce hidden mechanisms, secret doors, traps, or logical deductions.",
+    },
+  },
+  medicine: {
+    key: "medicine",
+    title: { id: "Medicine (WIS)", en: "Medicine (WIS)" },
+    summary: {
+      id: "Menstabilkan rekan yang sekarat (0 HP, DC 10), mendiagnosis racun/penyakit, atau memeriksa penyebab luka/kematian.",
+      en: "Stabilizing a dying ally (DC 10), diagnosing poisons or illness, and examining wounds.",
+    },
+  },
+  nature: {
+    key: "nature",
+    title: { id: "Nature (INT)", en: "Nature (INT)" },
+    summary: {
+      id: "Pengetahuan tentang flora, fauna, tanaman obat/beracun, cuaca, dan ekologi alam liar.",
+      en: "Knowledge of terrain, wild plants, herbs, beasts, weather patterns, and natural cycles.",
+    },
+  },
+  perception: {
+    key: "perception",
+    title: { id: "Perception (WIS)", en: "Perception (WIS)" },
+    summary: {
+      id: "Mengamati sekeliling dengan panca indra untuk mendeteksi musuh bersembunyi, suara mencurigakan, atau detail tersembunyi.",
+      en: "Spotting hidden enemies, hearing faint sounds, or noticing subtle details using your senses.",
+    },
+  },
+  performance: {
+    key: "performance",
+    title: { id: "Performance (CHA)", en: "Performance (CHA)" },
+    summary: {
+      id: "Menghibur atau mengalihkan perhatian kerumunan lewat musik, nyanyian, tarian, atau sandiwara.",
+      en: "Delighting or distracting an audience through music, storytelling, acting, or dance.",
+    },
+  },
+  persuasion: {
+    key: "persuasion",
+    title: { id: "Persuasion (CHA)", en: "Persuasion (CHA)" },
+    summary: {
+      id: "Bernegosiasi, menawar harga, dan meyakinkan NPC dengan diplomasi jujur atau permintaan tulus.",
+      en: "Influencing NPCs through tact, diplomacy, fair negotiation, or sincere appeals.",
+    },
+  },
+  religion: {
+    key: "religion",
+    title: { id: "Religion (INT)", en: "Religion (INT)" },
+    summary: {
+      id: "Pengetahuan tentang dewa-dewi, ritual suci, simbol sekte/kultus, serta makhluk suci & Undead.",
+      en: "Lore of deities, sacred rites, cult symbols, prayers, and undead/celestial traditions.",
+    },
+  },
+  sleight_of_hand: {
+    key: "sleight_of_hand",
+    title: { id: "Sleight of Hand (DEX)", en: "Sleight of Hand (DEX)" },
+    summary: {
+      id: "Kelincahan jari untuk mencopet, menyembunyikan benda kecil, atau menyelipkan sesuatu tanpa ketahuan.",
+      en: "Manual trickery such as pickpocketing, palming small items, or planting objects unnoticed.",
+    },
+  },
+  stealth: {
+    key: "stealth",
+    title: { id: "Stealth (DEX)", en: "Stealth (DEX)" },
+    summary: {
+      id: "Mengendap-endap tanpa suara dan bersembunyi di bayangan agar tidak terlihat atau terdengar musuh.",
+      en: "Moving silently and hiding in shadows to slip past guards or ambush foes.",
+    },
+  },
+  survival: {
+    key: "survival",
+    title: { id: "Survival (WIS)", en: "Survival (WIS)" },
+    summary: {
+      id: "Melacak jejak kaki hewan/musuh, navigasi di hutan/gua, berburu makanan, dan menghindari bahaya alam.",
+      en: "Tracking footprints, navigating wilderness, foraging food, and predicting natural hazards.",
+    },
+  },
+
+  // ── 15 D&D 5e CONDITIONS ───────────────────────────────────────────────────
   blinded: {
     key: "blinded",
     title: { id: "Blinded (Buta)", en: "Blinded" },
@@ -272,6 +560,10 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
 
 export function getGlossaryEntry(key: string): GlossaryEntry | null {
   return DND_GLOSSARY[key.trim().toLowerCase()] ?? null;
+}
+
+export function isGlossaryKey(key: string): boolean {
+  return Boolean(getGlossaryEntry(key));
 }
 
 export function getConditionSummary(

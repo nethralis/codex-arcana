@@ -353,20 +353,24 @@ export function SpellbookTab({
                     </Badge>
                     <span className="text-xs text-ink-muted">{sp.school}</span>
                     {sp.concentration && (
-                      <Badge
-                        variant="outline"
-                        className="border-border text-[10px] text-ink-secondary"
-                      >
-                        Conc.
-                      </Badge>
+                      <GlossaryTerm term="concentration" className="no-underline">
+                        <Badge
+                          variant="outline"
+                          className="border-border text-[10px] text-ink-secondary"
+                        >
+                          Conc.
+                        </Badge>
+                      </GlossaryTerm>
                     )}
                     {sp.ritual && (
-                      <Badge
-                        variant="outline"
-                        className="border-border text-[10px] text-ink-secondary"
-                      >
-                        Ritual
-                      </Badge>
+                      <GlossaryTerm term="ritual" className="no-underline">
+                        <Badge
+                          variant="outline"
+                          className="border-border text-[10px] text-ink-secondary"
+                        >
+                          Ritual
+                        </Badge>
+                      </GlossaryTerm>
                     )}
                   </div>
                   <p className="text-xs text-ink-muted">

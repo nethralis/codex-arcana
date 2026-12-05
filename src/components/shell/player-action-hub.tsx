@@ -5,22 +5,18 @@ import Link from "next/link";
 import {
   ChevronDown,
   ChevronRight,
-  Coins,
   Compass,
   Dices,
-  ExternalLink,
   Eye,
   Heart,
   Loader2,
   Lock,
   Moon,
-  PawPrint,
-  Shield,
   Sparkles,
   Store,
   Sun,
   Swords,
-  UserRound,
+  UserPlus,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -38,7 +34,6 @@ import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { usePlayerHubStore } from "@/stores/player-hub-store";
 import { useSkillCheckPermissionStore } from "@/stores/skill-check-permission-store";
-import { GlossaryTerm } from "@/components/ui/glossary-term";
 import {
   VillageShopModal,
   type ShopBuyerCharacter,
@@ -78,7 +73,7 @@ interface LiveStateSnapshot {
   activePlayerCharacter: PlayerCharacterHudSnapshot | null;
 }
 
-type HubSectionKey = "checks" | "handout" | "shop" | "combat" | "character";
+type HubSectionKey = "checks" | "handout" | "shop" | "combat";
 
 /**
  * Player Center-Screen DM Event Pop-ups + Bottom-Right Floating Action Hub ("Pusat Aksi Pemain"):
@@ -112,7 +107,6 @@ export function PlayerActionHub({
     handout: true,
     shop: true,
     combat: true,
-    character: false,
   });
 
   // Live synced state fetched from `/api/campaign-live` (<500ms)
@@ -285,6 +279,50 @@ export function PlayerActionHub({
           toast.info(meta.summary, { id: "combat-spell-live", duration: 5000 });
         }
         void fetchLive({ force: false });
+        return;
+      }
+
+      // Live Animal Companion granted by DM -> 0ms instant Avatar HUD update + celebratory toast!
+      if (eventType === "character" && source === "companion_granted" && meta) {
+        const targetUid =
+          typeof meta.targetUserId === "string" ? meta.targetUserId : null;
+        if (targetUid === currentUserId) {
+          const companionName =
+            typeof meta.companionName === "string"
+              ? meta.companionName
+              : "Companion Satwa";
+          const companionDesc =
+            typeof meta.description === "string" ? meta.description : null;
+          toast.success(
+            `🐾 ${companionName} kini menjadi Companion setiamu! Lihat di Avatar HUD.`,
+            { id: "companion-granted-live", duration: 7000 },
+          );
+          setLiveState((prev) => {
+            const baseChar = prev?.activePlayerCharacter ?? initialCharacter;
+            return {
+              campaignId,
+              shopOpen: prev?.shopOpen ?? initialShopOpen,
+              campaignShop: prev?.campaignShop ?? initialExtras.campaignShop,
+              hasActiveCombat:
+                prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+              activeEncounterName:
+                prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+              skillCheckRequests:
+                prev?.skillCheckRequests ?? initialSkillChecks,
+              activeHandout: prev?.activeHandout ?? initialHandout,
+              activePlayerCharacter: baseChar
+                ? {
+                    ...baseChar,
+                    companion: {
+                      name: companionName,
+                      source: "Companion",
+                      description: companionDesc,
+                    },
+                  }
+                : null,
+            };
+          });
+        }
         return;
       }
 
@@ -472,7 +510,6 @@ export function PlayerActionHub({
           handout: hasActiveHandout,
           shop: hasOpenShop,
           combat: effectiveHasCombat,
-          character: !anyNotif,
         });
       }
       return nextOpen;
@@ -940,180 +977,6 @@ export function PlayerActionHub({
                   )}
                 </div>
               )}
-
-              {/* Category 5: Karakter & Companion */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => toggleSection("character")}
-                  className="flex w-full items-center justify-between px-3.5 py-2.5 text-left hover:bg-surface/40"
-                >
-                  <span className="inline-flex items-center gap-2 font-semibold text-parchment">
-                    <UserRound className="size-3.5 text-gold" />
-                    Karakter &amp; Companion
-                  </span>
-                  {expandedSections.character ? (
-                    <ChevronDown className="size-3.5 text-ink-muted" />
-                  ) : (
-                    <ChevronRight className="size-3.5 text-ink-muted" />
-                  )}
-                </button>
-                {expandedSections.character && (
-                  <div className="px-3.5 pb-3 space-y-2">
-                    {effectiveCharacter ? (
-                      <>
-                        <div className="flex items-center gap-2.5 rounded-md border border-border bg-abyss/80 p-2">
-                          <CharacterAvatar
-                            config={effectiveCharacter.appearanceConfig}
-                            portraitUrl={effectiveCharacter.portraitPath}
-                            speciesSlug={effectiveCharacter.speciesSlug}
-                            classSlug={effectiveCharacter.classSlug}
-                            name={effectiveCharacter.name}
-                            size="sm"
-                            className="size-9"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate font-semibold text-gold-bright">
-                              {effectiveCharacter.name}
-                            </p>
-                            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-ink-secondary">
-                              <span className="inline-flex items-center gap-0.5 text-parchment">
-                                <Heart className="size-2.5 text-crimson-soft" />
-                                {effectiveCharacter.hpCurrent}/
-                                {effectiveCharacter.hpMax}
-                                {effectiveCharacter.hpTemp > 0
-                                  ? ` (+${effectiveCharacter.hpTemp})`
-                                  : ""}
-                              </span>
-                              <GlossaryTerm
-                                term="ac"
-                                className="inline-flex items-center gap-0.5 text-gold"
-                              >
-                                <Shield className="size-2.5" /> AC{" "}
-                                {effectiveCharacter.armorClass}
-                              </GlossaryTerm>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Coins + Remaining Hit Dice */}
-                        <div className="grid grid-cols-2 gap-1.5 text-[10px] font-mono">
-                          <div className="flex items-center justify-between rounded border border-border/70 bg-abyss/70 px-2 py-1">
-                            <span className="inline-flex items-center gap-1 text-ink-muted">
-                              <Coins className="size-3 text-gold" /> Koin
-                            </span>
-                            <span className="text-gold-bright font-semibold">
-                              {effectiveCharacter.gp}g {effectiveCharacter.sp}s{" "}
-                              {effectiveCharacter.cp}c
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between rounded border border-border/70 bg-abyss/70 px-2 py-1">
-                            <GlossaryTerm term="hit_dice" className="text-ink-muted">
-                              Hit Dice
-                            </GlossaryTerm>
-                            <span className="text-parchment font-semibold">
-                              {Math.max(
-                                0,
-                                effectiveCharacter.level -
-                                  (effectiveCharacter.hitDiceUsed ?? 0),
-                              )}
-                              /{effectiveCharacter.level} d
-                              {effectiveCharacter.hitDie ?? 8}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Remaining Spell Slots (when character has spell slots) */}
-                        {Object.keys(effectiveCharacter.spellSlots ?? {}).length > 0 && (
-                          <div className="rounded border border-gold/25 bg-abyss/70 px-2.5 py-1.5 space-y-1">
-                            <div className="flex items-center justify-between text-[10px]">
-                              <GlossaryTerm
-                                term="spell_slot"
-                                className="font-semibold text-gold-bright"
-                              >
-                                Sisa Spell Slot
-                              </GlossaryTerm>
-                              <Sparkles className="size-3 text-gold" />
-                            </div>
-                            <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
-                              {Object.entries(effectiveCharacter.spellSlots)
-                                .sort(([a], [b]) => Number(a) - Number(b))
-                                .map(([lvl, slot]) => {
-                                  const rem = Math.max(0, slot.max - slot.used);
-                                  return (
-                                    <span
-                                      key={lvl}
-                                      className={cn(
-                                        "rounded border px-1.5 py-0.5",
-                                        rem > 0
-                                          ? "border-gold/40 bg-gold/10 text-gold-bright"
-                                          : "border-border bg-obsidian text-ink-muted line-through",
-                                      )}
-                                    >
-                                      Lv{lvl}: {rem}/{slot.max}
-                                    </span>
-                                  );
-                                })}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Active Conditions (with BG3 GlossaryTerm) */}
-                        {(effectiveCharacter.activeConditions ?? []).length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1 rounded border border-crimson-rpg/40 bg-crimson-rpg/10 px-2 py-1.5">
-                            <span className="text-[10px] font-semibold text-crimson-soft mr-0.5">
-                              Kondisi:
-                            </span>
-                            {effectiveCharacter.activeConditions.map((cond) => (
-                              <GlossaryTerm
-                                key={cond}
-                                term={cond}
-                                className="no-underline"
-                              >
-                                <Badge className="border border-crimson-soft bg-crimson-rpg/25 px-1.5 py-0 text-[10px] font-semibold text-parchment">
-                                  {cond}
-                                </Badge>
-                              </GlossaryTerm>
-                            ))}
-                          </div>
-                        )}
-
-                        {effectiveCharacter.companion && (
-                          <div className="flex items-center gap-1.5 rounded border border-emerald-rpg/45 bg-emerald-950/35 px-2.5 py-1.5 text-[11px] text-emerald-200">
-                            <PawPrint className="size-3.5 shrink-0" />
-                            <span className="truncate">
-                              Companion: {effectiveCharacter.companion.name}
-                            </span>
-                          </div>
-                        )}
-
-                        <Button
-                          asChild
-                          size="xs"
-                          variant="outline"
-                          onClick={() => setHubOpen(false)}
-                          className="w-full border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15"
-                        >
-                          <Link href={`/characters/${effectiveCharacter.id}`}>
-                            <ExternalLink className="size-3" /> Buka Character Sheet
-                          </Link>
-                        </Button>
-                      </>
-                    ) : (
-                      <Button
-                        asChild
-                        size="xs"
-                        onClick={() => setHubOpen(false)}
-                        className="w-full bg-gold text-abyss font-semibold hover:bg-gold-bright"
-                      >
-                        <Link href="/characters/new">
-                          Buat Karakter Sekarang
-                        </Link>
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </div>
             </div>
           </div>
         )}
@@ -1126,31 +989,41 @@ export function PlayerActionHub({
           />
         )}
 
-        {/* Middle of Player Stack: Circular Character Portrait Button -> Quick Character Drawer */}
-        {!hubOpen && effectiveCharacter && (
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            aria-label={`Buka Quick Character Sheet ${effectiveCharacter.name}`}
-            title={`Quick Sheet: ${effectiveCharacter.name} (HP ${effectiveCharacter.hpCurrent}/${effectiveCharacter.hpMax})`}
-            className="group relative flex size-12 items-center justify-center rounded-full border-2 border-gold/80 bg-obsidian shadow-[0_8px_24px_rgba(0,0,0,0.8)] transition-transform hover:scale-105 hover:border-gold-bright active:scale-95"
-          >
-            <div className="size-10 overflow-hidden rounded-full">
-              <CharacterAvatar
-                config={effectiveCharacter.appearanceConfig}
-                portraitUrl={effectiveCharacter.portraitPath}
-                speciesSlug={effectiveCharacter.speciesSlug}
-                classSlug={effectiveCharacter.classSlug}
-                name={effectiveCharacter.name}
-                size="sm"
-                className="size-10 rounded-full"
-              />
-            </div>
-            <span className="absolute -bottom-1 -right-1 rounded-full border border-abyss bg-emerald-rpg px-1.5 font-mono text-[9px] font-bold text-parchment shadow">
-              {effectiveCharacter.hpCurrent}
-            </span>
-          </button>
-        )}
+        {/* Middle of Player Stack: Circular Avatar HUD Button -> Center-Screen Quick Character Modal */}
+        {!hubOpen &&
+          (effectiveCharacter ? (
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label={`Buka Avatar HUD ${effectiveCharacter.name}`}
+              title={`Avatar HUD: ${effectiveCharacter.name} (HP ${effectiveCharacter.hpCurrent}/${effectiveCharacter.hpMax})`}
+              className="group relative flex size-12 items-center justify-center rounded-full border-2 border-gold/80 bg-obsidian shadow-[0_8px_24px_rgba(0,0,0,0.8)] transition-transform hover:scale-105 hover:border-gold-bright active:scale-95"
+            >
+              <div className="size-10 overflow-hidden rounded-full">
+                <CharacterAvatar
+                  config={effectiveCharacter.appearanceConfig}
+                  portraitUrl={effectiveCharacter.portraitPath}
+                  speciesSlug={effectiveCharacter.speciesSlug}
+                  classSlug={effectiveCharacter.classSlug}
+                  name={effectiveCharacter.name}
+                  size="sm"
+                  className="size-10 rounded-full"
+                />
+              </div>
+              <span className="absolute -bottom-1 -right-1 rounded-full border border-abyss bg-emerald-rpg px-1.5 font-mono text-[9px] font-bold text-parchment shadow">
+                {effectiveCharacter.hpCurrent}
+              </span>
+            </button>
+          ) : (
+            <Link
+              href="/characters/new"
+              aria-label="Buat Karakter untuk Campaign"
+              title="Buat karakter untuk campaign ini"
+              className="flex size-12 items-center justify-center rounded-full border-2 border-gold/75 bg-obsidian text-gold-bright shadow-[0_8px_24px_rgba(0,0,0,0.8)] transition-transform hover:scale-105 hover:bg-gold hover:text-abyss"
+            >
+              <UserPlus className="size-5" />
+            </Link>
+          ))}
 
         {/* Bottom of Player Stack: Floating Action Button (Aksi) */}
         <button

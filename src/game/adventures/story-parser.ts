@@ -56,6 +56,8 @@ export interface InteractiveTrigger {
   npcQuote?: LocalizedText;
   contextHint: LocalizedText;
   actions: InteractiveActionOption[];
+  /** Optional linked Animal Companion preset ID (e.g. 'wolf', 'owl', 'ember-hound') */
+  companionPresetId?: string;
 }
 
 export type StoryBlockKind = "read_aloud" | "dm_note";
@@ -132,10 +134,23 @@ export interface InlineItemCardSpec {
   weight?: number;
 }
 
+export interface InlineCompanionCardSpec {
+  id: string;
+  triggerId?: string;
+  afterBlockIndex: number;
+  name: LocalizedText;
+  species: string;
+  statsSummary: string;
+  description: LocalizedText;
+  imageUrl: string;
+  presetId?: string;
+}
+
 export interface StorySceneVisuals {
   illustration: SceneIllustrationSpec;
   inlinePortraits: InlinePortraitCardSpec[];
   inlineItems?: InlineItemCardSpec[];
+  inlineCompanions?: InlineCompanionCardSpec[];
 }
 
 export interface StoryScene {

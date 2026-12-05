@@ -65,7 +65,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ActionTooltip } from "@/components/ui/help-tooltip";
 import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
@@ -622,50 +621,30 @@ export function CharacterWizard({
           </p>
         </div>
 
-        {/* Live Vital Summary Pill Strip with Beginner Tooltips */}
+        {/* Live Vital Summary Pill Strip with BG3 Dotted-Underline GlossaryTerm */}
         <div className="grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
-          <ActionTooltip
-            title="HP (Hit Points)"
-            content="Total darah karaktermu. Jika HP turun ke 0, karakter tumbang."
-          >
-            <div className="rounded border border-border bg-obsidian px-2.5 py-1.5 text-center sm:text-left text-xs cursor-help">
-              <span className="text-ink-muted">HP </span>
-              <span className="font-mono font-semibold text-emerald-soft">
-                {derivedMaxHp}
-              </span>
-            </div>
-          </ActionTooltip>
-          <ActionTooltip
-            title="AC (Armor Class)"
-            content="Pertahanan karaktermu terhadap serangan fisik musuh."
-          >
-            <div className="rounded border border-border bg-obsidian px-2.5 py-1.5 text-center sm:text-left text-xs cursor-help">
-              <span className="text-ink-muted">AC </span>
-              <span className="font-mono font-semibold text-gold">{derivedAc}</span>
-            </div>
-          </ActionTooltip>
-          <ActionTooltip
-            title="Inisiatif (Init)"
-            content="Bonus kecepatan reaksi untuk menentukan siapa yang duluan bergerak saat pertarungan dimulai."
-          >
-            <div className="rounded border border-border bg-obsidian px-2.5 py-1.5 text-center sm:text-left text-xs cursor-help">
-              <span className="text-ink-muted">Init </span>
-              <span className="font-mono font-semibold text-parchment">
-                {formatModifier(initiativeModifier(abilities.dex))}
-              </span>
-            </div>
-          </ActionTooltip>
-          <ActionTooltip
-            title="PB (Proficiency Bonus)"
-            content="Bonus keahlian otomatis sesuai level untuk senjata, skill, dan mantra pilihanmu."
-          >
-            <div className="rounded border border-border bg-obsidian px-2.5 py-1.5 text-center sm:text-left text-xs cursor-help">
-              <span className="text-ink-muted">PB </span>
-              <span className="font-mono font-semibold text-gold">
-                {formatModifier(proficiencyBonus(level))}
-              </span>
-            </div>
-          </ActionTooltip>
+          <div className="rounded border border-border bg-obsidian px-2.5 py-1.5 text-center sm:text-left text-xs">
+            <GlossaryTerm term="hp" className="text-ink-muted">HP</GlossaryTerm>{" "}
+            <span className="font-mono font-semibold text-emerald-soft">
+              {derivedMaxHp}
+            </span>
+          </div>
+          <div className="rounded border border-border bg-obsidian px-2.5 py-1.5 text-center sm:text-left text-xs">
+            <GlossaryTerm term="ac" className="text-ink-muted">AC</GlossaryTerm>{" "}
+            <span className="font-mono font-semibold text-gold">{derivedAc}</span>
+          </div>
+          <div className="rounded border border-border bg-obsidian px-2.5 py-1.5 text-center sm:text-left text-xs">
+            <GlossaryTerm term="initiative" className="text-ink-muted">Init</GlossaryTerm>{" "}
+            <span className="font-mono font-semibold text-parchment">
+              {formatModifier(initiativeModifier(abilities.dex))}
+            </span>
+          </div>
+          <div className="rounded border border-border bg-obsidian px-2.5 py-1.5 text-center sm:text-left text-xs">
+            <GlossaryTerm term="proficiency" className="text-ink-muted">PB</GlossaryTerm>{" "}
+            <span className="font-mono font-semibold text-gold">
+              {formatModifier(proficiencyBonus(level))}
+            </span>
+          </div>
         </div>
       </div>
 

@@ -23,6 +23,7 @@ export type CampaignBroadcastEventName =
   | "skill-check:cancelled"
   | "party:rest"
   | "item:granted"
+  | "companion:granted"
   | "campaign:update";
 
 export interface CampaignBroadcastPayload {
@@ -60,6 +61,9 @@ export function resolveBroadcastEventName(
   }
   if (type === "rest") return "party:rest";
   if (type === "character" && action === "item_granted") return "item:granted";
+  if (type === "character" && action === "companion_granted") {
+    return "companion:granted";
+  }
   return "campaign:update";
 }
 

@@ -43,7 +43,6 @@ import { CenterDiceOverlay } from "@/components/dice/center-dice-overlay";
 import { GlobalCampaignDialogs } from "@/components/campaigns/campaign-dialogs";
 import { SkillCheckLiveBanner } from "@/components/skill-checks/skill-check-live-banner";
 import { LiveHandoutOverlay } from "@/components/handouts/live-handout-overlay";
-import { PlayerCharacterHud } from "@/components/shell/player-character-hud";
 import { PlayerActionHub } from "@/components/shell/player-action-hub";
 import { DmActionHub } from "@/components/shell/dm-action-hub";
 import { ItemGiftPopup } from "@/components/shell/item-gift-popup";
@@ -298,19 +297,6 @@ export function AppShell({
             );
           })}
         </nav>
-
-        {/* Player-Only Mini Character HUD in Desktop Sidebar */}
-        {data.activeCampaign && viewerRole === "player" && (
-          <div className="shrink-0">
-            <PlayerCharacterHud
-              campaignId={data.activeCampaign.id}
-              campaignName={data.activeCampaign.name}
-              initialCharacter={data.activePlayerCharacter}
-              availableCharacters={data.characters}
-              variant={collapsed ? "sidebar-collapsed" : "sidebar"}
-            />
-          </div>
-        )}
 
         <div className="border-t border-border p-2 space-y-1.5">
           {isPlayerFocusMode && !collapsed && (
@@ -614,17 +600,6 @@ export function AppShell({
             </DropdownMenu>
           </div>
         </header>
-
-        {/* Player-Only Compact Collapsible Character HUD Strip (Mobile) */}
-        {data.activeCampaign && viewerRole === "player" && (
-          <PlayerCharacterHud
-            campaignId={data.activeCampaign.id}
-            campaignName={data.activeCampaign.name}
-            initialCharacter={data.activePlayerCharacter}
-            availableCharacters={data.characters}
-            variant="mobile-strip"
-          />
-        )}
 
         {/* Global Real-Time Live Handout Projector (DM -> Players) */}
         <LiveHandoutOverlay

@@ -13,6 +13,7 @@ import {
   Loader2,
   PackageOpen,
   PawPrint,
+  ScrollText,
   Send,
   Shield,
   Sparkles,
@@ -25,17 +26,14 @@ import type {
   PlayerHudSpellItem,
 } from "@/lib/data/player-hud-data";
 import type { SkillCheckRequestView } from "@/lib/data/skill-checks-data";
-import {
-  ABILITIES,
-  getRuleset,
-  type Ability,
-} from "@/game/rulesets";
+import { ABILITIES, getRuleset, type Ability } from "@/game/rulesets";
 import {
   abilityModifier,
   formatModifier,
   proficiencyBonus,
 } from "@/game/rules/core";
 import { isUnpackablePack } from "@/game/items/equipment-packs";
+import { isQuestInventoryItem } from "@/game/items/quest-tag";
 import {
   castCharacterSpellInCombatAction,
   submitPlayerActionProposalAction,
@@ -47,12 +45,12 @@ import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
 type DrawerTab = "summary" | "skills" | "spells" | "inventory";
@@ -82,6 +80,12 @@ interface PlayerQuickCharacterDrawerProps {
   onRefreshLive: () => Promise<void>;
 }
 
+/**
+ * Center-screen Avatar HUD Modal ("Quick Character Sheet") for Players:
+ * Tap dark backdrop to close, smooth internal scroll on mobile & desktop,
+ * header displays compact Remaining Spell Slots (`✨ Slot: X/Y`),
+ * and every D&D term features BG3-style dotted-underline `GlossaryTerm` tooltips.
+ */
 export function PlayerQuickCharacterDrawer({
   open,
   onOpenChange,
@@ -93,6 +97,7 @@ export function PlayerQuickCharacterDrawer({
   onRefreshLive,
 }: PlayerQuickCharacterDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>("summary");
+  const [invFilter, setInvFilter] = useState<"all" | "quest">("all");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -126,6 +131,16 @@ export function PlayerQuickCharacterDrawer({
     [character.spellSlots],
   );
 
+  const totalSlotSummary = useMemo(() => {
+    let remaining = 0;
+    let max = 0;
+    for (const [, pool] of slotEntries) {
+      max += pool.max;
+      remaining += Math.max(0, pool.max - pool.used);
+    }
+    return { remaining, max };
+  }, [slotEntries]);
+
   const cantrips = useMemo(
     () => (character.spells ?? []).filter((s) => s.level === 0),
     [character.spells],
@@ -136,16 +151,24 @@ export function PlayerQuickCharacterDrawer({
     [character.spells],
   );
 
+  const questItemCount = useMemo(
+    () =>
+      (character.inventory ?? []).filter((item) => isQuestInventoryItem(item))
+        .length,
+    [character.inventory],
+  );
+
   const groupedInventory = useMemo(() => {
     const groups = new Map<string, PlayerCharacterHudSnapshot["inventory"]>();
     for (const item of character.inventory ?? []) {
+      if (invFilter === "quest" && !isQuestInventoryItem(item)) continue;
       const cat = item.category || "gear";
       const list = groups.get(cat) ?? [];
       list.push(item);
       groups.set(cat, list);
     }
     return Array.from(groups.entries());
-  }, [character.inventory]);
+  }, [character.inventory, invFilter]);
 
   async function handleProposeSkill(skillKey: string, label: string) {
     setBusyKey(`skill:${skillKey}`);
@@ -228,13 +251,10 @@ export function PlayerQuickCharacterDrawer({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
-        className="w-[94vw] max-w-md border-l border-gold/40 bg-obsidian p-0 text-parchment flex flex-col"
-      >
-        {/* Top Character Header */}
-        <SheetHeader className="border-b border-border bg-gradient-to-r from-[#241e13] via-obsidian to-[#141923] px-4 py-3 text-left">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="w-[95vw] max-w-lg max-h-[88dvh] overflow-hidden border-gold/50 bg-obsidian p-0 text-parchment flex flex-col shadow-[0_24px_70px_rgba(0,0,0,0.92)]">
+        {/* Top Character Header with Compact Remaining Spell Slot Badge */}
+        <DialogHeader className="border-b border-border bg-gradient-to-r from-[#241e13] via-obsidian to-[#141923] px-4 py-3 text-left shrink-0">
           <div className="flex items-center gap-3 pr-7">
             <CharacterAvatar
               config={character.appearanceConfig}
@@ -246,28 +266,52 @@ export function PlayerQuickCharacterDrawer({
               className="size-12"
             />
             <div className="min-w-0 flex-1">
-              <SheetTitle className="font-display text-lg font-bold text-gold-bright truncate">
+              <DialogTitle className="font-display text-lg font-bold text-gold-bright truncate">
                 {character.name}
-              </SheetTitle>
-              <SheetDescription className="text-xs text-ink-secondary truncate">
+              </DialogTitle>
+              <DialogDescription className="text-xs text-ink-secondary truncate">
                 Lv.{character.level} {character.speciesName ?? ""}{" "}
                 {character.className ?? "Petualang"}
-              </SheetDescription>
-              <div className="mt-1 flex items-center gap-2 font-mono text-[11px]">
-                <span className="inline-flex items-center gap-1 text-parchment font-semibold">
+              </DialogDescription>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[11px]">
+                <GlossaryTerm
+                  term="hp"
+                  className="inline-flex items-center gap-1 text-parchment font-semibold"
+                >
                   <Heart className="size-3 text-crimson-soft" />
                   {character.hpCurrent}/{character.hpMax}
                   {character.hpTemp > 0 ? ` (+${character.hpTemp})` : ""}
-                </span>
+                </GlossaryTerm>
                 <GlossaryTerm
                   term="ac"
                   className="inline-flex items-center gap-0.5 text-gold font-semibold"
                 >
                   <Shield className="size-3" /> AC {character.armorClass}
                 </GlossaryTerm>
-                <span className="inline-flex items-center gap-0.5 text-ink-secondary">
+                <GlossaryTerm
+                  term="speed"
+                  className="inline-flex items-center gap-0.5 text-ink-secondary"
+                >
                   <Footprints className="size-3 text-gold/80" /> {character.speed} ft
-                </span>
+                </GlossaryTerm>
+                {totalSlotSummary.max > 0 && (
+                  <GlossaryTerm
+                    term="spell_slot"
+                    className="no-underline"
+                  >
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "px-1.5 py-0 font-mono text-[10px]",
+                        totalSlotSummary.remaining > 0
+                          ? "border-gold/50 bg-gold/15 text-gold-bright"
+                          : "border-border bg-abyss text-ink-muted",
+                      )}
+                    >
+                      ✨ Slot: {totalSlotSummary.remaining}/{totalSlotSummary.max}
+                    </Badge>
+                  </GlossaryTerm>
+                )}
               </div>
             </div>
           </div>
@@ -298,17 +342,19 @@ export function PlayerQuickCharacterDrawer({
               </button>
             ))}
           </div>
-        </SheetHeader>
+        </DialogHeader>
 
-        {/* Scrollable Tab Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+        {/* Smooth Internal Scrollable Tab Body */}
+        <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-4 text-xs">
           {/* TAB 1: RINGKAS */}
           {tab === "summary" && (
             <>
               {/* HP Bar */}
               <div className="rounded-md border border-border bg-abyss/75 p-3 space-y-1.5">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-semibold text-parchment">Hit Points</span>
+                  <GlossaryTerm term="hp" className="font-semibold text-parchment">
+                    Hit Points (HP)
+                  </GlossaryTerm>
                   <span className="font-mono text-gold-bright">
                     {character.hpCurrent}/{character.hpMax} HP
                     {character.hpTemp > 0 ? ` (+${character.hpTemp} Temp)` : ""}
@@ -358,10 +404,37 @@ export function PlayerQuickCharacterDrawer({
                 </div>
               )}
 
-              {/* 6 Ability Scores + Modifiers */}
+              {/* Live Companion Card (Appears instantly when DM grants via Animal Handling / Story) */}
+              {character.companion && (
+                <div className="flex items-start gap-2.5 rounded-md border border-emerald-rpg/55 bg-gradient-to-r from-emerald-950/50 to-abyss/90 px-3 py-2.5 text-emerald-200 shadow-sm">
+                  <div className="flex size-8 shrink-0 items-center justify-center rounded-md border border-emerald-400/40 bg-emerald-500/15 text-emerald-300">
+                    <PawPrint className="size-4" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-[10px] uppercase tracking-wider text-emerald-300/80 font-semibold">
+                        Companion Satwa Aktif
+                      </p>
+                      <Badge className="bg-emerald-rpg/30 border border-emerald-400/50 text-emerald-100 text-[9px] px-1 py-0">
+                        Live
+                      </Badge>
+                    </div>
+                    <p className="font-semibold text-parchment text-xs">
+                      {character.companion.name}
+                    </p>
+                    {character.companion.description && (
+                      <p className="text-[11px] leading-snug text-emerald-100/80">
+                        {character.companion.description}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 6 Ability Scores + Modifiers with GlossaryTerm */}
               <div className="space-y-1.5">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                  6 Ability Scores
+                  6 Ability Scores (ketuk untuk penjelasan)
                 </p>
                 <div className="grid grid-cols-3 gap-2">
                   {ABILITIES.map((ab: Ability) => {
@@ -373,7 +446,7 @@ export function PlayerQuickCharacterDrawer({
                         className="rounded-md border border-border bg-abyss/80 p-2 text-center"
                       >
                         <p className="text-[10px] font-semibold uppercase text-ink-muted">
-                          {ab}
+                          <GlossaryTerm term={ab}>{ab.toUpperCase()}</GlossaryTerm>
                         </p>
                         <p className="font-mono text-base font-bold text-gold-bright">
                           {formatModifier(mod)}
@@ -412,7 +485,7 @@ export function PlayerQuickCharacterDrawer({
                       >
                         <span className="uppercase">
                           {prof ? "● " : ""}
-                          {ab}
+                          <GlossaryTerm term={ab}>{ab.toUpperCase()}</GlossaryTerm>
                         </span>
                         <span className="font-bold">{formatModifier(total)}</span>
                       </div>
@@ -420,30 +493,15 @@ export function PlayerQuickCharacterDrawer({
                   })}
                 </div>
               </div>
-
-              {/* Companion */}
-              {character.companion && (
-                <div className="flex items-center gap-2 rounded-md border border-emerald-rpg/45 bg-emerald-950/35 px-3 py-2 text-emerald-200">
-                  <PawPrint className="size-4 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="text-[10px] uppercase tracking-wider text-emerald-300/80">
-                      Companion Aktif
-                    </p>
-                    <p className="truncate font-semibold">
-                      {character.companion.name}
-                    </p>
-                  </div>
-                </div>
-              )}
             </>
           )}
 
-          {/* TAB 2: SKILLS (18 Skills + Quest Ajukan Pakai / Active DM Check) */}
+          {/* TAB 2: SKILLS (18 Skills with GlossaryTerm + Quest Ajukan Pakai / Active DM Check) */}
           {tab === "skills" && (
             <div className="space-y-2.5">
               <p className="rounded border border-gold/25 bg-gold/5 px-2.5 py-1.5 text-[11px] text-ink-secondary">
-                Ketuk <strong className="text-gold-bright">Ajukan Pakai</strong>{" "}
-                untuk meminta izin Cek Skill ke DM. Jika DM menyetujui, tombol lempar dadu langsung muncul!
+                Ketuk nama skill bergaris titik untuk melihat kegunaannya, atau klik{" "}
+                <strong className="text-gold-bright">Ajukan Pakai</strong> untuk meminta izin Cek Skill ke DM.
               </p>
 
               <div className="divide-y divide-border/60 rounded-md border border-border bg-abyss/75">
@@ -472,19 +530,24 @@ export function PlayerQuickCharacterDrawer({
                           >
                             {formatModifier(total)}
                           </span>
-                          <span className="truncate font-medium text-parchment">
+                          <GlossaryTerm
+                            term={key}
+                            className="truncate font-medium text-parchment"
+                          >
                             {label}
-                          </span>
+                          </GlossaryTerm>
                           {exp ? (
-                            <Badge className="bg-gold/20 text-gold-bright border border-gold/40 px-1 py-0 text-[9px]">
-                              ★
-                            </Badge>
+                            <GlossaryTerm term="expertise" className="no-underline">
+                              <Badge className="bg-gold/20 text-gold-bright border border-gold/40 px-1 py-0 text-[9px]">
+                                ★
+                              </Badge>
+                            </GlossaryTerm>
                           ) : prof ? (
                             <span className="text-[10px] text-gold">●</span>
                           ) : null}
                         </div>
                         <p className="pl-8 text-[10px] uppercase text-ink-muted">
-                          {ab}
+                          <GlossaryTerm term={ab}>{ab.toUpperCase()}</GlossaryTerm>
                         </p>
                       </div>
 
@@ -541,14 +604,18 @@ export function PlayerQuickCharacterDrawer({
                     <Swords className="size-3.5 shrink-0 text-crimson-soft" />
                     <span>
                       <strong>Combat Aktif:</strong> Kamu bisa langsung{" "}
-                      <strong>Pakai</strong> Cantrip/Spell — slot terpotong otomatis &amp; notif live terkirim ke DM dan party!
+                      <strong>Pakai</strong>{" "}
+                      <GlossaryTerm term="cantrip">Cantrip</GlossaryTerm>/Spell —{" "}
+                      <GlossaryTerm term="spell_slot">Spell Slot</GlossaryTerm>{" "}
+                      terpotong otomatis &amp; notif live terkirim ke DM dan party!
                     </span>
                   </p>
                 ) : (
                   <p>
                     <strong>Mode Eksplorasi / Quest:</strong> Klik{" "}
                     <strong className="text-gold-bright">Ajukan Pakai</strong>{" "}
-                    agar DM menyetujui mantra &amp; memotong slot secara resmi.
+                    agar DM menyetujui mantra &amp; memotong{" "}
+                    <GlossaryTerm term="spell_slot">Spell Slot</GlossaryTerm> secara resmi.
                   </p>
                 )}
               </div>
@@ -649,14 +716,14 @@ export function PlayerQuickCharacterDrawer({
               {leveledSpells.length > 0 && (
                 <div className="space-y-1.5">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-gold">
-                    Mantra Level 1+ (Pakai Spell Slot)
+                    Mantra Level 1+ (Pakai{" "}
+                    <GlossaryTerm term="spell_slot">Spell Slot</GlossaryTerm>)
                   </p>
                   <div className="space-y-1.5">
                     {leveledSpells.map((sp) => {
                       const busy = busyKey === `spell:${sp.id}`;
                       const pool = character.spellSlots[String(sp.level)];
-                      const noSlotLeft =
-                        Boolean(pool) && pool.used >= pool.max;
+                      const noSlotLeft = Boolean(pool) && pool.used >= pool.max;
 
                       return (
                         <div
@@ -719,7 +786,7 @@ export function PlayerQuickCharacterDrawer({
             </div>
           )}
 
-          {/* TAB 4: INVENTORY & KOIN */}
+          {/* TAB 4: INVENTORY & KOIN (with `📜 Quest` badge & quick filter) */}
           {tab === "inventory" && (
             <div className="space-y-3">
               {/* Total Coins */}
@@ -739,10 +806,42 @@ export function PlayerQuickCharacterDrawer({
                 </div>
               </div>
 
+              {/* Quick Filter: Semua vs Quest */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setInvFilter("all")}
+                  className={cn(
+                    "rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    invFilter === "all"
+                      ? "border-gold bg-gold/20 text-gold-bright"
+                      : "border-border bg-abyss text-ink-secondary hover:text-parchment",
+                  )}
+                >
+                  Semua ({(character.inventory ?? []).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInvFilter("quest")}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    invFilter === "quest"
+                      ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                      : "border-border bg-abyss text-ink-secondary hover:text-parchment",
+                  )}
+                >
+                  <ScrollText className="size-3" /> 📜 Quest ({questItemCount})
+                </button>
+              </div>
+
               {groupedInventory.length === 0 ? (
                 <div className="rounded-md border border-dashed border-border py-8 text-center text-ink-muted space-y-1.5">
                   <Backpack className="mx-auto size-5 text-gold/60" />
-                  <p>Tas perlengkapan masih kosong.</p>
+                  <p>
+                    {invFilter === "quest"
+                      ? "Belum ada item Quest dari cerita di tasmu."
+                      : "Tas perlengkapan masih kosong."}
+                  </p>
                 </div>
               ) : (
                 groupedInventory.map(([category, items]) => (
@@ -753,6 +852,7 @@ export function PlayerQuickCharacterDrawer({
                     <div className="space-y-1">
                       {items.map((item) => {
                         const canUnpack = isUnpackablePack(item.name);
+                        const isQuest = isQuestInventoryItem(item);
                         const unpacking =
                           busyKey === `unpack:${item.id}` && isPending;
 
@@ -780,6 +880,11 @@ export function PlayerQuickCharacterDrawer({
                                 >
                                   {item.name}
                                 </ItemDetailTooltip>
+                                {isQuest && (
+                                  <Badge className="border border-amber-400/60 bg-amber-500/20 px-1.5 py-0 text-[9px] font-semibold text-amber-200">
+                                    📜 Quest
+                                  </Badge>
+                                )}
                                 {item.equipped && (
                                   <Badge className="bg-emerald-rpg/25 text-emerald-soft border border-emerald-rpg/40 px-1 py-0 text-[9px]">
                                     Dipakai
@@ -816,7 +921,7 @@ export function PlayerQuickCharacterDrawer({
         </div>
 
         {/* Footer Link to Full Sheet */}
-        <div className="border-t border-border bg-abyss/80 px-4 py-2.5">
+        <div className="border-t border-border bg-abyss/80 px-4 py-2.5 shrink-0">
           <Button
             asChild
             size="xs"
@@ -829,7 +934,7 @@ export function PlayerQuickCharacterDrawer({
             </Link>
           </Button>
         </div>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }

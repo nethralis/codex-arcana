@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowDown,
   ArrowLeft,
@@ -25,10 +25,12 @@ import {
   Gem,
   Gift,
   HelpCircle,
+  Image as ImageIcon,
   Lightbulb,
   Loader2,
   Lock,
   MessageSquareQuote,
+  PawPrint,
   Pencil,
   Plus,
   Redo2,
@@ -68,12 +70,17 @@ import {
   parseInteractiveText,
   pickLocalized,
   type AmbientMood,
+  type InlineCompanionCardSpec,
   type InteractiveActionOption,
   type InteractiveTrigger,
   type StoryBlock,
   type StoryScene,
   type TriggerCategory,
 } from "@/game/adventures/story-parser";
+import {
+  COMPANION_PRESETS,
+  findCompanionPresetForTrigger,
+} from "@/game/adventures/companion-presets";
 import type {
   CampaignMemberDetail,
   CampaignMiniMapLocation,
@@ -87,6 +94,7 @@ import {
   applyPartyRestAction,
   duplicateCampaignAction,
   exportCampaignJsonAction,
+  grantCompanionToPlayerAction,
   grantNpcItemToPlayersAction,
   saveCampaignStoryAction,
   saveStoryProgressAction,
@@ -122,6 +130,13 @@ import {
 } from "@/components/campaigns/story-item-editor-dialog";
 import { StoryTriggerEditor } from "@/components/campaigns/story-trigger-editor";
 import { StoryShopEditor } from "@/components/campaigns/story-shop-editor";
+import { StoryAssetGalleryDialog } from "@/components/campaigns/story-asset-gallery-dialog";
+import { GlossaryTerm } from "@/components/ui/glossary-term";
+import { isGlossaryKey } from "@/game/rules/glossary";
+import {
+  useDmGalleryStore,
+  type StoryGalleryTab,
+} from "@/stores/dm-gallery-store";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -274,8 +289,45 @@ export function DmStoryReader({
   skillCheckRequests,
 }: DmStoryReaderProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { locale: appLocale } = useI18n();
   const [readerLocale, setReaderLocale] = useState<Locale>(appLocale);
+
+  const storeGalleryOpen = useDmGalleryStore((s) => s.isOpen);
+  const storeGalleryTab = useDmGalleryStore((s) => s.requestedTab);
+  const openStoreGallery = useDmGalleryStore((s) => s.requestOpenGallery);
+  const closeStoreGallery = useDmGalleryStore((s) => s.closeGallery);
+
+  const [urlGalleryOpen, setUrlGalleryOpen] = useState<boolean>(() =>
+    Boolean(searchParams.get("gallery")),
+  );
+  const [urlGalleryTab] = useState<StoryGalleryTab>(() => {
+    const g = searchParams.get("gallery");
+    if (
+      g === "npc" ||
+      g === "items" ||
+      g === "companions" ||
+      g === "scenes" ||
+      g === "monsters"
+    ) {
+      return g;
+    }
+    return "npc";
+  });
+
+  const assetGalleryOpen = storeGalleryOpen || urlGalleryOpen;
+  const assetGalleryTab: StoryGalleryTab = storeGalleryOpen
+    ? storeGalleryTab
+    : urlGalleryTab;
+
+  function handleGalleryOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      closeStoreGallery();
+      setUrlGalleryOpen(false);
+    }
+  }
+
+  const [isGrantingCompanion, startGrantCompanion] = useTransition();
 
   const realtimeStatus = useCampaignRealtime({
     campaignId,
@@ -1169,6 +1221,41 @@ export function DmStoryReader({
     );
   }
 
+  // Writing Toolkit: "+ Kartu Companion / Satwa"
+  function handleInsertCompanionCard(blockIdx: number, presetId = "wolf") {
+    const preset =
+      COMPANION_PRESETS.find((p) => p.id === presetId) ?? COMPANION_PRESETS[0]!;
+    const nextComp: InlineCompanionCardSpec = {
+      id: `comp-${preset.id}-${storyUidSlug(4)}`,
+      afterBlockIndex: blockIdx,
+      presetId: preset.id,
+      name: { id: preset.name, en: preset.name },
+      species: preset.species,
+      statsSummary: preset.statsSummary,
+      description: { id: preset.description, en: preset.description },
+      imageUrl: preset.imageUrl,
+    };
+    mutateStory(
+      (prev) => {
+        const vis = prev.visuals[currentScene.id] ?? sceneVisuals;
+        return {
+          ...prev,
+          visuals: {
+            ...prev.visuals,
+            [currentScene.id]: {
+              ...vis,
+              inlineCompanions: [...(vis.inlineCompanions ?? []), nextComp],
+            },
+          },
+        };
+      },
+      { discrete: true },
+    );
+    toast.success(
+      `Kartu Companion "${preset.name}" disisipkan! Edit detail atau berikan langsung ke pemain.`,
+    );
+  }
+
   // Writing Toolkit: "+ Paragraf" right after a specific text block (shifts inline cards below by +1)
   function handleInsertParagraphAfter(
     blockIdx: number,
@@ -1212,6 +1299,11 @@ export function DmStoryReader({
                     it.afterBlockIndex > blockIdx
                       ? { ...it, afterBlockIndex: it.afterBlockIndex + 1 }
                       : it,
+                  ),
+                  inlineCompanions: (vis.inlineCompanions ?? []).map((comp) =>
+                    comp.afterBlockIndex > blockIdx
+                      ? { ...comp, afterBlockIndex: comp.afterBlockIndex + 1 }
+                      : comp,
                   ),
                 },
               }
@@ -1614,6 +1706,33 @@ export function DmStoryReader({
     });
   }
 
+  function handleGrantCompanion(opts: {
+    companionName: string;
+    species: string;
+    statsSummary: string;
+    description: string;
+    targetUserId: string;
+  }) {
+    startGrantCompanion(async () => {
+      const res = await grantCompanionToPlayerAction({
+        campaignId,
+        targetUserId: opts.targetUserId,
+        companionName: opts.companionName,
+        species: opts.species,
+        statsSummary: opts.statsSummary,
+        description: opts.description,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal memberikan companion ke pemain.");
+        return;
+      }
+      toast.success(
+        `🐾 Companion "${res.data.companionName}" resmi bergabung dengan ${res.data.characterName} & langsung muncul di Avatar HUD!`,
+        { duration: 5000 },
+      );
+    });
+  }
+
   async function handleCopyChapterReadAloud() {
     const readAloudText = currentScene.blocks
       .filter((b) => b.kind === "read_aloud")
@@ -1818,9 +1937,17 @@ export function DmStoryReader({
             ) : (
               <Badge
                 variant="outline"
-                className="mt-1 border-gold/40 bg-gold/10 font-mono text-[10px] text-gold-bright"
+                className="mt-1 border-gold/40 bg-gold/10 font-mono text-[10px] text-gold-bright gap-1"
               >
-                {pickLocalized(action.skillLabel, readerLocale)} · DC {action.dc}
+                {isGlossaryKey(action.skillKey) ? (
+                  <GlossaryTerm term={action.skillKey}>
+                    {pickLocalized(action.skillLabel, readerLocale)}
+                  </GlossaryTerm>
+                ) : (
+                  pickLocalized(action.skillLabel, readerLocale)
+                )}{" "}
+                ·{" "}
+                <GlossaryTerm term="dc">DC {action.dc}</GlossaryTerm>
               </Badge>
             )}
           </div>
@@ -1957,6 +2084,25 @@ export function DmStoryReader({
 
           {/* Header Controls */}
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {/* DM-Only Galeri Aset Cerita Button */}
+            <ActionTooltip
+              title="Galeri Aset Cerita (Khusus DM)"
+              content="Kelola, edit nama/deskripsi/gambar, dan tampilkan semua aset NPC, Item, Satwa/Companion, Adegan, & Monster dalam 1 modal."
+            >
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  openStoreGallery("npc");
+                }}
+                className="border-gold/45 bg-abyss text-gold-bright hover:bg-gold/15 font-semibold"
+              >
+                <ImageIcon className="size-3" />
+                <span>Galeri Aset</span>
+              </Button>
+            </ActionTooltip>
+
             {/* Live Mode Edit Toggle + Quick "?" Guide Tooltip */}
             <div className="inline-flex items-center gap-1">
               <ActionTooltip
@@ -2925,6 +3071,132 @@ export function DmStoryReader({
             )}
           </figure>
 
+          {/* Mode Edit: Existing Scene Items & Rewards List (Built-in + Custom) */}
+          {editMode && (
+            <div className="rounded-md border border-emerald-rpg/40 bg-abyss/80 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Gem className="size-3.5 text-emerald-300" />
+                  <p className="text-xs font-semibold text-parchment">
+                    Item &amp; Hadiah di Babak Ini (
+                    {(sceneVisuals.inlineItems ?? []).length})
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() =>
+                    handleInsertInlineItem(
+                      Math.max(0, currentScene.blocks.length - 1),
+                    )
+                  }
+                  className="h-6 border-emerald-400/50 bg-obsidian text-emerald-300 hover:bg-emerald-500/15 text-[10px]"
+                >
+                  <Plus className="size-2.5" /> Tambah Item
+                </Button>
+              </div>
+
+              {(sceneVisuals.inlineItems ?? []).length === 0 ? (
+                <p className="text-[11px] text-ink-muted">
+                  Belum ada kartu item pada babak ini. Klik &ldquo;Tambah Item&rdquo; atau &ldquo;+ Sisipkan Item&rdquo; di paragraf mana saja.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {(sceneVisuals.inlineItems ?? []).map((it) => {
+                    const iName = pickLocalized(it.name, readerLocale);
+                    const iVisible = pickLocalized(
+                      it.visibleDescription,
+                      readerLocale,
+                    );
+                    const iDmNote = pickLocalized(it.dmNote, readerLocale);
+                    return (
+                      <div
+                        key={it.id}
+                        className="flex items-center gap-2.5 rounded-md border border-border bg-obsidian/90 p-2"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={it.imageUrl}
+                          alt={iName}
+                          className="size-10 shrink-0 rounded border border-gold/35 object-cover bg-abyss"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-semibold text-parchment">
+                            {iName}
+                          </p>
+                          <p className="truncate text-[10px] text-ink-muted">
+                            {it.category ?? "gear"} · {it.rarity ?? "common"} ·
+                            Paragraf #{it.afterBlockIndex + 1}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() =>
+                              setItemEditorDraft({
+                                id: it.id,
+                                afterBlockIndex: it.afterBlockIndex,
+                                name: iName,
+                                imageUrl: it.imageUrl,
+                                category:
+                                  it.category ??
+                                  (it.rarity && it.rarity !== "common"
+                                    ? "magic"
+                                    : "gear"),
+                                rarity: it.rarity ?? "common",
+                                weight:
+                                  typeof it.weight === "number" ? it.weight : 1,
+                                visibleDescription: iVisible,
+                                dmNote: iDmNote,
+                              })
+                            }
+                            className="h-6 border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15 px-2 text-[10px]"
+                          >
+                            <Pencil className="size-2.5" /> Edit
+                          </Button>
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="ghost"
+                            aria-label={`Hapus ${iName}`}
+                            onClick={() =>
+                              mutateStory(
+                                (prev) => {
+                                  const vis =
+                                    prev.visuals[currentScene.id] ??
+                                    sceneVisuals;
+                                  return {
+                                    ...prev,
+                                    visuals: {
+                                      ...prev.visuals,
+                                      [currentScene.id]: {
+                                        ...vis,
+                                        inlineItems: (
+                                          vis.inlineItems ?? []
+                                        ).filter((x) => x.id !== it.id),
+                                      },
+                                    },
+                                  };
+                                },
+                                { discrete: true },
+                              )
+                            }
+                            className="h-6 w-6 text-crimson-soft hover:bg-crimson-rpg/20"
+                          >
+                            <Trash2 className="size-3" />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Continuous Novel Flow (Live Editable when Mode Edit is ON) */}
           <div className="space-y-5">
             {currentScene.blocks.map((block, blockIdx) => {
@@ -2938,6 +3210,9 @@ export function DmStoryReader({
               const itemsAfterBlock = (sceneVisuals.inlineItems ?? []).filter(
                 (it) => it.afterBlockIndex === blockIdx,
               );
+              const companionsAfterBlock = (
+                sceneVisuals.inlineCompanions ?? []
+              ).filter((comp) => comp.afterBlockIndex === blockIdx);
 
               return (
                 <div key={blockIdx} className="space-y-3.5">
@@ -3029,6 +3304,21 @@ export function DmStoryReader({
                               className="h-6 border-emerald-400/45 bg-obsidian text-emerald-300 hover:bg-emerald-500/15 text-[10px]"
                             >
                               <Gem className="size-2.5" /> + Sisipkan Item
+                            </Button>
+                          </ActionTooltip>
+
+                          <ActionTooltip
+                            title="+ Kartu Companion / Satwa"
+                            content="Sisipkan kartu satwa/pendamping (mis. Serigala, Burung Hantu, Elang) yang bisa diberikan langsung sebagai Companion ke pemain."
+                          >
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => handleInsertCompanionCard(blockIdx)}
+                              className="h-6 border-teal-400/45 bg-obsidian text-teal-300 hover:bg-teal-500/15 text-[10px]"
+                            >
+                              <PawPrint className="size-2.5" /> + Kartu Companion
                             </Button>
                           </ActionTooltip>
 
@@ -3734,6 +4024,240 @@ export function DmStoryReader({
                       })}
                     </div>
                   )}
+
+                  {/* Inline Companion / Animal Cards (DM can present or grant live to Player's Avatar HUD) */}
+                  {companionsAfterBlock.length > 0 && (
+                    <div className="space-y-2.5">
+                      {companionsAfterBlock.map((comp) => {
+                        const compName = pickLocalized(comp.name, readerLocale);
+                        const compDesc = pickLocalized(
+                          comp.description,
+                          readerLocale,
+                        );
+                        return (
+                          <div
+                            key={comp.id}
+                            className="rounded-md border border-emerald-rpg/45 bg-gradient-to-r from-[#0f241c] via-abyss/90 to-obsidian p-3 space-y-2"
+                          >
+                            <div className="flex flex-wrap items-center gap-3">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={comp.imageUrl}
+                                alt={compName}
+                                className="size-14 shrink-0 rounded-md border border-emerald-rpg/50 object-cover bg-obsidian"
+                              />
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-display text-sm font-semibold text-parchment">
+                                    🐾 {compName}
+                                  </span>
+                                  <Badge className="bg-emerald-rpg/20 text-emerald-300 border border-emerald-rpg/40 text-[9px]">
+                                    Companion · {comp.species}
+                                  </Badge>
+                                </div>
+                                <p className="font-mono text-[10px] text-emerald-soft">
+                                  {comp.statsSummary}
+                                </p>
+                                <p className="text-[11px] text-ink-secondary">
+                                  {compDesc}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                <TargetedHandoutButton
+                                  players={handoutTargetPlayers}
+                                  isPending={
+                                    isProjecting &&
+                                    projectingKey === `comp:${comp.id}`
+                                  }
+                                  label="Tampilkan"
+                                  onProject={(targetUserIds) =>
+                                    handleProjectHandout({
+                                      key: `comp:${comp.id}`,
+                                      title: compName,
+                                      subtitle: `${comp.species} · ${compDesc}`,
+                                      imageUrl: comp.imageUrl,
+                                      kind: "portrait",
+                                      targetUserIds,
+                                    })
+                                  }
+                                  className="border-gold/45 bg-obsidian text-gold-bright hover:bg-gold hover:text-abyss"
+                                />
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      disabled={
+                                        isGrantingCompanion ||
+                                        playerMembers.length === 0
+                                      }
+                                      className="bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90 font-semibold"
+                                    >
+                                      {isGrantingCompanion ? (
+                                        <Loader2 className="size-3 animate-spin" />
+                                      ) : (
+                                        <PawPrint className="size-3" />
+                                      )}
+                                      Berikan sebagai Companion
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent
+                                    align="end"
+                                    className="border-gold/40 bg-obsidian text-parchment"
+                                  >
+                                    <DropdownMenuLabel className="text-[10px] text-emerald-300">
+                                      Berikan {compName} ke Pemain:
+                                    </DropdownMenuLabel>
+                                    <DropdownMenuSeparator className="bg-border" />
+                                    {playerMembers.map((m) => (
+                                      <DropdownMenuItem
+                                        key={m.userId}
+                                        onClick={() =>
+                                          handleGrantCompanion({
+                                            companionName: compName,
+                                            species: comp.species,
+                                            statsSummary: comp.statsSummary,
+                                            description: compDesc,
+                                            targetUserId: m.userId,
+                                          })
+                                        }
+                                      >
+                                        {m.character?.name ?? m.displayName}
+                                      </DropdownMenuItem>
+                                    ))}
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                                {editMode && (
+                                  <Button
+                                    type="button"
+                                    size="icon-xs"
+                                    variant="ghost"
+                                    onClick={() =>
+                                      mutateStory(
+                                        (prev) => {
+                                          const vis =
+                                            prev.visuals[currentScene.id] ??
+                                            sceneVisuals;
+                                          return {
+                                            ...prev,
+                                            visuals: {
+                                              ...prev.visuals,
+                                              [currentScene.id]: {
+                                                ...vis,
+                                                inlineCompanions: (
+                                                  vis.inlineCompanions ?? []
+                                                ).filter(
+                                                  (x) => x.id !== comp.id,
+                                                ),
+                                              },
+                                            },
+                                          };
+                                        },
+                                        { discrete: true },
+                                      )
+                                    }
+                                    className="text-crimson-soft"
+                                  >
+                                    <Trash2 className="size-3" />
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+
+                            {editMode && (
+                              <div className="space-y-2 border-t border-border/60 pt-2">
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                  <FantasySelect
+                                    size="sm"
+                                    value={comp.presetId ?? "custom"}
+                                    onValueChange={(val) => {
+                                      const preset = COMPANION_PRESETS.find(
+                                        (p) => p.id === val,
+                                      );
+                                      if (!preset) return;
+                                      updateCurrentVisuals((vis) => ({
+                                        ...vis,
+                                        inlineCompanions: (
+                                          vis.inlineCompanions ?? []
+                                        ).map((x) =>
+                                          x.id === comp.id
+                                            ? {
+                                                ...x,
+                                                presetId: preset.id,
+                                                name: {
+                                                  id: preset.name,
+                                                  en: preset.name,
+                                                },
+                                                species: preset.species,
+                                                statsSummary:
+                                                  preset.statsSummary,
+                                                description: {
+                                                  id: preset.description,
+                                                  en: preset.description,
+                                                },
+                                                imageUrl: preset.imageUrl,
+                                              }
+                                            : x,
+                                        ),
+                                      }));
+                                    }}
+                                    options={[
+                                      { value: "custom", label: "Kustom" },
+                                      ...COMPANION_PRESETS.map((p) => ({
+                                        value: p.id,
+                                        label: `Preset: ${p.name}`,
+                                      })),
+                                    ]}
+                                  />
+                                  <Input
+                                    value={compName}
+                                    onChange={(e) =>
+                                      updateCurrentVisuals((vis) => ({
+                                        ...vis,
+                                        inlineCompanions: (
+                                          vis.inlineCompanions ?? []
+                                        ).map((x) =>
+                                          x.id === comp.id
+                                            ? {
+                                                ...x,
+                                                name: {
+                                                  id: e.target.value,
+                                                  en: e.target.value,
+                                                },
+                                              }
+                                            : x,
+                                        ),
+                                      }))
+                                    }
+                                    placeholder="Nama Companion"
+                                    className="h-7 bg-obsidian border-border text-xs"
+                                  />
+                                  <StoryAssetPicker
+                                    kind="monster"
+                                    value={comp.imageUrl}
+                                    onChange={(nextUrl) =>
+                                      updateCurrentVisuals((vis) => ({
+                                        ...vis,
+                                        inlineCompanions: (
+                                          vis.inlineCompanions ?? []
+                                        ).map((x) =>
+                                          x.id === comp.id
+                                            ? { ...x, imageUrl: nextUrl }
+                                            : x,
+                                        ),
+                                      }))
+                                    }
+                                    userId={userId}
+                                    compact
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -3789,6 +4313,20 @@ export function DmStoryReader({
                   className="border-emerald-400/40 bg-obsidian text-emerald-300"
                 >
                   <Gem className="size-3" /> + Kartu Item / Hadiah
+                </Button>
+
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() =>
+                    handleInsertCompanionCard(
+                      Math.max(0, currentScene.blocks.length - 1),
+                    )
+                  }
+                  className="border-teal-400/40 bg-obsidian text-teal-300"
+                >
+                  <PawPrint className="size-3" /> + Kartu Companion / Satwa
                 </Button>
               </div>
             )}
@@ -4244,6 +4782,87 @@ export function DmStoryReader({
                     </div>
                   )}
 
+                  {/* Auto-Detected or Configured Animal Companion Grant (Animal Handling Live!) */}
+                  {(() => {
+                    const phraseText = pickLocalized(
+                      drawerTrigger.phrase,
+                      readerLocale,
+                    );
+                    const detectedComp = findCompanionPresetForTrigger(
+                      drawerTrigger.id,
+                      phraseText,
+                      drawerTrigger.companionPresetId,
+                    );
+                    if (!detectedComp) return null;
+                    const chosenPlayer =
+                      targetSelect !== "all"
+                        ? playerMembers.find((m) => m.userId === targetSelect) ??
+                          playerMembers[0] ??
+                          null
+                        : playerMembers[0] ?? null;
+
+                    return (
+                      <div className="rounded-md border border-teal-400/50 bg-gradient-to-br from-[#0e2621] via-abyss/90 to-obsidian p-3 space-y-2.5">
+                        <div className="flex items-start gap-2.5">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={detectedComp.imageUrl}
+                            alt={detectedComp.name}
+                            className="size-12 shrink-0 rounded-md border border-teal-400/50 object-cover bg-obsidian"
+                          />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-semibold text-teal-200 truncate">
+                                🐾 {detectedComp.name}
+                              </span>
+                              <Badge className="bg-teal-500/20 text-teal-200 border border-teal-400/40 text-[9px] shrink-0">
+                                Animal Handling
+                              </Badge>
+                            </div>
+                            <p className="font-mono text-[10px] text-emerald-300">
+                              AC {detectedComp.ac} · HP {detectedComp.hp} ·{" "}
+                              {detectedComp.speed}
+                            </p>
+                            <p className="text-[11px] text-ink-secondary">
+                              {detectedComp.description}
+                            </p>
+                          </div>
+                        </div>
+
+                        {chosenPlayer ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={isGrantingCompanion}
+                            onClick={() =>
+                              handleGrantCompanion({
+                                companionName: detectedComp.name,
+                                species: detectedComp.species,
+                                statsSummary: detectedComp.statsSummary,
+                                description: detectedComp.description,
+                                targetUserId: chosenPlayer.userId,
+                              })
+                            }
+                            className="w-full bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90 font-semibold text-xs"
+                          >
+                            {isGrantingCompanion ? (
+                              <Loader2 className="size-3.5 animate-spin" />
+                            ) : (
+                              <PawPrint className="size-3.5" />
+                            )}
+                            Berikan sebagai Companion ke{" "}
+                            {chosenPlayer.character?.name ??
+                              chosenPlayer.displayName}
+                          </Button>
+                        ) : (
+                          <p className="text-[11px] text-ink-muted">
+                            Belum ada pemain di campaign untuk menerima companion.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {/* DM Quick NPC Item Gift -> Direct to Character Inventory + Live Player Pop-Up */}
                   {(() => {
                     const giftPresets = buildNpcGiftPresets(
@@ -4643,6 +5262,43 @@ export function DmStoryReader({
             pins: publicMapPins,
           });
         }}
+      />
+
+      {/* 8. DM-Only Story Asset Gallery Modal (5 Tabs: NPC, Item, Companion, Adegan/Map, Monster) */}
+      <StoryAssetGalleryDialog
+        open={assetGalleryOpen}
+        onOpenChange={handleGalleryOpenChange}
+        initialTab={assetGalleryTab}
+        story={story}
+        currentSceneId={currentScene.id}
+        worldMapUrl={miniMapImageUrl}
+        locale={readerLocale}
+        userId={userId}
+        isDirty={isDirty}
+        isSavingStory={isSavingStory}
+        isProjecting={isProjecting}
+        projectingKey={projectingKey}
+        isGrantingItem={isGrantingItem}
+        isGrantingCompanion={isGrantingCompanion}
+        players={handoutTargetPlayers}
+        playerMembers={playerMembers}
+        onMutateStory={mutateStory}
+        onSaveStory={() => handleSaveStoryToDb()}
+        onProjectHandout={handleProjectHandout}
+        onGrantItem={(item) =>
+          handleGrantNpcItem({
+            itemName: item.name,
+            description: item.description,
+            category: item.category,
+            rarity: item.rarity,
+            weight: item.weight,
+            giverName: item.giverName,
+            targetMode: item.targetUserId === "all" ? "all" : "single",
+            targetUserId:
+              item.targetUserId === "all" ? undefined : item.targetUserId,
+          })
+        }
+        onGrantCompanion={handleGrantCompanion}
       />
 
       {pendingCheckCount > 0 && !drawerTrigger && !cheatSheetOpen && (

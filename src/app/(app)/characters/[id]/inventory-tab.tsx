@@ -33,6 +33,12 @@ import {
   updateInventoryQuantityAction,
 } from "../actions";
 import { isUnpackablePack } from "@/game/items/equipment-packs";
+import {
+  isQuestInventoryItem,
+  matchesSrdModalCategory,
+  SRD_MODAL_CATEGORY_TABS,
+  type SrdModalCategoryTab,
+} from "@/game/items/quest-tag";
 import { calculateInventorySummary } from "@/game/character/calculations";
 import { isRulesetId } from "@/game/rulesets";
 import { Button } from "@/components/ui/button";
@@ -55,17 +61,18 @@ import { useI18n } from "@/lib/i18n/use-i18n";
 import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { cn } from "@/lib/utils";
 
-const CATEGORIES: { value: "all" | ItemCategory; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "weapon", label: "Weapons" },
-  { value: "armor", label: "Armor" },
-  { value: "shield", label: "Shields" },
-  { value: "gear", label: "Gear" },
-  { value: "tool", label: "Tools" },
-  { value: "consumable", label: "Consumables" },
-  { value: "magic", label: "Magic Items" },
-  { value: "treasure", label: "Treasure" },
-  { value: "custom", label: "Custom" },
+const CATEGORIES: { value: "all" | "quest" | ItemCategory; label: string }[] = [
+  { value: "all", label: "Semua" },
+  { value: "quest", label: "📜 Quest" },
+  { value: "weapon", label: "Senjata" },
+  { value: "armor", label: "Zirah" },
+  { value: "shield", label: "Perisai" },
+  { value: "gear", label: "Perlengkapan" },
+  { value: "tool", label: "Alat" },
+  { value: "consumable", label: "Habis Pakai" },
+  { value: "magic", label: "Sihir" },
+  { value: "treasure", label: "Harta" },
+  { value: "custom", label: "Kustom" },
 ];
 
 export function InventoryTab({
@@ -86,7 +93,9 @@ export function InventoryTab({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
-  const [categoryFilter, setCategoryFilter] = useState<"all" | ItemCategory>("all");
+  const [categoryFilter, setCategoryFilter] = useState<
+    "all" | "quest" | ItemCategory
+  >("all");
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<"equipped" | "name" | "weight">("equipped");
 
@@ -103,6 +112,8 @@ export function InventoryTab({
   // Modals
   const [srdOpen, setSrdOpen] = useState(false);
   const [srdSearch, setSrdSearch] = useState("");
+  const [srdCategoryTab, setSrdCategoryTab] =
+    useState<SrdModalCategoryTab>("all");
   const [customOpen, setCustomOpen] = useState(false);
 
   // Custom item fields
@@ -141,7 +152,12 @@ export function InventoryTab({
     const q = search.trim().toLowerCase();
     return inventory
       .filter((item) => {
-        if (categoryFilter !== "all" && item.category !== categoryFilter) {
+        if (categoryFilter === "quest") {
+          if (!isQuestInventoryItem(item)) return false;
+        } else if (
+          categoryFilter !== "all" &&
+          item.category !== categoryFilter
+        ) {
           return false;
         }
         if (q && !item.name.toLowerCase().includes(q)) {
@@ -318,13 +334,16 @@ export function InventoryTab({
 
   const filteredSrd = useMemo(() => {
     const q = srdSearch.trim().toLowerCase();
-    if (!q) return compendiumItems;
-    return compendiumItems.filter(
-      (i) =>
+    return compendiumItems.filter((i) => {
+      if (!matchesSrdModalCategory(i, srdCategoryTab)) return false;
+      if (!q) return true;
+      return (
         i.name.toLowerCase().includes(q) ||
-        i.category.toLowerCase().includes(q),
-    );
-  }, [compendiumItems, srdSearch]);
+        i.category.toLowerCase().includes(q) ||
+        (i.description ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [compendiumItems, srdSearch, srdCategoryTab]);
 
   return (
     <div className="space-y-5">
@@ -517,6 +536,14 @@ export function InventoryTab({
                     >
                       {item.name}
                     </ItemDetailTooltip>
+                    {isQuestInventoryItem(item) && (
+                      <Badge
+                        variant="outline"
+                        className="border-amber-400/50 bg-amber-500/15 text-[10px] font-semibold text-amber-200"
+                      >
+                        📜 Quest
+                      </Badge>
+                    )}
                     <Badge
                       variant="outline"
                       className="border-border text-[10px] capitalize text-ink-muted"
@@ -638,11 +665,33 @@ export function InventoryTab({
           <Input
             value={srdSearch}
             onChange={(e) => setSrdSearch(e.target.value)}
-            placeholder="Search SRD equipment…"
+            placeholder="Cari item resmi SRD…"
             className="bg-surface border-border"
           />
+          <div className="flex flex-wrap gap-1.5">
+            {SRD_MODAL_CATEGORY_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSrdCategoryTab(tab.id)}
+                className={cn(
+                  "rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
+                  srdCategoryTab === tab.id
+                    ? "border-gold bg-gold/20 text-gold-bright"
+                    : "border-border bg-abyss text-ink-secondary hover:text-parchment",
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
           <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
-            {filteredSrd.map((item) => (
+            {filteredSrd.length === 0 ? (
+              <p className="py-6 text-center text-xs text-ink-muted">
+                Tidak ada item SRD yang cocok di kategori ini.
+              </p>
+            ) : (
+              filteredSrd.map((item) => (
               <div
                 key={item.id}
                 className="flex items-center justify-between rounded border border-border bg-abyss/70 px-3 py-2 text-xs"
@@ -681,7 +730,8 @@ export function InventoryTab({
                   <Plus className="size-3" /> Add
                 </Button>
               </div>
-            ))}
+              ))
+            )}
           </div>
         </DialogContent>
       </Dialog>

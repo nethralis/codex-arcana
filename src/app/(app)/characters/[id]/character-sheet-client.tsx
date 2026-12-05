@@ -1196,35 +1196,37 @@ export function CharacterSheetClient({
                     const score = liveAbilities[ab];
                     const mod = abilityModifier(score);
                     return (
-                      <ActionTooltip
+                      <div
                         key={ab}
-                        content={
-                          isSkillCheckLocked
-                            ? "Menunggu izin Cek Skill dari DM"
-                            : `Lempar cek ${ABILITY_NAMES[ab]} (1d20 ${formatModifier(mod)})`
-                        }
+                        className={cn(
+                          "rounded border border-border bg-abyss/80 p-2 text-center transition-colors space-y-0.5",
+                          isSkillCheckLocked ? "opacity-85" : "hover:border-gold",
+                        )}
                       >
+                        <div className="text-[10px] font-semibold uppercase text-ink-muted flex items-center justify-center gap-0.5">
+                          <GlossaryTerm term={ab}>{ab.toUpperCase()}</GlossaryTerm>
+                          {isSkillCheckLocked && <Lock className="size-2.5 text-gold/70" />}
+                        </div>
                         <button
                           type="button"
                           disabled={isSkillCheckLocked}
                           onClick={() => rollCheck(mod)}
-                          className={cn(
-                            "rounded border border-border bg-abyss/80 p-2.5 text-center transition-colors",
+                          title={
                             isSkillCheckLocked
-                              ? "opacity-75 cursor-not-allowed"
-                              : "hover:border-gold",
+                              ? "Menunggu izin Cek Skill dari DM"
+                              : `Lempar cek ${ABILITY_NAMES[ab]} (1d20 ${formatModifier(mod)})`
+                          }
+                          className={cn(
+                            "block w-full focus:outline-none",
+                            isSkillCheckLocked && "cursor-not-allowed",
                           )}
                         >
-                          <p className="text-[10px] font-semibold uppercase text-ink-muted flex items-center justify-center gap-0.5">
-                            {ab}
-                            {isSkillCheckLocked && <Lock className="size-2.5 text-gold/70" />}
-                          </p>
                           <p className="font-display text-xl font-bold text-gold-bright">
                             {formatModifier(mod)}
                           </p>
                           <p className="font-mono text-xs text-ink-secondary">{score}</p>
                         </button>
-                      </ActionTooltip>
+                      </div>
                     );
                   })}
                 </div>
@@ -1322,10 +1324,26 @@ export function CharacterSheetClient({
                                 : "border-border bg-surface",
                           )}
                         />
-                        <span className="truncate text-parchment">{sk.name}</span>
-                        <span className="font-mono text-[10px] uppercase text-ink-muted shrink-0">
+                        <GlossaryTerm
+                          term={sk.key}
+                          className="truncate text-parchment"
+                        >
+                          {sk.name}
+                        </GlossaryTerm>
+                        <GlossaryTerm
+                          term={sk.ability}
+                          className="font-mono text-[10px] uppercase text-ink-muted shrink-0"
+                        >
                           {sk.ability}
-                        </span>
+                        </GlossaryTerm>
+                        {prof === "expertise" && (
+                          <GlossaryTerm
+                            term="expertise"
+                            className="text-[10px] font-bold text-gold shrink-0"
+                          >
+                            ★
+                          </GlossaryTerm>
+                        )}
                       </div>
 
                       <ActionTooltip

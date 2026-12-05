@@ -1261,7 +1261,7 @@ export async function grantNpcItemToPlayersAction(
         equipped: false,
         description:
           d.description || `Diberikan oleh ${d.giverName} dalam petualangan.`,
-        properties: [`Hadiah: ${d.giverName}`],
+        properties: ["Quest", `Hadiah: ${d.giverName}`],
       });
       if (insErr) return { ok: false, error: insErr.message };
     }
@@ -1292,6 +1292,7 @@ export async function grantNpcItemToPlayersAction(
       category: d.category,
       rarity: d.rarity,
       description: d.description,
+      isQuest: true,
       recipients,
     },
   );
@@ -1303,6 +1304,173 @@ export async function grantNpcItemToPlayersAction(
       quantity: d.quantity,
       giverName: d.giverName,
       recipients,
+    },
+  };
+}
+
+const grantCompanionSchema = z.object({
+  campaignId: z.string().uuid(),
+  targetUserId: z.string().uuid(),
+  companionName: z.string().trim().min(1, "Nama Companion wajib diisi").max(100),
+  species: z.string().trim().min(1).max(60).default("Beast"),
+  statsSummary: z.string().trim().max(240).optional().default(""),
+  description: z.string().trim().max(1000).optional().default(""),
+});
+
+export interface GrantCompanionResultData {
+  companionName: string;
+  characterId: string;
+  characterName: string;
+  targetUserId: string;
+}
+
+/**
+ * DM-only: Grants an Animal Companion (e.g. via Animal Handling in Story Reader or `👑 Aksi DM`)
+ * directly into the target player's character_features and broadcasts `companion:granted` live
+ * so the player's Avatar HUD updates immediately with 0 refresh!
+ */
+export async function grantCompanionToPlayerAction(
+  input: z.infer<typeof grantCompanionSchema>,
+): Promise<StoryActionResult<GrantCompanionResultData>> {
+  const parsed = grantCompanionSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Data companion tidak valid.",
+    };
+  }
+
+  const d = parsed.data;
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const { data: membership } = await supabase
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", d.campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership || membership.role !== "dm") {
+    return {
+      ok: false,
+      error: "Hanya Dungeon Master yang dapat memberikan Companion satwa.",
+    };
+  }
+
+  const admin = createAdminSupabaseClient();
+
+  const [memberRes, fallbackCharRes] = await Promise.all([
+    admin
+      .from("campaign_members")
+      .select("user_id, character_id")
+      .eq("campaign_id", d.campaignId)
+      .eq("user_id", d.targetUserId)
+      .maybeSingle(),
+    admin
+      .from("characters")
+      .select("id, name")
+      .eq("campaign_id", d.campaignId)
+      .eq("owner_id", d.targetUserId)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  let targetChar: { id: string; name: string } | null = null;
+  if (memberRes.data?.character_id) {
+    const { data: linked } = await admin
+      .from("characters")
+      .select("id, name")
+      .eq("id", memberRes.data.character_id)
+      .maybeSingle();
+    if (linked) targetChar = linked;
+  }
+  if (!targetChar && fallbackCharRes.data) {
+    targetChar = fallbackCharRes.data;
+  }
+
+  if (!targetChar) {
+    return {
+      ok: false,
+      error:
+        "Pemain tujuan belum menautkan karakter ke campaign ini. Minta pemain memilih/membuat karakter terlebih dahulu.",
+    };
+  }
+
+  const fullName = d.companionName.includes("(")
+    ? d.companionName
+    : `${d.companionName} (${d.species})`;
+  const fullDesc = [d.statsSummary.trim(), d.description.trim()]
+    .filter(Boolean)
+    .join(" — ");
+
+  // Replace existing Companion feature if same name, else insert cleanly
+  const { data: existingComp } = await admin
+    .from("character_features")
+    .select("id")
+    .eq("character_id", targetChar.id)
+    .eq("source", "Companion")
+    .limit(1)
+    .maybeSingle();
+
+  if (existingComp) {
+    const { error: updErr } = await admin
+      .from("character_features")
+      .update({
+        name: fullName,
+        description: fullDesc || "Companion satwa setia hasil petualangan.",
+      })
+      .eq("id", existingComp.id);
+    if (updErr) return { ok: false, error: updErr.message };
+  } else {
+    const { error: insErr } = await admin.from("character_features").insert({
+      character_id: targetChar.id,
+      name: fullName,
+      source: "Companion",
+      level_gained: 1,
+      description: fullDesc || "Companion satwa setia hasil petualangan.",
+    });
+    if (insErr) return { ok: false, error: insErr.message };
+  }
+
+  const summary = `🐾 ${fullName} resmi bergabung sebagai Companion milik ${targetChar.name}!`;
+  await admin.from("activity_log").insert({
+    campaign_id: d.campaignId,
+    actor_id: user.id,
+    entity_type: "character",
+    entity_id: targetChar.id,
+    verb: "companion.granted",
+    summary: summary.slice(0, 300),
+    visibility: "party",
+  });
+
+  await broadcastCampaignEventServer(
+    d.campaignId,
+    "character",
+    "companion_granted",
+    {
+      targetUserId: d.targetUserId,
+      characterId: targetChar.id,
+      characterName: targetChar.name,
+      companionName: fullName,
+      species: d.species,
+      statsSummary: d.statsSummary,
+      description: fullDesc,
+      summary,
+    },
+  );
+
+  return {
+    ok: true,
+    data: {
+      companionName: fullName,
+      characterId: targetChar.id,
+      characterName: targetChar.name,
+      targetUserId: d.targetUserId,
     },
   };
 }

@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, useTransition } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -96,6 +103,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { useDmGalleryStore } from "@/stores/dm-gallery-store";
 
 export function CampaignDetailClient({
   data,
@@ -142,9 +150,20 @@ export function CampaignDetailClient({
   } = data;
   const isDm = myRole === "dm";
   const ruleset = getRuleset(campaign.ruleset_id);
-  const [activeTab, setActiveTab] = useState<string>(
-    isDm && initialTab === "story" ? "story" : "members",
+  const [activeTab, setActiveTab] = useState<string>(() =>
+    isDm && (initialTab === "story" || useDmGalleryStore.getState().isOpen)
+      ? "story"
+      : "members",
   );
+
+  useEffect(() => {
+    if (!isDm) return;
+    return useDmGalleryStore.subscribe((state) => {
+      if (state.isOpen) {
+        setActiveTab("story");
+      }
+    });
+  }, [isDm]);
 
   // Instant realtime sync for DM Shop Open/Close & party HP/Rest updates (<500ms)
   const [liveShopOverride, setLiveShopOverride] = useState<{

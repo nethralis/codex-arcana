@@ -1848,9 +1848,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           {/* Left: Initiative + Avatar + Compact Identity & HP Bar */}
                           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                             <div className="flex flex-col items-center shrink-0">
-                              <span className="text-[9px] uppercase text-ink-muted">
+                              <GlossaryTerm
+                                term="initiative"
+                                className="text-[9px] uppercase text-ink-muted"
+                              >
                                 Init
-                              </span>
+                              </GlossaryTerm>
                               {data.isDm ? (
                                 <Input
                                   type="number"
@@ -2149,29 +2152,38 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {(
                                   [
-                                    ["action_used", "Aksi", comb.action_used],
-                                    ["bonus_action_used", "Bonus", comb.bonus_action_used],
-                                    ["reaction_used", "Reaksi", comb.reaction_used],
+                                    ["action_used", "Aksi", comb.action_used, "action"],
+                                    ["bonus_action_used", "Bonus", comb.bonus_action_used, "bonus_action"],
+                                    ["reaction_used", "Reaksi", comb.reaction_used, "reaction"],
                                   ] as const
-                                ).map(([field, label, used]) => (
-                                  <button
+                                ).map(([field, label, used, glossKey]) => (
+                                  <div
                                     key={field}
-                                    type="button"
-                                    disabled={!data.isDm}
-                                    onClick={() =>
-                                      patchCombatantOptimistic(comb.id, {
-                                        [field]: !used,
-                                      })
-                                    }
                                     className={cn(
-                                      "rounded border px-2 py-0.5 font-medium transition-colors",
+                                      "inline-flex items-center gap-1 rounded border px-2 py-0.5 font-medium transition-colors",
                                       used
                                         ? "border-border bg-obsidian text-ink-muted line-through"
                                         : "border-gold/40 bg-gold/10 text-gold-bright",
                                     )}
                                   >
-                                    {label}
-                                  </button>
+                                    <GlossaryTerm term={glossKey} className="text-[11px]">
+                                      {label}
+                                    </GlossaryTerm>
+                                    {data.isDm && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          patchCombatantOptimistic(comb.id, {
+                                            [field]: !used,
+                                          })
+                                        }
+                                        className="ml-0.5 text-[10px] text-ink-secondary hover:text-parchment"
+                                        aria-label={`Ubah status ${label}`}
+                                      >
+                                        {used ? "↺" : "✓"}
+                                      </button>
+                                    )}
+                                  </div>
                                 ))}
 
                                 <span className="inline-flex items-center gap-1 rounded border border-border bg-obsidian px-2 py-0.5 font-mono text-ink-secondary">
@@ -2682,8 +2694,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   <span className="font-semibold text-parchment">
                     {attackAttacker.name}
                   </span>{" "}
-                  — lemparan 1d20 + bonus dibandingkan otomatis dengan AC target
-                  (Nat 20 = Critical Hit 2× dadu, Nat 1 = Critical Miss).
+                  — lemparan 1d20 + bonus dibandingkan otomatis dengan{" "}
+                  <GlossaryTerm term="ac" className="text-parchment">
+                    AC
+                  </GlossaryTerm>{" "}
+                  target (
+                  <GlossaryTerm term="critical_hit" className="text-gold-bright">
+                    Nat 20 = Critical Hit
+                  </GlossaryTerm>{" "}
+                  2× dadu, Nat 1 = Critical Miss).
                 </DialogDescription>
               </DialogHeader>
 
@@ -2708,7 +2727,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 </div>
 
                 <div className="space-y-1">
-                  <Label className="text-xs">Mode Lemparan d20</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs">Mode Lemparan d20</Label>
+                    <span className="text-[10px] text-ink-muted">
+                      <GlossaryTerm term="advantage">Advantage</GlossaryTerm> /{" "}
+                      <GlossaryTerm term="disadvantage">
+                        Disadvantage
+                      </GlossaryTerm>
+                    </span>
+                  </div>
                   <div className="grid grid-cols-3 gap-1.5 rounded border border-border bg-abyss p-1 text-xs">
                     {(
                       [

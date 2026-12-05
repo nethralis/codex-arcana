@@ -7,6 +7,7 @@ import { getCachedSrdSpells } from "@/lib/data/srd-cache";
 export interface PlayerCharacterHudCompanion {
   name: string;
   source: string;
+  description?: string | null;
 }
 
 export interface PlayerHudSkillItem {
@@ -37,6 +38,7 @@ export interface PlayerHudInventoryItem {
   quantity: number;
   weight: number;
   equipped: boolean;
+  properties: string[];
   description: string | null;
   damageDice: string | null;
   damageType: string | null;
@@ -141,7 +143,7 @@ export async function getPlayerCharacterHudSnapshot(
         .maybeSingle(),
       supabase
         .from("character_features")
-        .select("name, source")
+        .select("name, source, description")
         .eq("character_id", charId)
         .limit(25),
       supabase
@@ -151,7 +153,7 @@ export async function getPlayerCharacterHudSnapshot(
       supabase
         .from("character_inventory")
         .select(
-          "id, name, category, rarity, quantity, weight, equipped, description, damage_dice, damage_type, armor_class_base",
+          "id, name, category, rarity, quantity, weight, equipped, properties, description, damage_dice, damage_type, armor_class_base",
         )
         .eq("character_id", charId)
         .order("equipped", { ascending: false })
@@ -168,8 +170,10 @@ export async function getPlayerCharacterHudSnapshot(
   const c = charRes.data;
   if (!c) return null;
 
-  const matchedFeature = (featRes.data ?? []).find((f) =>
-    COMPANION_REGEX.test(f.name),
+  const matchedFeature = (featRes.data ?? []).find(
+    (f) =>
+      (f.source ?? "").toLowerCase().includes("companion") ||
+      COMPANION_REGEX.test(f.name),
   );
 
   const spellById = new Map(srdSpells.map((s) => [s.id, s]));
@@ -201,6 +205,7 @@ export async function getPlayerCharacterHudSnapshot(
     quantity: row.quantity,
     weight: Number(row.weight) || 0,
     equipped: row.equipped,
+    properties: Array.isArray(row.properties) ? row.properties : [],
     description: row.description,
     damageDice: row.damage_dice,
     damageType: row.damage_type,
@@ -278,6 +283,7 @@ export async function getPlayerCharacterHudSnapshot(
       ? {
           name: matchedFeature.name,
           source: matchedFeature.source ?? "Companion",
+          description: matchedFeature.description ?? null,
         }
       : null,
   };

@@ -18,7 +18,7 @@ export const LANDSCAPE_COMPACT_MENU_CLASSES =
   "text-xs !max-h-[70%] overflow-y-auto overscroll-contain touch-pan-y";
 
 export const LANDSCAPE_COMPACT_TOAST_CLASSES =
-  "!py-2 !px-3 !text-xs !max-w-[min(22rem,55%)]";
+  "!w-full !max-w-[300px] !h-auto !min-h-0 !py-2 !px-3 !text-xs pointer-events-auto";
 
 interface LandscapePortalState {
   /**

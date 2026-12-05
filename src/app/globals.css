@@ -240,3 +240,34 @@
     margin: 10mm;
   }
 }
+
+/* Prevent Sonner's mobile <=600px fixed full-width rules from stretching inside CSS-Rotated Landscape Fullscreen */
+[data-landscape-toaster-wrapper="true"],
+[data-landscape-toaster-wrapper="true"] > section {
+  pointer-events: none !important;
+  background: transparent !important;
+  height: auto !important;
+  width: 100% !important;
+  max-width: 300px !important;
+}
+
+[data-landscape-toaster-wrapper="true"] [data-sonner-toaster] {
+  position: static !important;
+  inset: auto !important;
+  width: 100% !important;
+  max-width: 300px !important;
+  height: auto !important;
+  background: transparent !important;
+  transform: none !important;
+  z-index: auto !important;
+  pointer-events: none !important;
+}
+
+[data-landscape-toaster-wrapper="true"] [data-sonner-toast] {
+  left: auto !important;
+  right: 0 !important;
+  width: 100% !important;
+  max-width: 300px !important;
+  height: auto !important;
+  pointer-events: auto !important;
+}

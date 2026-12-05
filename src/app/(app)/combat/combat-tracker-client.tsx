@@ -302,6 +302,16 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 : {}),
             },
           }));
+          // Auto-switch player directly to newly active/prep encounter (never stay stuck on a completed tab!)
+          if (phase === "active" || phase === "prep") {
+            setSelectedEncId((prevId) => {
+              const curEnc = data.encounters.find((e) => e.id === prevId);
+              if (!curEnc || curEnc.status === "completed" || !data.isDm) {
+                return encId;
+              }
+              return prevId;
+            });
+          }
           // Reset movement & actions optimistically when Combat starts Round 1
           if (phase === "active") {
             const targetEnc = data.encounters.find((e) => e.id === encId);
@@ -863,11 +873,20 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     },
   });
 
-  const [selectedEncId, setSelectedEncId] = useState<string>(
-    data.encounters[0]?.id ?? "",
-  );
+  const defaultEncounterId = useMemo(() => {
+    const activeEnc = data.encounters.find((e) => e.status === "active");
+    if (activeEnc) return activeEnc.id;
+    const prepEnc = data.encounters.find(
+      (e) => e.status === "prep" && (data.isDm || e.is_visible_to_players),
+    );
+    if (prepEnc) return prepEnc.id;
+    return data.encounters[0]?.id ?? "";
+  }, [data.encounters, data.isDm]);
+
+  const [selectedEncId, setSelectedEncId] = useState<string>(defaultEncounterId);
   const rawActiveEncounter =
     data.encounters.find((e) => e.id === selectedEncId) ??
+    data.encounters.find((e) => e.id === defaultEncounterId) ??
     data.encounters[0] ??
     null;
 

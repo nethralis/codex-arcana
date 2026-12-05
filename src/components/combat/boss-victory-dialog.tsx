@@ -211,29 +211,29 @@ export function BossVictoryDialog({
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
           className={cn(
-            "flex flex-col !overflow-hidden border-2 border-gold/65 bg-obsidian !p-0 !gap-0 text-parchment shadow-[0_24px_80px_rgba(0,0,0,0.94)]",
+            "!block !h-auto !overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] border-2 border-gold/65 bg-obsidian !p-0 !gap-0 text-parchment shadow-[0_24px_80px_rgba(0,0,0,0.94)]",
             isLandscapeFullscreen
-              ? "w-[94%] !max-w-2xl h-[90%] !max-h-[90%]"
-              : "w-[95vw] max-w-2xl max-h-[90dvh]",
+              ? "!w-[94%] !max-w-2xl !max-h-[92%]"
+              : "w-[95vw] max-w-2xl max-h-[88dvh]",
           )}
         >
-          {/* Boss Header */}
+          {/* Compact Boss Header + Tabs (scrolls naturally with the dialog — zero nested scroll jank!) */}
           <DialogHeader
             className={cn(
-              "shrink-0 border-b border-gold/30 bg-gradient-to-r from-[#2c1f0e] via-obsidian to-[#221218] text-left",
-              isLandscapeFullscreen ? "px-3 py-2" : "px-4 py-3.5",
+              "border-b border-gold/30 bg-gradient-to-r from-[#2c1f0e] via-obsidian to-[#221218] text-left",
+              isLandscapeFullscreen ? "px-3 py-2 space-y-1.5" : "px-4 py-3 space-y-2.5",
             )}
           >
             <div
               className={cn(
                 "flex items-center pr-7",
-                isLandscapeFullscreen ? "gap-2.5" : "gap-3.5",
+                isLandscapeFullscreen ? "gap-2" : "gap-3",
               )}
             >
               <div
                 className={cn(
-                  "relative shrink-0 overflow-hidden rounded-lg border-2 border-gold/70 bg-abyss shadow-lg",
-                  isLandscapeFullscreen ? "size-11" : "size-16",
+                  "relative shrink-0 overflow-hidden rounded-md border border-gold/70 bg-abyss shadow",
+                  isLandscapeFullscreen ? "size-9" : "size-12",
                 )}
               >
                 {victory.bossPortraitUrl ? (
@@ -244,135 +244,150 @@ export function BossVictoryDialog({
                     className={cn(
                       "size-full",
                       victory.bossPortraitUrl.startsWith("/sprites/")
-                        ? "p-1 object-contain [image-rendering:pixelated]"
+                        ? "p-0.5 object-contain [image-rendering:pixelated]"
                         : "object-cover",
                     )}
                   />
                 ) : (
                   <div className="flex size-full items-center justify-center text-gold">
-                    <Trophy className={isLandscapeFullscreen ? "size-5" : "size-8"} />
+                    <Trophy className={isLandscapeFullscreen ? "size-4" : "size-6"} />
                   </div>
                 )}
-                <span className="absolute -bottom-0.5 inset-x-0 bg-crimson-rpg/90 text-center text-[8px] font-bold uppercase tracking-wider text-parchment py-0.5">
-                  Tumbang
-                </span>
               </div>
 
-              <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge className="bg-gold text-abyss font-bold text-[10px] uppercase tracking-wider">
-                    <Swords className="mr-1 size-3" /> Boss Dikalahkan!
+                  <Badge className="bg-gold text-abyss font-bold text-[9.5px] uppercase tracking-wider px-1.5 py-0">
+                    <Swords className="mr-0.5 size-2.5" /> Boss Dikalahkan!
                   </Badge>
+                  <DialogTitle
+                    className={cn(
+                      "font-display font-bold text-gold-bright truncate",
+                      isLandscapeFullscreen ? "text-sm" : "text-lg",
+                    )}
+                  >
+                    {victory.bossName}
+                  </DialogTitle>
                   <Badge
                     variant="outline"
-                    className="border-gold/40 bg-abyss font-mono text-[10px] text-gold-bright"
+                    className="border-gold/40 bg-abyss font-mono text-[9.5px] text-gold-bright px-1.5 py-0"
                   >
                     {victory.bossCrLabel}
                   </Badge>
                   <Badge
                     variant="outline"
-                    className="border-border bg-abyss font-mono text-[10px] text-ink-secondary"
+                    className="border-border bg-abyss font-mono text-[9.5px] text-ink-secondary px-1.5 py-0"
                   >
                     {victory.roundsCount} Ronde
                   </Badge>
                 </div>
-                <DialogTitle
-                  className={cn(
-                    "font-display font-bold text-gold-bright truncate",
-                    isLandscapeFullscreen ? "text-base" : "text-xl",
-                  )}
-                >
-                  {victory.bossName}
-                </DialogTitle>
-                <DialogDescription className="text-xs text-ink-secondary truncate">
+                <DialogDescription className="text-[11px] text-ink-secondary truncate mt-0.5">
                   {victory.encounterName}
                 </DialogDescription>
               </div>
             </div>
 
-            {/* 2 Tabs: Ringkasan & Statistik | Loot & Klaim */}
-            <div
-              className={cn(
-                "grid grid-cols-2 gap-1 rounded-md bg-abyss/90 p-1 text-xs",
-                isLandscapeFullscreen ? "mt-2" : "mt-3",
-              )}
-            >
+            {/* 2 Compact Tabs: Ringkasan & Statistik | Loot & Klaim */}
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-abyss/90 p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setTab("summary")}
                 className={cn(
                   "flex items-center justify-center gap-1.5 rounded font-semibold transition-colors",
-                  isLandscapeFullscreen ? "py-1 text-[11px]" : "py-1.5",
+                  isLandscapeFullscreen ? "py-1 text-[10.5px]" : "py-1.5 text-xs",
                   tab === "summary"
                     ? "bg-gold text-abyss"
                     : "text-ink-secondary hover:text-parchment",
                 )}
               >
-                <Trophy className="size-3.5" /> Ringkasan &amp; Statistik
+                <Trophy className="size-3" /> Ringkasan &amp; Statistik
               </button>
               <button
                 type="button"
                 onClick={() => setTab("loot")}
                 className={cn(
                   "flex items-center justify-center gap-1.5 rounded font-semibold transition-colors",
-                  isLandscapeFullscreen ? "py-1 text-[11px]" : "py-1.5",
+                  isLandscapeFullscreen ? "py-1 text-[10.5px]" : "py-1.5 text-xs",
                   tab === "loot"
                     ? "bg-gold text-abyss"
                     : "text-ink-secondary hover:text-parchment",
                 )}
               >
-                <Gift className="size-3.5" /> Loot &amp; Klaim (
+                <Gift className="size-3" /> Loot &amp; Klaim (
                 {victory.lootPool.length})
               </button>
             </div>
           </DialogHeader>
 
-          {/* Scrollable Body (Touch-friendly in Landscape Fullscreen & Portrait) */}
+          {/* Compact Content Body (single smooth scroll via parent DialogContent) */}
           <div
             className={cn(
-              "flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] text-xs",
-              isLandscapeFullscreen ? "p-3 space-y-2.5" : "p-4 space-y-4",
+              "text-xs",
+              isLandscapeFullscreen ? "p-2.5 space-y-2" : "p-3.5 space-y-3",
             )}
           >
             {tab === "summary" ? (
               <>
-                {/* XP & Gold per Player */}
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div className="rounded-md border border-gold/40 bg-abyss/85 p-3 text-center space-y-0.5">
-                    <p className="text-[10px] uppercase tracking-wider text-ink-muted">
-                      XP per Pemain
-                    </p>
-                    <p className="font-mono text-xl font-bold text-gold-bright">
-                      +{victory.xpEach} XP
-                    </p>
+                {/* Compact XP, Gold & MVP Row */}
+                <div
+                  className={cn(
+                    "grid gap-1.5",
+                    victory.mvpCharacterName && isLandscapeFullscreen
+                      ? "grid-cols-3"
+                      : "grid-cols-2",
+                  )}
+                >
+                  <div className="rounded-md border border-gold/40 bg-abyss/85 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[10px] uppercase tracking-wider text-ink-muted">
+                      XP
+                    </span>
+                    <span className="font-mono text-sm sm:text-base font-bold text-gold-bright">
+                      +{victory.xpEach}
+                    </span>
                   </div>
-                  <div className="rounded-md border border-emerald-rpg/45 bg-abyss/85 p-3 text-center space-y-0.5">
-                    <p className="text-[10px] uppercase tracking-wider text-ink-muted">
-                      Koin per Pemain
-                    </p>
-                    <p className="font-mono text-xl font-bold text-emerald-300 inline-flex items-center justify-center gap-1">
-                      <Coins className="size-4 text-gold" />+
+                  <div className="rounded-md border border-emerald-rpg/45 bg-abyss/85 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[10px] uppercase tracking-wider text-ink-muted">
+                      Koin
+                    </span>
+                    <span className="font-mono text-sm sm:text-base font-bold text-emerald-300 inline-flex items-center gap-1">
+                      <Coins className="size-3.5 text-gold" />+
                       {formatCopperShort(victory.copperEach)}
-                    </p>
+                    </span>
                   </div>
+                  {victory.mvpCharacterName && isLandscapeFullscreen && (
+                    <div className="rounded-md border border-gold/70 bg-gradient-to-r from-[#34260e] to-abyss/90 px-2.5 py-1.5 flex items-center justify-between gap-1.5 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Crown className="size-3.5 shrink-0 text-gold-bright" />
+                        <span className="font-display text-xs font-bold text-gold-bright truncate">
+                          {victory.mvpCharacterName}
+                        </span>
+                      </div>
+                      {victory.lootPool.some((i) => i.mvpOnly) && (
+                        <button
+                          type="button"
+                          onClick={() => setTab("loot")}
+                          className="shrink-0 rounded bg-gold px-1.5 py-0.5 text-[9.5px] font-bold text-abyss hover:bg-gold-bright"
+                        >
+                          Loot
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                {/* MVP Highlight Card */}
-                {victory.mvpCharacterName && (
-                  <div className="rounded-lg border-2 border-gold/70 bg-gradient-to-r from-[#34260e] via-abyss/90 to-[#18202c] p-3.5 flex items-center justify-between gap-3 shadow-lg">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex size-11 shrink-0 items-center justify-center rounded-full border-2 border-gold bg-gold/20 text-gold-bright">
-                        <Crown className="size-6" />
+                {/* Portrait MVP Highlight Card (compact) */}
+                {victory.mvpCharacterName && !isLandscapeFullscreen && (
+                  <div className="rounded-md border border-gold/70 bg-gradient-to-r from-[#34260e] via-abyss/90 to-[#18202c] px-3 py-2 flex items-center justify-between gap-2.5 shadow">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex size-8 shrink-0 items-center justify-center rounded-full border border-gold bg-gold/20 text-gold-bright">
+                        <Crown className="size-4" />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-[10px] font-bold uppercase tracking-widest text-gold">
+                        <p className="text-[9.5px] font-bold uppercase tracking-wider text-gold">
                           👑 MVP Pertarungan
                         </p>
-                        <p className="font-display text-lg font-bold text-parchment truncate">
+                        <p className="font-display text-sm font-bold text-parchment truncate">
                           {victory.mvpCharacterName}
-                        </p>
-                        <p className="text-[11px] text-ink-secondary">
-                          Kontribusi tempur tertinggi — berhak mengklaim Item Rare Eksklusif MVP!
                         </p>
                       </div>
                     </div>
@@ -381,7 +396,7 @@ export function BossVictoryDialog({
                         type="button"
                         size="xs"
                         onClick={() => setTab("loot")}
-                        className="bg-gold text-abyss font-bold hover:bg-gold-bright shrink-0"
+                        className="bg-gold text-abyss font-bold hover:bg-gold-bright shrink-0 h-7 text-[10.5px]"
                       >
                         <Sparkles className="size-3" /> Lihat Loot
                       </Button>
@@ -389,89 +404,83 @@ export function BossVictoryDialog({
                   </div>
                 )}
 
-                {/* Per-Player Contribution Stats Table */}
-                <div className="space-y-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-gold">
+                {/* Per-Player Contribution Stats (Simple Compact Cards) */}
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gold">
                     Statistik Kontribusi Pemain
                   </p>
                   {victory.playerStats.length === 0 ? (
-                    <p className="rounded border border-dashed border-border py-6 text-center text-ink-muted">
+                    <p className="rounded border border-dashed border-border py-4 text-center text-[11px] text-ink-muted">
                       Belum ada catatan statistik per karakter pada encounter ini.
                     </p>
                   ) : (
-                    <div className="space-y-2">
+                    <div
+                      className={cn(
+                        "grid gap-1.5",
+                        isLandscapeFullscreen ? "grid-cols-2" : "grid-cols-1",
+                      )}
+                    >
                       {victory.playerStats.map((st) => {
                         const isMvp = st.characterId === victory.mvpCharacterId;
                         return (
                           <div
                             key={st.characterId}
                             className={cn(
-                              "rounded-md border p-3 space-y-2",
+                              "rounded-md border px-2 py-1.5 space-y-1",
                               isMvp
                                 ? "border-gold/60 bg-gold/10"
                                 : "border-border bg-abyss/75",
                             )}
                           >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span className="font-display text-sm font-bold text-parchment truncate">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="font-display text-xs font-bold text-parchment truncate">
                                   {isMvp ? "👑 " : ""}
                                   {st.characterName}
                                 </span>
                                 {st.className && (
-                                  <Badge
-                                    variant="outline"
-                                    className="border-border text-[9.5px] text-ink-secondary"
-                                  >
+                                  <span className="text-[9.5px] text-ink-muted truncate">
                                     {st.className}
-                                  </Badge>
+                                  </span>
                                 )}
                               </div>
                               {isMvp && (
-                                <Badge className="bg-gold text-abyss font-bold text-[9.5px]">
+                                <Badge className="bg-gold text-abyss font-bold text-[8.5px] px-1 py-0 h-3.5">
                                   MVP
                                 </Badge>
                               )}
                             </div>
 
-                            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6 font-mono text-[10.5px]">
-                              <div className="rounded bg-obsidian px-2 py-1 text-center">
-                                <p className="text-[9px] text-ink-muted">Damage</p>
-                                <p className="font-bold text-crimson-soft">
-                                  {st.damageDealt}
-                                </p>
+                            <div className="grid grid-cols-6 gap-1 font-mono text-[9.5px]">
+                              <div className="rounded bg-obsidian px-1 py-0.5 text-center">
+                                <span className="block text-[8px] text-ink-muted">DMG</span>
+                                <span className="font-bold text-crimson-soft">{st.damageDealt}</span>
                               </div>
-                              <div className="rounded bg-obsidian px-2 py-1 text-center">
-                                <p className="text-[9px] text-ink-muted">Hit</p>
-                                <p className="font-bold text-parchment">
-                                  {st.hits}
-                                </p>
+                              <div className="rounded bg-obsidian px-1 py-0.5 text-center">
+                                <span className="block text-[8px] text-ink-muted">HIT</span>
+                                <span className="font-bold text-parchment">{st.hits}</span>
                               </div>
-                              <div className="rounded bg-obsidian px-2 py-1 text-center">
-                                <p className="text-[9px] text-ink-muted">Crit</p>
-                                <p className="font-bold text-gold-bright">
-                                  {st.criticalHits}
-                                </p>
+                              <div className="rounded bg-obsidian px-1 py-0.5 text-center">
+                                <span className="block text-[8px] text-ink-muted">CRIT</span>
+                                <span className="font-bold text-gold-bright">{st.criticalHits}</span>
                               </div>
-                              <div className="rounded bg-obsidian px-2 py-1 text-center">
-                                <p className="text-[9px] text-ink-muted">Heal</p>
-                                <p className="font-bold text-emerald-300">
-                                  <Heart className="inline size-2.5 mr-0.5" />
+                              <div className="rounded bg-obsidian px-1 py-0.5 text-center">
+                                <span className="block text-[8px] text-ink-muted">HEAL</span>
+                                <span className="font-bold text-emerald-300">
+                                  <Heart className="inline size-2 mr-0.5" />
                                   {st.totalHeal}
-                                </p>
+                                </span>
                               </div>
-                              <div className="rounded bg-obsidian px-2 py-1 text-center">
-                                <p className="text-[9px] text-ink-muted">Tank</p>
-                                <p className="font-bold text-sky-300">
-                                  <Shield className="inline size-2.5 mr-0.5" />
+                              <div className="rounded bg-obsidian px-1 py-0.5 text-center">
+                                <span className="block text-[8px] text-ink-muted">TANK</span>
+                                <span className="font-bold text-sky-300">
+                                  <Shield className="inline size-2 mr-0.5" />
                                   {st.damageTaken}
-                                </p>
+                                </span>
                               </div>
-                              <div className="rounded bg-obsidian px-2 py-1 text-center">
-                                <p className="text-[9px] text-ink-muted">Utility</p>
-                                <p className="font-bold text-purple-300">
-                                  {st.utilitySuccesses}
-                                </p>
+                              <div className="rounded bg-obsidian px-1 py-0.5 text-center">
+                                <span className="block text-[8px] text-ink-muted">UTIL</span>
+                                <span className="font-bold text-purple-300">{st.utilitySuccesses}</span>
                               </div>
                             </div>
                           </div>
@@ -482,20 +491,28 @@ export function BossVictoryDialog({
                 </div>
               </>
             ) : (
-              /* TAB 2: LOOT & KLAIM */
-              <div className="space-y-4">
+              /* TAB 2: LOOT & KLAIM (Compact 2-Column Grid in Landscape!) */
+              <div className="space-y-2.5">
                 {victory.lootPool.length === 0 ? (
-                  <p className="rounded border border-dashed border-border py-10 text-center text-ink-muted">
+                  <p className="rounded border border-dashed border-border py-6 text-center text-[11px] text-ink-muted">
                     Tidak ada item loot tambahan pada encounter ini — XP &amp; Koin sudah masuk otomatis ke Character Sheet.
                   </p>
                 ) : (
                   <>
                     {/* 1. MVP Exclusive Rare Item */}
                     {mvpItems.length > 0 && (
-                      <div className="space-y-2">
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-gold-bright flex items-center gap-1.5">
-                          <Crown className="size-3.5 text-gold" /> Item Rare Eksklusif MVP
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-gold-bright flex items-center gap-1">
+                          <Crown className="size-3 text-gold" /> Item Rare Eksklusif MVP
                         </p>
+                        <div
+                          className={cn(
+                            "grid gap-1.5",
+                            isLandscapeFullscreen && mvpItems.length > 1
+                              ? "grid-cols-2"
+                              : "grid-cols-1",
+                          )}
+                        >
                         {mvpItems.map((item) => {
                           const check = canPlayerClaimVictoryLoot({
                             item,
@@ -508,9 +525,9 @@ export function BossVictoryDialog({
                           return (
                             <div
                               key={item.lootId}
-                              className="flex flex-col gap-2.5 rounded-lg border-2 border-gold/70 bg-gradient-to-r from-[#2e2310] via-abyss/90 to-obsidian p-3 sm:flex-row sm:items-center sm:justify-between"
+                              className="flex items-center justify-between gap-2 rounded-md border border-gold/70 bg-gradient-to-r from-[#2e2310] via-abyss/90 to-obsidian px-2.5 py-2"
                             >
-                              <div className="flex items-start gap-3 min-w-0">
+                              <div className="flex items-center gap-2 min-w-0">
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                 <img
                                   src={
@@ -518,10 +535,10 @@ export function BossVictoryDialog({
                                     resolveItemIconUrl(item.name, item.category)
                                   }
                                   alt={item.name}
-                                  className="size-12 shrink-0 rounded-md border border-gold/60 bg-obsidian object-contain p-1"
+                                  className="size-9 shrink-0 rounded border border-gold/60 bg-obsidian object-contain p-0.5"
                                 />
-                                <div className="min-w-0 space-y-1">
-                                  <div className="flex flex-wrap items-center gap-1.5">
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1">
                                     <ItemDetailTooltip
                                       locale="id"
                                       item={{
@@ -535,25 +552,25 @@ export function BossVictoryDialog({
                                         armorClassBase: item.armorClassBase,
                                         magicBonus: item.magicBonus,
                                       }}
-                                      className="font-display text-sm font-bold text-gold-bright"
+                                      className="font-display text-xs font-bold text-gold-bright truncate"
                                     >
                                       {item.name}
                                     </ItemDetailTooltip>
                                     <Badge
                                       variant="outline"
                                       className={cn(
-                                        "text-[9.5px] capitalize",
+                                        "text-[8.5px] px-1 py-0 capitalize",
                                         RARITY_BADGE_STYLE[item.rarity] ??
                                           RARITY_BADGE_STYLE.rare,
                                       )}
                                     >
                                       {item.rarity.replace("_", " ")}
                                     </Badge>
-                                    <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-ink-muted">
+                                    <span className="inline-flex items-center gap-0.5 font-mono text-[9.5px] text-ink-muted">
                                       <Scale className="size-2.5" /> {item.weight} lb
                                     </span>
                                   </div>
-                                  <p className="text-[11px] text-ink-secondary leading-snug">
+                                  <p className="text-[10px] text-ink-secondary line-clamp-1">
                                     {item.description}
                                   </p>
                                 </div>
@@ -561,13 +578,12 @@ export function BossVictoryDialog({
 
                               <div className="shrink-0">
                                 {isDm ? (
-                                  <Badge className="border border-gold/45 bg-gold/15 text-gold-bright text-[10px]">
-                                    👑 Khusus MVP:{" "}
-                                    {victory.mvpCharacterName ?? "MVP"}
+                                  <Badge className="border border-gold/45 bg-gold/15 text-gold-bright text-[9.5px]">
+                                    👑 MVP: {victory.mvpCharacterName ?? "MVP"}
                                   </Badge>
                                 ) : check.reason === "already_claimed" ? (
-                                  <Badge className="bg-emerald-rpg text-parchment font-semibold text-[10px]">
-                                    <Check className="mr-1 size-3" /> Sudah Diklaim
+                                  <Badge className="bg-emerald-rpg text-parchment font-semibold text-[9.5px]">
+                                    <Check className="mr-0.5 size-2.5" /> Diklaim
                                   </Badge>
                                 ) : check.allowed ? (
                                   <Button
@@ -575,42 +591,47 @@ export function BossVictoryDialog({
                                     size="xs"
                                     disabled={busy}
                                     onClick={() => handleClaimLoot(item)}
-                                    className="w-full sm:w-auto bg-gold text-abyss font-bold hover:bg-gold-bright"
+                                    className="h-7 px-2 bg-gold text-abyss font-bold hover:bg-gold-bright text-[10.5px]"
                                   >
                                     {busy ? (
                                       <Loader2 className="size-3 animate-spin" />
                                     ) : (
                                       <Crown className="size-3" />
                                     )}
-                                    Klaim (MVP)
+                                    Klaim
                                   </Button>
                                 ) : (
-                                  <span className="inline-flex items-center gap-1 rounded border border-border bg-obsidian px-2 py-1 text-[10.5px] text-ink-muted">
-                                    <Lock className="size-3 text-gold/70" />
-                                    Khusus MVP:{" "}
-                                    {victory.mvpCharacterName ?? "MVP"}
+                                  <span className="inline-flex items-center gap-1 rounded border border-border bg-obsidian px-1.5 py-0.5 text-[9.5px] text-ink-muted">
+                                    <Lock className="size-2.5 text-gold/70" />
+                                    MVP
                                   </span>
                                 )}
                               </div>
                             </div>
                           );
                         })}
+                        </div>
                       </div>
                     )}
 
-                    {/* 2. Shared Loot Pool (Each player claims their own share!) */}
+                    {/* 2. Shared Loot Pool (Compact 2-Col Grid in Landscape) */}
                     {sharedItems.length > 0 && (
-                      <div className="space-y-2">
+                      <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
-                            <Gift className="size-3.5" /> Loot Bersama (Jatah Tiap Pemain)
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1">
+                            <Gift className="size-3" /> Loot Bersama (Jatah Tiap Pemain)
                           </p>
-                          <span className="text-[10px] text-ink-muted">
-                            Tidak rebutan — tiap pemain bisa klaim 1×
+                          <span className="text-[9.5px] text-ink-muted">
+                            Tiap pemain klaim 1×
                           </span>
                         </div>
 
-                        <div className="space-y-2">
+                        <div
+                          className={cn(
+                            "grid gap-1.5",
+                            isLandscapeFullscreen ? "grid-cols-2" : "grid-cols-1",
+                          )}
+                        >
                           {sharedItems.map((item) => {
                             const claimed = claimedIds.includes(item.lootId);
                             const busy = isPending && claimingId === item.lootId;
@@ -618,9 +639,9 @@ export function BossVictoryDialog({
                             return (
                               <div
                                 key={item.lootId}
-                                className="flex flex-col gap-2 rounded-md border border-border bg-abyss/80 p-3 sm:flex-row sm:items-center sm:justify-between"
+                                className="flex items-center justify-between gap-2 rounded-md border border-border bg-abyss/80 px-2.5 py-1.5"
                               >
-                                <div className="flex items-start gap-2.5 min-w-0">
+                                <div className="flex items-center gap-2 min-w-0">
                                   {/* eslint-disable-next-line @next/next/no-img-element */}
                                   <img
                                     src={
@@ -631,10 +652,10 @@ export function BossVictoryDialog({
                                       )
                                     }
                                     alt={item.name}
-                                    className="size-10 shrink-0 rounded border border-border bg-obsidian object-contain p-0.5"
+                                    className="size-8 shrink-0 rounded border border-border bg-obsidian object-contain p-0.5"
                                   />
-                                  <div className="min-w-0 space-y-0.5">
-                                    <div className="flex flex-wrap items-center gap-1.5">
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1">
                                       <ItemDetailTooltip
                                         locale="id"
                                         item={{
@@ -648,28 +669,18 @@ export function BossVictoryDialog({
                                           armorClassBase: item.armorClassBase,
                                           magicBonus: item.magicBonus,
                                         }}
-                                        className="font-semibold text-parchment"
+                                        className="font-semibold text-[11.5px] text-parchment truncate"
                                       >
                                         {item.quantity > 1
                                           ? `${item.quantity}× `
                                           : ""}
                                         {item.name}
                                       </ItemDetailTooltip>
-                                      <Badge
-                                        variant="outline"
-                                        className={cn(
-                                          "text-[9.5px] capitalize",
-                                          RARITY_BADGE_STYLE[item.rarity] ??
-                                            RARITY_BADGE_STYLE.common,
-                                        )}
-                                      >
-                                        {item.rarity.replace("_", " ")}
-                                      </Badge>
-                                      <span className="font-mono text-[10px] text-ink-muted">
+                                      <span className="font-mono text-[9px] text-ink-muted">
                                         {item.weight} lb
                                       </span>
                                     </div>
-                                    <p className="text-[11px] text-ink-secondary line-clamp-2">
+                                    <p className="text-[10px] text-ink-secondary line-clamp-1">
                                       {item.description}
                                     </p>
                                   </div>
@@ -679,13 +690,13 @@ export function BossVictoryDialog({
                                   {isDm ? (
                                     <Badge
                                       variant="outline"
-                                      className="border-emerald-rpg/40 text-[10px] text-emerald-300"
+                                      className="border-emerald-rpg/40 text-[9px] text-emerald-300 px-1.5 py-0"
                                     >
-                                      Bisa diklaim semua pemain
+                                      Party
                                     </Badge>
                                   ) : claimed ? (
-                                    <Badge className="bg-emerald-rpg text-parchment font-semibold text-[10px]">
-                                      <Check className="mr-1 size-3" /> Sudah Diklaim
+                                    <Badge className="bg-emerald-rpg text-parchment font-semibold text-[9.5px]">
+                                      <Check className="mr-0.5 size-2.5" /> Klaim
                                     </Badge>
                                   ) : (
                                     <Button
@@ -693,7 +704,7 @@ export function BossVictoryDialog({
                                       size="xs"
                                       disabled={busy || !myCharacterId}
                                       onClick={() => handleClaimLoot(item)}
-                                      className="w-full sm:w-auto bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90"
+                                      className="h-7 px-2 bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90 text-[10.5px]"
                                     >
                                       {busy ? (
                                         <Loader2 className="size-3 animate-spin" />

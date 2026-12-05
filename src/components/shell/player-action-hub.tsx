@@ -5,13 +5,11 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
   Backpack,
-  Check,
   ChevronDown,
   ChevronRight,
   Compass,
   Dices,
   Eye,
-  Footprints,
   Heart,
   Loader2,
   Lock,
@@ -35,11 +33,7 @@ import type {
 import type { VillageShopCatalog } from "@/game/adventures/shops";
 import { formatCheckWithModifier } from "@/game/skills/check-engine";
 import { resolveSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions";
-import {
-  performCombatBasicAction,
-  resolveAttackAction,
-  stepEncounterTurnAction,
-} from "@/app/(app)/combat/actions";
+import { resolveAttackAction } from "@/app/(app)/combat/actions";
 import { abilityModifier } from "@/game/rules/core";
 import { roll, type RollMode } from "@/game/dice";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
@@ -194,7 +188,6 @@ export function PlayerActionHub({
   } | null>(null);
 
   const [isRolling, startRollTransition] = useTransition();
-  const [isCombatActionPending, startCombatAction] = useTransition();
   const openDiceDrawer = useUiStore((s) => s.openDiceDrawer);
   const landscapeContainer = useLandscapePortalStore((s) => s.container);
 
@@ -293,10 +286,6 @@ export function PlayerActionHub({
       ? (liveState.combatPhase ?? (liveState.hasActiveCombat ? "active" : "none"))
       : (initialExtras.combatPhase ??
         (initialExtras.hasActiveCombat ? "active" : "none"));
-  const effectiveEncounterId =
-    liveState?.campaignId === campaignId
-      ? (liveState.activeEncounterId ?? null)
-      : (initialExtras.activeEncounterId ?? null);
   const effectiveEncounterName =
     liveState?.campaignId === campaignId
       ? liveState.activeEncounterName
@@ -305,25 +294,10 @@ export function PlayerActionHub({
     liveState?.campaignId === campaignId
       ? liveState.activeTurnCharacterId
       : (initialExtras.activeTurnCharacterId ?? null);
-  const effectiveActiveTurnName =
-    liveState?.campaignId === campaignId
-      ? (liveState.activeTurnCombatantName ?? null)
-      : (initialExtras.activeTurnCombatantName ?? null);
-  const effectivePlayerCombat =
-    liveState?.campaignId === campaignId
-      ? (liveState.playerCombatState ?? null)
-      : (initialExtras.playerCombatState ?? null);
   const effectiveCharacter =
     liveState?.campaignId === campaignId
       ? liveState.activePlayerCharacter
       : initialCharacter;
-
-  const isMyActiveCombatTurn = Boolean(
-    effectiveCombatPhase === "active" &&
-      effectiveCharacter &&
-      effectiveActiveTurnCharId &&
-      effectiveActiveTurnCharId === effectiveCharacter.id,
-  );
 
   const pendingForMe = useMemo(
     () =>
@@ -1420,189 +1394,6 @@ export function PlayerActionHub({
                   >
                     <Link href="/combat">🗺️ Atur Posisi di Battle Map</Link>
                   </Button>
-                </div>
-              )}
-
-              {effectiveCombatPhase === "active" && (
-                <div className="bg-gradient-to-br from-[#2a1216] via-obsidian to-[#121922] px-3.5 py-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-display text-[11px] font-bold uppercase tracking-wider text-crimson-soft">
-                      <Swords className="size-3.5" /> Mode Pertarungan
-                    </span>
-                    <Badge
-                      className={cn(
-                        "h-4 px-1.5 text-[9.5px] font-bold",
-                        isMyActiveCombatTurn
-                          ? "bg-emerald-rpg text-parchment"
-                          : "bg-abyss border border-border text-ink-secondary",
-                      )}
-                    >
-                      {isMyActiveCombatTurn
-                        ? "⚔️ Giliran Kamu"
-                        : effectiveActiveTurnName
-                          ? `Giliran: ${effectiveActiveTurnName}`
-                          : "Aktif"}
-                    </Badge>
-                  </div>
-
-                  {effectivePlayerCombat && (
-                    <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border/80 bg-abyss/80 px-2.5 py-1.5 font-mono text-[10.5px]">
-                      <span className="inline-flex items-center gap-1 text-gold-bright font-semibold">
-                        <Footprints className="size-3 text-gold" />
-                        Sisa{" "}
-                        {Math.max(
-                          0,
-                          effectivePlayerCombat.movementMaxSq -
-                            effectivePlayerCombat.movementUsedSq,
-                        )}
-                        /{effectivePlayerCombat.movementMaxSq} sq
-                      </span>
-                      <span className="text-border">·</span>
-                      <span
-                        className={
-                          effectivePlayerCombat.actionUsed
-                            ? "text-ink-muted line-through"
-                            : "text-emerald-300 font-semibold"
-                        }
-                      >
-                        Aksi
-                      </span>
-                      <span className="text-border">·</span>
-                      <span
-                        className={
-                          effectivePlayerCombat.bonusActionUsed
-                            ? "text-ink-muted line-through"
-                            : "text-amber-300 font-semibold"
-                        }
-                      >
-                        Bonus
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <Button
-                      asChild
-                      size="xs"
-                      onClick={() => setHubOpen(false)}
-                      className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 text-[11px]"
-                    >
-                      <Link href="/combat">
-                        <Swords className="size-3.5" /> Serang
-                      </Link>
-                    </Button>
-                    <Button
-                      asChild
-                      size="xs"
-                      variant="outline"
-                      onClick={() => setHubOpen(false)}
-                      className="border-sky-400/50 bg-sky-500/15 text-sky-100 font-semibold hover:bg-sky-500/25 text-[11px]"
-                    >
-                      <Link href="/combat">
-                        <Sparkles className="size-3.5" /> Mantra
-                      </Link>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      onClick={() => {
-                        setHubOpen(false);
-                        setDrawerOpen(true);
-                      }}
-                      className="border-border bg-abyss text-parchment hover:border-gold/45 text-[11px]"
-                    >
-                      <Backpack className="size-3.5 text-gold" /> Pakai Item
-                    </Button>
-                    <div className="grid grid-cols-2 gap-1">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={
-                          isCombatActionPending ||
-                          !isMyActiveCombatTurn ||
-                          !effectiveEncounterId ||
-                          !effectivePlayerCombat
-                        }
-                        onClick={() => {
-                          if (!effectiveEncounterId || !effectivePlayerCombat) return;
-                          startCombatAction(async () => {
-                            const res = await performCombatBasicAction({
-                              encounterId: effectiveEncounterId,
-                              combatantId: effectivePlayerCombat.combatantId,
-                              actionType: "dodge",
-                            });
-                            if (!res.ok) {
-                              toast.error(res.error ?? "Gagal Dodge.");
-                            } else {
-                              toast.success("🛡️ Dodge aktif sampai giliran berikutnya!");
-                              void fetchLive({ force: true });
-                            }
-                          });
-                        }}
-                        className="border-emerald-400/45 bg-abyss px-1 text-emerald-200 hover:bg-emerald-500/15 text-[10px] disabled:opacity-40"
-                      >
-                        🛡️ Dodge
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={
-                          isCombatActionPending ||
-                          !isMyActiveCombatTurn ||
-                          !effectiveEncounterId ||
-                          !effectivePlayerCombat
-                        }
-                        onClick={() => {
-                          if (!effectiveEncounterId || !effectivePlayerCombat) return;
-                          startCombatAction(async () => {
-                            const res = await performCombatBasicAction({
-                              encounterId: effectiveEncounterId,
-                              combatantId: effectivePlayerCombat.combatantId,
-                              actionType: "dash",
-                            });
-                            if (!res.ok) {
-                              toast.error(res.error ?? "Gagal Dash.");
-                            } else {
-                              toast.success("💨 Dash aktif! Jarak gerak 2× lipat.");
-                              void fetchLive({ force: true });
-                            }
-                          });
-                        }}
-                        className="border-sky-400/45 bg-abyss px-1 text-sky-200 hover:bg-sky-500/15 text-[10px] disabled:opacity-40"
-                      >
-                        💨 Dash
-                      </Button>
-                    </div>
-                  </div>
-
-                  {isMyActiveCombatTurn && effectiveEncounterId && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      disabled={isCombatActionPending}
-                      onClick={() => {
-                        startCombatAction(async () => {
-                          const res = await stepEncounterTurnAction(
-                            effectiveEncounterId,
-                            "next",
-                          );
-                          if (!res.ok) {
-                            toast.error(res.error ?? "Gagal mengakhiri giliran.");
-                          } else {
-                            toast.success("✅ Giliran diakhiri!");
-                            setHubOpen(false);
-                            void fetchLive({ force: true });
-                          }
-                        });
-                      }}
-                      className="w-full bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90"
-                    >
-                      <Check className="size-3.5" /> Akhiri Giliran
-                    </Button>
-                  )}
                 </div>
               )}
 

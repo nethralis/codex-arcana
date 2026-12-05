@@ -1018,13 +1018,13 @@ export function BattleMapPanel({
         </div>
       )}
 
-      {/* Fullscreen v2 Top-Left Floating Pill: Translucent Ronde + Turn-Order Mini-Portraits */}
+      {/* Fullscreen v2 Top-Left Floating Pill: Translucent Ronde + Turn-Order Mini-Portraits (scrollbar hidden + smooth right fade) */}
       {expanded && visibleCombatants.length > 0 && (
-        <div className="pointer-events-auto absolute top-2.5 left-2.5 z-30 flex max-w-[68%] items-center gap-1.5 rounded-full border border-gold/40 bg-obsidian/75 px-2.5 py-1 backdrop-blur-md shadow-lg overflow-x-auto">
+        <div className="pointer-events-auto absolute top-2.5 left-2.5 z-30 flex max-w-[68%] items-center gap-1.5 overflow-hidden rounded-full border border-gold/40 bg-obsidian/75 px-2.5 py-1 backdrop-blur-md shadow-lg">
           <Badge className="shrink-0 bg-gold/25 border border-gold/50 text-gold-bright font-mono text-[10px]">
             Ronde {encounter.round_number}
           </Badge>
-          <div className="flex items-center gap-1 min-w-0">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_88%,transparent)]">
             {visibleCombatants.map((c) => {
               const isCActive = c.id === activeTurnId;
               const isCSel = c.id === selectedTokenId;

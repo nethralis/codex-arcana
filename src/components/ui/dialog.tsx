@@ -6,7 +6,6 @@ import { XIcon } from "lucide-react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
-import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock"
 import { useLandscapePortalStore } from "@/components/ui/portal-container-context"
 
 function Dialog({
@@ -58,7 +57,6 @@ function DialogContent({
   showCloseButton?: boolean
 }) {
   const landscapeContainer = useLandscapePortalStore((s) => s.container)
-  useBodyScrollLock(true)
 
   return (
     <DialogPortal

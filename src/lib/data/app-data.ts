@@ -49,7 +49,11 @@ export interface PartyMemberSummary {
     | "name"
     | "level"
     | "class_name"
+    | "class_slug"
     | "species_name"
+    | "species_slug"
+    | "portrait_path"
+    | "appearance_config"
     | "hit_points_current"
     | "hit_points_max"
     | "armor_class"
@@ -328,7 +332,7 @@ export async function getDashboardData(): Promise<DashboardData> {
       ? supabase
           .from("characters")
           .select(
-            "id, name, level, class_name, species_name, hit_points_current, hit_points_max, armor_class, status",
+            "id, name, level, class_name, class_slug, species_name, species_slug, portrait_path, appearance_config, hit_points_current, hit_points_max, armor_class, status",
           )
           .in("id", memberCharIds)
       : Promise.resolve({ data: [] as PartyMemberSummary["character"][] }),
@@ -345,7 +349,7 @@ export async function getDashboardData(): Promise<DashboardData> {
   const { data: campaignLinkedChars } = await supabase
     .from("characters")
     .select(
-      "id, owner_id, name, level, class_name, species_name, hit_points_current, hit_points_max, armor_class, status",
+      "id, owner_id, name, level, class_name, class_slug, species_name, species_slug, portrait_path, appearance_config, hit_points_current, hit_points_max, armor_class, status",
     )
     .eq("campaign_id", activeId);
 

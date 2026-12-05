@@ -213,3 +213,55 @@ export function clampPinchZoom(scale: number): number {
   if (!Number.isFinite(scale)) return MIN_MAP_ZOOM;
   return Math.max(MIN_MAP_ZOOM, Math.min(MAX_MAP_ZOOM, Math.round(scale * 100) / 100));
 }
+
+export interface TokenMoveSnapshot {
+  combatantId: string;
+  x: number;
+  y: number;
+  movementUsed: number;
+}
+
+export interface TokenMoveHistoryState {
+  past: TokenMoveSnapshot[];
+  future: TokenMoveSnapshot[];
+}
+
+export function pushTokenMoveHistory(
+  history: TokenMoveHistoryState,
+  beforeMove: TokenMoveSnapshot,
+): TokenMoveHistoryState {
+  return {
+    past: [...history.past.slice(-19), beforeMove],
+    future: [],
+  };
+}
+
+export function undoTokenMoveHistory(
+  history: TokenMoveHistoryState,
+  current: TokenMoveSnapshot,
+): { nextHistory: TokenMoveHistoryState; restore: TokenMoveSnapshot | null } {
+  if (history.past.length === 0) return { nextHistory: history, restore: null };
+  const restore = history.past[history.past.length - 1]!;
+  return {
+    nextHistory: {
+      past: history.past.slice(0, -1),
+      future: [current, ...history.future.slice(0, 19)],
+    },
+    restore,
+  };
+}
+
+export function redoTokenMoveHistory(
+  history: TokenMoveHistoryState,
+  current: TokenMoveSnapshot,
+): { nextHistory: TokenMoveHistoryState; restore: TokenMoveSnapshot | null } {
+  if (history.future.length === 0) return { nextHistory: history, restore: null };
+  const restore = history.future[0]!;
+  return {
+    nextHistory: {
+      past: [...history.past.slice(-19), current],
+      future: history.future.slice(1),
+    },
+    restore,
+  };
+}

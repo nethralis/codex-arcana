@@ -521,6 +521,47 @@ export const NAVIGATION_GROUPS: NavGroupSpec[] = [
 const NAV_BY_KEY = new Map(MAIN_NAVIGATION.map((item) => [item.key, item]));
 
 /**
+ * Clean DM Focus Mode Sidebar:
+ * Shown when user is DM in the active campaign.
+ * Replaces "Karakter" in core play with "Party & Pemain" (/party), and moves
+ * "Karakter Saya", "Kitab Sihir", and "Bestiarium Monster" into collapsible "Referensi & Alat".
+ */
+export const DM_FOCUS_NAV_GROUPS: NavGroupSpec[] = [
+  {
+    id: "play",
+    title: { id: "Bermain (Utama)", en: "Play (Core)" },
+    collapsible: false,
+    items: ["dashboard", "campaigns", "combat", "party"]
+      .map((k) => NAV_BY_KEY.get(k))
+      .filter((i): i is NavItem => Boolean(i)),
+  },
+  {
+    id: "world",
+    title: { id: "Dunia & Cerita", en: "World & Story" },
+    collapsible: false,
+    items: ["world", "journal"]
+      .map((k) => NAV_BY_KEY.get(k))
+      .filter((i): i is NavItem => Boolean(i)),
+  },
+  {
+    id: "tools",
+    title: { id: "Referensi & Alat", en: "Reference & Tools" },
+    collapsible: true,
+    items: [
+      "characters",
+      "spells",
+      "monsters",
+      "dice",
+      "homebrew",
+      "printables",
+      "settings",
+    ]
+      .map((k) => NAV_BY_KEY.get(k))
+      .filter((i): i is NavItem => Boolean(i)),
+  },
+];
+
+/**
  * Clean Player Focus Mode Sidebar:
  * Shown when user is actively playing inside a campaign with role = "player".
  * Hides DM-only tools (Monsters, Homebrew, World Builder, Printables).

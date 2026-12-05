@@ -39,7 +39,11 @@ import {
   COMBAT_BASIC_ACTIONS,
   MAX_MAP_ZOOM,
   MIN_MAP_ZOOM,
+  pushTokenMoveHistory,
+  redoTokenMoveHistory,
+  undoTokenMoveHistory,
   type CombatBasicActionType,
+  type TokenMoveHistoryState,
 } from "@/game/combat/official-rules";
 import {
   BATTLE_MAP_GRID_COLS,
@@ -71,7 +75,12 @@ interface BattleMapPanelProps {
   partyCharMap: Map<string, PartyCombatCharacter>;
   ownedCharSet: Set<string>;
   monsterSlugMap: Map<string, string>;
-  onMoveToken: (combatantId: string, x: number, y: number) => void;
+  onMoveToken: (
+    combatantId: string,
+    x: number,
+    y: number,
+    opts?: { movementUsedOverride?: number; isUndoRedo?: boolean },
+  ) => void;
   onUpdateMap: (patch: { battleMapUrl?: string | null; showGrid?: boolean }) => void;
   onEditCombatant: (comb: EncounterCombatantRow) => void;
   onDuplicateCombatant: (comb: EncounterCombatantRow) => void;
@@ -93,6 +102,8 @@ interface BattleMapPanelProps {
     actionType: CombatBasicActionType,
   ) => void;
   onRollDeathSave?: (comb: EncounterCombatantRow) => void;
+  onEndTurn?: () => void;
+  onSoftRefresh?: () => void;
   /** Optional active weapon/spell range overlay from parent Attack/Spell dialog (0% server load) */
   activeRangeOverlay?: {
     originCombatantId: string;
@@ -202,6 +213,8 @@ export function BattleMapPanel({
   onRequestPartyInitiative,
   onBasicAction,
   onRollDeathSave,
+  onEndTurn,
+  onSoftRefresh,
   activeRangeOverlay = null,
 }: BattleMapPanelProps) {
   const [gridOverride, setGridOverride] = useState<boolean | null>(null);
@@ -210,6 +223,12 @@ export function BattleMapPanel({
   const [expanded, setExpanded] = useState(false);
   const [isLandscape, setIsLandscape] = useState(false);
   const [cssRotated, setCssRotated] = useState(false);
+  const [softRefreshing, setSoftRefreshing] = useState(false);
+  const [moveHistoryKey, setMoveHistoryKey] = useState("");
+  const [moveHistory, setMoveHistory] = useState<TokenMoveHistoryState>({
+    past: [],
+    future: [],
+  });
   const [labelMode, setLabelMode] = useState<"compact" | "all">("compact");
   const [tokenScale, setTokenScale] = useState<TokenScaleMode>("normal");
   const [zoom, setZoom] = useState(1);
@@ -403,6 +422,79 @@ export function BattleMapPanel({
   ]);
   const activeTurnId = activeTurnCombatant?.id ?? null;
 
+  // Reset per-turn token Undo/Redo stack automatically whenever turn or round changes
+  const currentTurnHistoryKey = `${encounter.id}:${encounter.round_number}:${activeTurnId ?? "prep"}`;
+  if (moveHistoryKey !== currentTurnHistoryKey) {
+    setMoveHistoryKey(currentTurnHistoryKey);
+    if (moveHistory.past.length > 0 || moveHistory.future.length > 0) {
+      setMoveHistory({ past: [], future: [] });
+    }
+  }
+
+  function handleSoftRefreshClick() {
+    if (softRefreshing) return;
+    setSoftRefreshing(true);
+    onSoftRefresh?.();
+    notifyMap("🔄 Data pertarungan disinkronkan!", "success");
+    window.setTimeout(() => setSoftRefreshing(false), 650);
+  }
+
+  function handleUndoMove() {
+    const last = moveHistory.past[moveHistory.past.length - 1];
+    if (!last) return;
+    const comb = visibleCombatants.find((c) => c.id === last.combatantId);
+    if (!comb) return;
+    const curPos = computeDefaultTokenPos(comb, visibleCombatants);
+    const { nextHistory, restore } = undoTokenMoveHistory(moveHistory, {
+      combatantId: comb.id,
+      x: curPos.x,
+      y: curPos.y,
+      movementUsed: comb.movement_used,
+    });
+    if (!restore) return;
+    setMoveHistory(nextHistory);
+    onMoveToken(restore.combatantId, restore.x, restore.y, {
+      movementUsedOverride: restore.movementUsed,
+      isUndoRedo: true,
+    });
+    notifyMap("↶ Posisi token & sisa gerak dikembalikan", "info");
+  }
+
+  function handleRedoMove() {
+    const nextEntry = moveHistory.future[0];
+    if (!nextEntry) return;
+    const comb = visibleCombatants.find((c) => c.id === nextEntry.combatantId);
+    if (!comb) return;
+    const curPos = computeDefaultTokenPos(comb, visibleCombatants);
+    const { nextHistory, restore } = redoTokenMoveHistory(moveHistory, {
+      combatantId: comb.id,
+      x: curPos.x,
+      y: curPos.y,
+      movementUsed: comb.movement_used,
+    });
+    if (!restore) return;
+    setMoveHistory(nextHistory);
+    onMoveToken(restore.combatantId, restore.x, restore.y, {
+      movementUsedOverride: restore.movementUsed,
+      isUndoRedo: true,
+    });
+    notifyMap("↷ Posisi token diulangi", "info");
+  }
+
+  function handleBasicActionTap(
+    comb: EncounterCombatantRow,
+    actionType: CombatBasicActionType,
+  ) {
+    if (!isDm && comb.action_used) {
+      notifyMap(
+        "Action sudah terpakai di giliran ini — kamu masih bisa memakai sisa gerak / Bonus Action, atau klik Akhiri Giliran.",
+        "info",
+      );
+      return;
+    }
+    onBasicAction?.(comb, actionType);
+  }
+
   const myActiveTurnCombatant =
     !isDm &&
     activeTurnCombatant &&
@@ -531,6 +623,25 @@ export function BattleMapPanel({
       return;
     }
 
+    // Lock drag immediately when remaining movement is 0 sq during active combat (non-DM)
+    if (!isDm && encounter.status === "active") {
+      const isDashing = (comb.conditions ?? []).includes("Dashing");
+      const maxSq = feetToSquares(
+        isDashing ? comb.movement_max * 2 : comb.movement_max,
+      );
+      const remSq = Math.max(0, maxSq - feetToSquares(comb.movement_used));
+      if (remSq <= 0) {
+        notifyMap(
+          "Sisa gerak habis (0 sq) — gunakan Dash atau Akhiri Giliran.",
+          "error",
+        );
+        window.setTimeout(() => {
+          suppressStageClickRef.current = false;
+        }, 120);
+        return;
+      }
+    }
+
     e.currentTarget.setPointerCapture(e.pointerId);
     setDraggingId(comb.id);
     dragRef.current = {
@@ -597,8 +708,10 @@ export function BattleMapPanel({
       // Mandatory Snap-to-Grid: always lock token squarely into the center of the nearest 16x9 grid cell
       const snapped = snapPercentToGridCenter(drag.lastX, drag.lastY);
       const comb = visibleCombatants.find((c) => c.id === drag.combatantId);
-      if (!isDm && encounter.status === "active" && comb) {
-        const originPos = computeDefaultTokenPos(comb, visibleCombatants);
+      const originPos = comb
+        ? computeDefaultTokenPos(comb, visibleCombatants)
+        : null;
+      if (!isDm && encounter.status === "active" && comb && originPos) {
         const originCell = percentToGridCell(originPos.x, originPos.y);
         const movedSq = chebyshevGridDistance(originCell, {
           col: snapped.col,
@@ -612,6 +725,18 @@ export function BattleMapPanel({
           0,
           maxSq - feetToSquares(comb.movement_used),
         );
+        if (remainingSq <= 0) {
+          setLocalPositions((prev) => {
+            const next = { ...prev };
+            delete next[drag.combatantId];
+            return next;
+          });
+          notifyMap(
+            "Sisa gerak habis (0 sq) — gunakan Dash atau Akhiri Giliran.",
+            "error",
+          );
+          return;
+        }
         if (movedSq > remainingSq) {
           // Reject drop outside Chess movement highlight cleanly and snap back to origin!
           setLocalPositions((prev) => {
@@ -626,10 +751,21 @@ export function BattleMapPanel({
           return;
         }
       }
-      setLocalPositions((prev) => ({
-        ...prev,
-        [drag.combatantId]: { x: snapped.x, y: snapped.y },
-      }));
+      if (comb && originPos) {
+        setMoveHistory((prev) =>
+          pushTokenMoveHistory(prev, {
+            combatantId: comb.id,
+            x: originPos.x,
+            y: originPos.y,
+            movementUsed: comb.movement_used,
+          }),
+        );
+      }
+      setLocalPositions((prev) => {
+        const next = { ...prev };
+        delete next[drag.combatantId];
+        return next;
+      });
       onMoveToken(drag.combatantId, snapped.x, snapped.y);
     }
   }
@@ -1096,17 +1232,14 @@ export function BattleMapPanel({
           </button>
           <button
             type="button"
-            onClick={() => void handleToggleRotate()}
-            title={isLandscape ? "Putar ke Portrait" : "Putar ke Landscape"}
-            aria-label="Putar orientasi peta"
-            className={cn(
-              "flex size-8 items-center justify-center rounded-full border backdrop-blur-md shadow-lg transition-colors",
-              isLandscape
-                ? "border-gold-bright bg-gold/85 text-abyss"
-                : "border-gold/40 bg-obsidian/75 text-parchment hover:border-gold-bright",
-            )}
+            onClick={handleSoftRefreshClick}
+            title="Soft Refresh — Sinkronkan data combat terbaru"
+            aria-label="Soft Refresh data pertarungan"
+            className="flex size-8 items-center justify-center rounded-full border border-gold/40 bg-obsidian/75 text-gold-bright hover:border-gold-bright backdrop-blur-md shadow-lg transition-colors"
           >
-            <RotateCw className="size-3.5" />
+            <RotateCw
+              className={cn("size-3.5", softRefreshing && "animate-spin")}
+            />
           </button>
           <button
             type="button"
@@ -1779,8 +1912,8 @@ export function BattleMapPanel({
 
           return (
             <>
-              {/* Bottom-Left Floating Pill: Active Turn + Remaining sq Movement */}
-              <div className="pointer-events-auto absolute bottom-2.5 left-2.5 z-30 flex items-center gap-2 rounded-full border border-gold/45 bg-obsidian/80 px-3 py-1 text-xs backdrop-blur-md shadow-xl">
+              {/* Bottom-Left Floating Pill: Active Turn + Remaining sq Movement + 🟢 Aksi & 🟡 Bonus Indicators */}
+              <div className="pointer-events-auto absolute bottom-2.5 left-2.5 z-30 flex flex-wrap items-center gap-1.5 rounded-full border border-gold/45 bg-obsidian/80 px-2.5 py-1 text-xs backdrop-blur-md shadow-xl">
                 {activeTurnCombatant ? (
                   <>
                     <Badge className="bg-gold text-abyss font-bold text-[10px] shrink-0">
@@ -1792,6 +1925,28 @@ export function BattleMapPanel({
                     >
                       {remSq}/{maxSq} sq
                     </GlossaryTerm>
+                    <GlossaryTerm
+                      term="action"
+                      className={cn(
+                        "rounded-full border px-1.5 py-0 text-[10px] font-semibold shrink-0 transition-opacity",
+                        activeTurnCombatant.action_used
+                          ? "border-border/60 bg-abyss/70 text-ink-muted line-through opacity-60"
+                          : "border-emerald-400/50 bg-emerald-500/15 text-emerald-200",
+                      )}
+                    >
+                      🟢 Aksi
+                    </GlossaryTerm>
+                    <GlossaryTerm
+                      term="bonus_action"
+                      className={cn(
+                        "rounded-full border px-1.5 py-0 text-[10px] font-semibold shrink-0 transition-opacity",
+                        activeTurnCombatant.bonus_action_used
+                          ? "border-border/60 bg-abyss/70 text-ink-muted line-through opacity-60"
+                          : "border-amber-400/50 bg-amber-500/15 text-amber-200",
+                      )}
+                    >
+                      🟡 Bonus
+                    </GlossaryTerm>
                   </>
                 ) : (
                   <span className="text-[11px] font-medium text-amber-200">
@@ -1802,8 +1957,32 @@ export function BattleMapPanel({
                 )}
               </div>
 
-              {/* Bottom-Right Floating Game Dock: ⚔️ Serang, ✨ Mantra, 🏃 Dash, 🛡️ Dodge, 💨 Disengage, 🤝 Help */}
-              <div className="pointer-events-auto absolute bottom-2.5 right-2.5 z-30 flex max-w-[66%] flex-wrap items-center justify-end gap-1 rounded-2xl border border-gold/45 bg-obsidian/80 px-2 py-1 backdrop-blur-md shadow-xl">
+              {/* Bottom-Right Floating Game Dock: Undo/Redo + ⚔️ Serang, ✨ Mantra, Direct-Tap Dash/Dodge/Disengage/Help + ✅ Akhiri Giliran */}
+              <div className="pointer-events-auto absolute bottom-2.5 right-2.5 z-30 flex max-w-[68%] flex-wrap items-center justify-end gap-1 rounded-2xl border border-gold/45 bg-obsidian/80 px-2 py-1 backdrop-blur-md shadow-xl">
+                {(controlled || isDm) &&
+                  (moveHistory.past.length > 0 || moveHistory.future.length > 0) && (
+                    <div className="flex items-center gap-0.5 mr-0.5">
+                      <button
+                        type="button"
+                        disabled={isPending || moveHistory.past.length === 0}
+                        onClick={handleUndoMove}
+                        title="Undo gerak token giliran ini"
+                        className="rounded border border-gold/40 bg-abyss/90 px-1.5 py-1 text-[10px] font-semibold text-gold-bright hover:bg-gold/15 disabled:opacity-35"
+                      >
+                        ↶ Undo
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isPending || moveHistory.future.length === 0}
+                        onClick={handleRedoMove}
+                        title="Redo gerak token giliran ini"
+                        className="rounded border border-gold/40 bg-abyss/90 px-1.5 py-1 text-[10px] font-semibold text-gold-bright hover:bg-gold/15 disabled:opacity-35"
+                      >
+                        ↷ Redo
+                      </button>
+                    </div>
+                  )}
+
                 {controlled ? (
                   needsDeathSave && onRollDeathSave ? (
                     <Button
@@ -1821,11 +2000,23 @@ export function BattleMapPanel({
                         <Button
                           type="button"
                           size="xs"
-                          disabled={
-                            isPending || (!isDm && controlled.action_used)
-                          }
-                          onClick={() => onQuickAttack(controlled)}
-                          className="bg-gold text-abyss font-bold hover:bg-gold-bright h-7 px-2 text-[10.5px]"
+                          disabled={isPending}
+                          onClick={() => {
+                            if (!isDm && controlled.action_used) {
+                              notifyMap(
+                                "Action sudah terpakai di giliran ini — kamu masih bisa memakai sisa gerak / Bonus Action, atau klik Akhiri Giliran.",
+                                "info",
+                              );
+                              return;
+                            }
+                            onQuickAttack(controlled);
+                          }}
+                          className={cn(
+                            "h-7 px-2 text-[10.5px] font-bold",
+                            !isDm && controlled.action_used
+                              ? "border border-border bg-abyss/70 text-ink-muted opacity-65"
+                              : "bg-gold text-abyss hover:bg-gold-bright",
+                          )}
                         >
                           ⚔️ Serang
                         </Button>
@@ -1843,26 +2034,45 @@ export function BattleMapPanel({
                       )}
                       {onBasicAction &&
                         COMBAT_BASIC_ACTIONS.map((act) => (
-                          <Button
+                          <div
                             key={act.type}
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            disabled={
-                              isPending || (!isDm && controlled.action_used)
-                            }
-                            onClick={() => onBasicAction(controlled, act.type)}
-                            className="border-border/80 bg-abyss/85 text-parchment hover:border-gold/60 h-7 px-1.5 text-[10px]"
+                            className="inline-flex items-center rounded border border-border/80 bg-abyss/85 overflow-hidden"
                           >
-                            <span>{act.emoji}</span>
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() =>
+                                handleBasicActionTap(controlled, act.type)
+                              }
+                              className={cn(
+                                "inline-flex items-center gap-0.5 h-7 px-1.5 text-[10px] font-medium transition-colors",
+                                !isDm && controlled.action_used
+                                  ? "text-ink-muted opacity-60"
+                                  : "text-parchment hover:bg-gold/15 hover:text-gold-bright",
+                              )}
+                            >
+                              <span>{act.emoji}</span>
+                              <span>{act.labelId}</span>
+                            </button>
                             <GlossaryTerm
                               term={act.glossaryKey}
-                              className="text-[10px]"
+                              className="no-underline inline-flex h-7 items-center border-l border-border/60 px-1 text-[9px] text-ink-muted hover:text-gold-bright"
                             >
-                              {act.labelId}
+                              ?
                             </GlossaryTerm>
-                          </Button>
+                          </div>
                         ))}
+                      {onEndTurn && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={isPending}
+                          onClick={onEndTurn}
+                          className="bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90 h-7 px-2 text-[10.5px]"
+                        >
+                          ✅ Akhiri Giliran
+                        </Button>
+                      )}
                     </>
                   )
                 ) : (

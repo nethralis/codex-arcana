@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  DM_FOCUS_NAV_GROUPS,
   MAIN_NAVIGATION,
   NAVIGATION_GROUPS,
   PLAYER_FOCUS_NAV_GROUPS,
@@ -108,7 +109,16 @@ export function AppShell({
   const setJoinCampaignOpen = useUiStore((s) => s.setJoinCampaignOpen);
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const isToolRouteActive = NAVIGATION_GROUPS.find((g) => g.id === "tools")
+  const viewerRole = data.activeCampaign?.myRole === "dm" ? "dm" : "player";
+  const isPlayerFocusMode = Boolean(data.activeCampaign) && viewerRole === "player";
+  const isDmFocusMode = Boolean(data.activeCampaign) && viewerRole === "dm";
+  const activeNavGroups = isPlayerFocusMode
+    ? PLAYER_FOCUS_NAV_GROUPS
+    : isDmFocusMode
+      ? DM_FOCUS_NAV_GROUPS
+      : NAVIGATION_GROUPS;
+  const isToolRouteActive = activeNavGroups
+    .find((g) => g.id === "tools")
     ?.items.some((it) => pathname === it.href || pathname.startsWith(`${it.href}/`));
   const [toolsExpanded, setToolsExpanded] = useState<boolean>(
     Boolean(isToolRouteActive),
@@ -158,7 +168,6 @@ export function AppShell({
   const ruleset = getRuleset(
     data.activeCampaign?.ruleset_id ?? data.profile.preferred_ruleset_id,
   );
-  const viewerRole = data.activeCampaign?.myRole === "dm" ? "dm" : "player";
 
   // Stay in active campaign when clicking "Campaign" in navigation
   function resolveNavHref(itemKey: string, defaultHref: string): string {
@@ -168,11 +177,6 @@ export function AppShell({
     return defaultHref;
   }
 
-  const isPlayerFocusMode = Boolean(data.activeCampaign) && viewerRole === "player";
-  const activeNavGroups = isPlayerFocusMode
-    ? PLAYER_FOCUS_NAV_GROUPS
-    : NAVIGATION_GROUPS;
-
   function resolveSidebarLabel(item: (typeof MAIN_NAVIGATION)[number]): string {
     if (item.key === "campaigns" && data.activeCampaign) {
       if (isPlayerFocusMode) {
@@ -180,7 +184,10 @@ export function AppShell({
       }
       return locale === "en" ? "Active Campaign" : "Campaign Aktif";
     }
-    if (item.key === "characters" && isPlayerFocusMode) {
+    if (item.key === "party" && isDmFocusMode) {
+      return locale === "en" ? "Party & Players" : "Party & Pemain";
+    }
+    if (item.key === "characters" && (isPlayerFocusMode || isDmFocusMode)) {
       return locale === "en" ? "My Characters" : "Karakter Saya";
     }
     return (
@@ -192,10 +199,10 @@ export function AppShell({
   return (
     <ActiveRoleProvider role={viewerRole}>
     <div className="flex min-h-dvh bg-abyss text-parchment">
-      {/* Desktop Collapsible Sidebar */}
+      {/* Desktop Sticky Collapsible Sidebar (stays pinned while main content scrolls) */}
       <aside
         className={cn(
-          "hidden md:flex md:flex-col md:shrink-0 border-r border-border bg-obsidian transition-[width] duration-200 print:hidden",
+          "hidden md:flex md:flex-col md:shrink-0 md:sticky md:top-0 md:h-screen md:overflow-y-auto border-r border-border bg-obsidian transition-[width] duration-200 print:hidden",
           collapsed ? "md:w-16" : "md:w-60",
         )}
       >

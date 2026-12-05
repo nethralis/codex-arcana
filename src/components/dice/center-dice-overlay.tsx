@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { CheckCircle2, Flame, Skull, Sparkles, X, XCircle } from "lucide-react";
 import {
   useDiceOverlayStore,
   type ActiveCenterDiceRoll,
 } from "@/stores/dice-overlay-store";
+import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
 import { PolyhedralDie } from "./polyhedral-die";
 import { cn } from "@/lib/utils";
 
@@ -20,9 +22,11 @@ function formatSignedMod(mod: number): string {
 function CenterDiceOverlayCard({
   roll,
   onDismiss,
+  inLandscapePortal = false,
 }: {
   roll: ActiveCenterDiceRoll;
   onDismiss: () => void;
+  inLandscapePortal?: boolean;
 }) {
   const [phase, setPhase] = useState<"rolling" | "landed">("rolling");
   const [previewDie, setPreviewDie] = useState<number>(() =>
@@ -76,7 +80,10 @@ function CenterDiceOverlayCard({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.18 }}
       onClick={onDismiss}
-      className="fixed inset-0 z-[85] flex items-center justify-center bg-abyss/75 p-4 backdrop-blur-xs cursor-pointer select-none print:hidden"
+      className={cn(
+        inLandscapePortal ? "absolute inset-0 p-2" : "fixed inset-0 p-4",
+        "z-[85] flex items-center justify-center bg-abyss/75 backdrop-blur-xs cursor-pointer select-none print:hidden",
+      )}
     >
       <motion.div
         initial={{ scale: 0.86, opacity: 0, y: 14 }}
@@ -99,7 +106,8 @@ function CenterDiceOverlayCard({
         exit={{ scale: 0.9, opacity: 0, y: 10 }}
         transition={{ duration: landed && (isCrit || isFumble) ? 0.45 : 0.24 }}
         className={cn(
-          "relative w-full max-w-sm overflow-hidden rounded-xl border-2 bg-gradient-to-b from-[#1a1814] via-[#13151b] to-[#0d0f14] p-6 text-center shadow-2xl",
+          "relative w-full max-w-sm overflow-hidden rounded-xl border-2 bg-gradient-to-b from-[#1a1814] via-[#13151b] to-[#0d0f14] text-center shadow-2xl",
+          inLandscapePortal ? "p-3.5 max-w-xs" : "p-6",
           landed && isCrit
             ? "border-gold-bright shadow-[0_0_70px_-10px_rgba(245,197,66,0.75)]"
             : landed && isFumble
@@ -284,16 +292,23 @@ function CenterDiceOverlayCard({
 export function CenterDiceOverlay() {
   const activeRoll = useDiceOverlayStore((s) => s.activeRoll);
   const dismissRoll = useDiceOverlayStore((s) => s.dismissRoll);
+  const landscapeContainer = useLandscapePortalStore((s) => s.container);
 
-  return (
+  const content = (
     <AnimatePresence>
       {activeRoll && (
         <CenterDiceOverlayCard
           key={activeRoll.id}
           roll={activeRoll}
           onDismiss={dismissRoll}
+          inLandscapePortal={Boolean(landscapeContainer)}
         />
       )}
     </AnimatePresence>
   );
+
+  if (landscapeContainer) {
+    return createPortal(content, landscapeContainer);
+  }
+  return content;
 }

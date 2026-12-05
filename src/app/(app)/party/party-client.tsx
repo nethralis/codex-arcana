@@ -8,6 +8,7 @@ import {
   Dices,
   Heart,
   KeyRound,
+  Pencil,
   Plus,
   Shield,
   ShieldCheck,
@@ -17,6 +18,8 @@ import { toast } from "sonner";
 import type { CampaignWithRole, PartyMemberSummary } from "@/lib/data/app-data";
 import type { SkillCheckRequestView } from "@/lib/data/skill-checks-data";
 import { updateMemberAvailabilityAction } from "@/app/(app)/actions";
+import { CharacterAvatar } from "@/components/characters/character-avatar";
+import { DmPlayerInspectDrawer } from "@/components/party/dm-player-inspect-drawer";
 import {
   DmSkillCheckDialog,
   DmSkillCheckQueuePanel,
@@ -53,6 +56,8 @@ export function PartyClient({
   const [skillCheckMode, setSkillCheckMode] = useState<"single" | "all">("single");
   const [skillCheckTarget, setSkillCheckTarget] =
     useState<DmSkillCheckTarget | null>(null);
+  const [inspectMember, setInspectMember] =
+    useState<PartyMemberSummary | null>(null);
 
   function openSkillCheckForMember(member: PartyMemberSummary) {
     setSkillCheckMode("single");
@@ -188,25 +193,62 @@ export function PartyClient({
                 : member.availability === "tentative"
                   ? t.party.tentative
                   : t.party.unavailable;
+            const canDmInspect = Boolean(isDm && member.character);
             return (
-              <article key={member.userId} className="panel-stone rounded-md p-5 space-y-3">
+              <article
+                key={member.userId}
+                onClick={() => {
+                  if (canDmInspect) setInspectMember(member);
+                }}
+                className={cn(
+                  "panel-stone rounded-md p-5 space-y-3 transition-colors",
+                  canDmInspect &&
+                    "cursor-pointer hover:border-gold/60 hover:bg-surface/40",
+                )}
+              >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    {member.character ? (
-                      <Link
-                        href={`/characters/${member.character.id}`}
-                        className="font-display text-base font-semibold text-parchment hover:text-gold"
-                      >
-                        {member.character.name}
-                      </Link>
-                    ) : (
-                      <p className="font-display text-base font-semibold text-parchment">
-                        {member.displayName}
-                      </p>
+                  <div className="flex items-center gap-3 min-w-0">
+                    {member.character && (
+                      <CharacterAvatar
+                        config={member.character.appearance_config}
+                        portraitUrl={member.character.portrait_path}
+                        speciesSlug={member.character.species_slug}
+                        classSlug={member.character.class_slug}
+                        name={member.character.name}
+                        size="sm"
+                        className="size-11 shrink-0"
+                      />
                     )}
-                    <p className="text-xs text-ink-muted">
-                      {t.topbar.player}: {member.displayName}
-                    </p>
+                    <div className="min-w-0">
+                      {member.character ? (
+                        isDm ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setInspectMember(member);
+                            }}
+                            className="text-left font-display text-base font-semibold text-parchment hover:text-gold truncate block"
+                          >
+                            {member.character.name}
+                          </button>
+                        ) : (
+                          <Link
+                            href={`/characters/${member.character.id}`}
+                            className="font-display text-base font-semibold text-parchment hover:text-gold truncate block"
+                          >
+                            {member.character.name}
+                          </Link>
+                        )
+                      ) : (
+                        <p className="font-display text-base font-semibold text-parchment truncate">
+                          {member.displayName}
+                        </p>
+                      )}
+                      <p className="text-xs text-ink-muted truncate">
+                        {t.topbar.player}: {member.displayName}
+                      </p>
+                    </div>
                   </div>
                   <Badge
                     variant="outline"
@@ -266,15 +308,32 @@ export function PartyClient({
                 </div>
 
                 {isDm && (
-                  <div className="border-t border-border/70 pt-2.5">
+                  <div
+                    className="flex items-center gap-1.5 border-t border-border/70 pt-2.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {member.character && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        onClick={() => setInspectMember(member)}
+                        className="flex-1 bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                      >
+                        <Pencil className="size-3.5" /> Inspect &amp; Edit
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       size="xs"
                       variant="outline"
                       onClick={() => openSkillCheckForMember(member)}
-                      className="w-full border-gold/40 bg-gold/10 text-gold-bright hover:bg-gold/20"
+                      className={cn(
+                        "border-gold/40 bg-gold/10 text-gold-bright hover:bg-gold/20",
+                        member.character ? "shrink-0" : "w-full",
+                      )}
                     >
-                      <Dices className="size-3.5" /> Beri Izin Cek Skill
+                      <Dices className="size-3.5" />{" "}
+                      {member.character ? "Cek Skill" : "Beri Izin Cek Skill"}
                     </Button>
                   </div>
                 )}
@@ -285,14 +344,26 @@ export function PartyClient({
       )}
 
       {activeCampaign && isDm && (
-        <DmSkillCheckDialog
-          open={skillCheckOpen}
-          onOpenChange={setSkillCheckOpen}
-          campaignId={activeCampaign.id}
-          rulesetId={activeCampaign.ruleset_id}
-          targetMode={skillCheckMode}
-          targetMember={skillCheckTarget}
-        />
+        <>
+          <DmSkillCheckDialog
+            open={skillCheckOpen}
+            onOpenChange={setSkillCheckOpen}
+            campaignId={activeCampaign.id}
+            rulesetId={activeCampaign.ruleset_id}
+            targetMode={skillCheckMode}
+            targetMember={skillCheckTarget}
+          />
+          <DmPlayerInspectDrawer
+            open={Boolean(inspectMember?.character)}
+            onOpenChange={(open) => {
+              if (!open) setInspectMember(null);
+            }}
+            campaignId={activeCampaign.id}
+            characterId={inspectMember?.character?.id ?? null}
+            playerDisplayName={inspectMember?.displayName ?? ""}
+            onMutated={() => router.refresh()}
+          />
+        </>
       )}
     </div>
   );

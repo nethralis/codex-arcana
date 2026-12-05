@@ -113,6 +113,7 @@ import {
   type PendingAttackApproval,
 } from "@/stores/combat-attack-approval-store";
 import { useBossVictoryStore } from "@/stores/boss-victory-store";
+import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
 import { useI18n } from "@/lib/i18n/use-i18n";
 import { Switch } from "@/components/ui/switch";
 import { FantasySelect } from "@/components/ui/fantasy-select";
@@ -160,6 +161,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const router = useRouter();
   const { t } = useI18n();
   const [isPending, startTransition] = useTransition();
+  const isLandscapeFullscreen = useLandscapePortalStore((s) => Boolean(s.container));
 
   // Optimistic & Realtime Broadcast combatant + encounter patches (0ms updates, zero full-page reload!)
   const [liveCombatantPatches, setLiveCombatantPatches] = useState<
@@ -183,10 +185,24 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     onUpdate: (eventType, source, meta) => {
       if (eventType === "combat" && source === "token_moved" && meta) {
         const cid = typeof meta.combatantId === "string" ? meta.combatantId : null;
-        const x = typeof meta.x === "number" ? meta.x : null;
-        const y = typeof meta.y === "number" ? meta.y : null;
+        const x =
+          typeof meta.pos_x === "number"
+            ? meta.pos_x
+            : typeof meta.x === "number"
+              ? meta.x
+              : null;
+        const y =
+          typeof meta.pos_y === "number"
+            ? meta.pos_y
+            : typeof meta.y === "number"
+              ? meta.y
+              : null;
         const movementUsed =
-          typeof meta.movementUsed === "number" ? meta.movementUsed : undefined;
+          typeof meta.movement_used === "number"
+            ? meta.movement_used
+            : typeof meta.movementUsed === "number"
+              ? meta.movementUsed
+              : undefined;
         if (cid && x !== null && y !== null) {
           setLiveCombatantPatches((prev) => ({
             ...prev,
@@ -934,14 +950,32 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     });
   }
 
-  function handleMoveToken(combatantId: string, x: number, y: number) {
+  function handleMoveToken(
+    combatantId: string,
+    x: number,
+    y: number,
+    opts?: { movementUsedOverride?: number; isUndoRedo?: boolean },
+  ) {
     // 0ms Optimistic UI patch (zero router.refresh() needed!)
     setLiveCombatantPatches((prev) => ({
       ...prev,
-      [combatantId]: { ...prev[combatantId], token_x: x, token_y: y },
+      [combatantId]: {
+        ...prev[combatantId],
+        token_x: x,
+        token_y: y,
+        ...(typeof opts?.movementUsedOverride === "number"
+          ? { movement_used: opts.movementUsedOverride }
+          : {}),
+      },
     }));
     startTransition(async () => {
-      const res = await updateCombatantPositionAction({ combatantId, x, y });
+      const res = await updateCombatantPositionAction({
+        combatantId,
+        x,
+        y,
+        movementUsedOverride: opts?.movementUsedOverride,
+        isUndoRedo: opts?.isUndoRedo,
+      });
       if (!res.ok) {
         toast.error(res.error ?? "Gagal menyimpan posisi token.");
         scheduleGlobalRouterRefresh(() => router.refresh());
@@ -2820,6 +2854,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 onRequestPartyInitiative={handleRequestPartyInitiative}
                 onBasicAction={handleBasicAction}
                 onRollDeathSave={handleRollDeathSave}
+                onEndTurn={() => handleStepTurn("next")}
+                onSoftRefresh={() => router.refresh()}
                 activeRangeOverlay={activeRangeOverlay}
               />
 
@@ -3439,7 +3475,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                             );
                           })()}
 
-                        {/* 4 Official D&D 5e Basic Combat Actions on Active Turn (Dash / Dodge / Disengage / Help) */}
+                        {/* 4 Official D&D 5e Basic Combat Actions on Active Turn (Direct-Tap on Mobile + Separate Glossary '?') */}
                         {isTurn &&
                           comb.hp_current > 0 &&
                           (data.isDm ||
@@ -3454,28 +3490,56 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                   act.conditionTag,
                                 );
                                 return (
-                                  <button
+                                  <div
                                     key={act.type}
-                                    type="button"
-                                    disabled={isPending || (!data.isDm && comb.action_used)}
-                                    onClick={() => handleBasicAction(comb, act.type)}
                                     className={cn(
-                                      "inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                                      "inline-flex items-center rounded border overflow-hidden",
                                       usedThisTurn
                                         ? "border-emerald-rpg/60 bg-emerald-rpg/20 text-emerald-soft"
-                                        : "border-border bg-surface text-parchment hover:border-gold/60 hover:text-gold-bright disabled:opacity-45",
+                                        : "border-border bg-surface text-parchment",
                                     )}
                                   >
-                                    <span>{act.emoji}</span>
+                                    <button
+                                      type="button"
+                                      disabled={isPending}
+                                      onClick={() => {
+                                        if (!data.isDm && comb.action_used) {
+                                          toast.info(
+                                            "Action sudah terpakai di giliran ini — kamu masih bisa memakai sisa gerak / Bonus Action, atau klik Akhiri Giliran.",
+                                            { id: "action-used-notice", duration: 4500 },
+                                          );
+                                          return;
+                                        }
+                                        handleBasicAction(comb, act.type);
+                                      }}
+                                      className={cn(
+                                        "inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium transition-colors hover:text-gold-bright",
+                                        !data.isDm && comb.action_used && "opacity-55",
+                                      )}
+                                    >
+                                      <span>{act.emoji}</span>
+                                      <span>{act.labelId}</span>
+                                    </button>
                                     <GlossaryTerm
                                       term={act.glossaryKey}
-                                      className="text-[11px]"
+                                      className="no-underline border-l border-border/60 px-1.5 py-0.5 text-[10px] text-ink-muted hover:text-gold-bright"
                                     >
-                                      {act.labelId}
+                                      ?
                                     </GlossaryTerm>
-                                  </button>
+                                  </div>
                                 );
                               })}
+                              {!data.isDm && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  disabled={isPending}
+                                  onClick={() => handleStepTurn("next")}
+                                  className="ml-auto bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90 h-6 px-2 text-[10.5px]"
+                                >
+                                  ✅ Akhiri Giliran
+                                </Button>
+                              )}
                             </div>
                           )}
 
@@ -3903,17 +3967,27 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         </DialogContent>
       </Dialog>
 
-      {/* "Serang Target" Attack Resolution Modal (Mobile-Friendly) */}
+      {/* "Serang Target" Attack Resolution Modal (Compact in Landscape Fullscreen!) */}
       <Dialog
         open={Boolean(attackAttacker)}
         onOpenChange={(open) => !open && setAttackAttacker(null)}
       >
-        <DialogContent className="border-gold/40 bg-obsidian text-parchment sm:max-w-md">
+        <DialogContent
+          className={cn(
+            "border-gold/40 bg-obsidian text-parchment sm:max-w-md",
+            isLandscapeFullscreen && "p-3.5 max-w-md gap-2.5 text-xs",
+          )}
+        >
           {attackAttacker && activeEncounter && (
             <>
-              <DialogHeader>
-                <DialogTitle className="font-display text-xl text-gold-bright flex items-center gap-2">
-                  <Crosshair className="size-5" /> Serang Target
+              <DialogHeader className={isLandscapeFullscreen ? "gap-1" : undefined}>
+                <DialogTitle
+                  className={cn(
+                    "font-display text-gold-bright flex items-center gap-2",
+                    isLandscapeFullscreen ? "text-base" : "text-xl",
+                  )}
+                >
+                  <Crosshair className={isLandscapeFullscreen ? "size-4" : "size-5"} /> Serang Target
                 </DialogTitle>
                 <DialogDescription className="text-ink-secondary text-xs">
                   Penyerang:{" "}

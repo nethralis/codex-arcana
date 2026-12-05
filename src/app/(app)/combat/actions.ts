@@ -617,6 +617,9 @@ export async function updateCombatantPositionAction(input: {
   combatantId: string;
   x: number;
   y: number;
+  /** Optional Undo/Redo restoration of movement_used within the current turn */
+  movementUsedOverride?: number;
+  isUndoRedo?: boolean;
 }): Promise<CombatActionResult<{ movementUsed?: number }>> {
   const clampedX = Math.max(3, Math.min(97, Math.round(input.x * 100) / 100));
   const clampedY = Math.max(4, Math.min(96, Math.round(input.y * 100) / 100));
@@ -710,26 +713,41 @@ export async function updateCombatantPositionAction(input: {
           error: `Tidak bisa bergerak karena sedang ${incap}!`,
         };
       }
-      if (comb.token_x !== null && comb.token_y !== null) {
-        const originCell = percentToGridCell(Number(comb.token_x), Number(comb.token_y));
-        const destCell = percentToGridCell(clampedX, clampedY);
-        const movedSq = chebyshevGridDistance(originCell, destCell);
-        const isDashing = (comb.conditions ?? []).includes("Dashing");
-        const maxSq = feetToSquares(
-          isDashing ? comb.movement_max * 2 : comb.movement_max,
+      const isDashing = (comb.conditions ?? []).includes("Dashing");
+      const effectiveMaxFeet = isDashing ? comb.movement_max * 2 : comb.movement_max;
+      const maxSq = feetToSquares(effectiveMaxFeet);
+
+      if (input.isUndoRedo && typeof input.movementUsedOverride === "number") {
+        nextMovementUsed = Math.max(
+          0,
+          Math.min(effectiveMaxFeet, Math.round(input.movementUsedOverride)),
         );
+      } else {
         const usedSq = feetToSquares(comb.movement_used);
         const remainingSq = Math.max(0, maxSq - usedSq);
-
-        if (movedSq > remainingSq) {
+        if (remainingSq <= 0) {
           return {
             ok: false,
-            error: `Melebihi batas gerak (sisa ${remainingSq} sq).`,
+            error: "Sisa gerak habis (0 sq) — gunakan Dash atau Akhiri Giliran.",
           };
         }
-        nextMovementUsed = comb.movement_used + squaresToFeet(movedSq);
+        if (comb.token_x !== null && comb.token_y !== null) {
+          const originCell = percentToGridCell(Number(comb.token_x), Number(comb.token_y));
+          const destCell = percentToGridCell(clampedX, clampedY);
+          const movedSq = chebyshevGridDistance(originCell, destCell);
+
+          if (movedSq > remainingSq) {
+            return {
+              ok: false,
+              error: `Melebihi batas gerak (sisa ${remainingSq} sq).`,
+            };
+          }
+          nextMovementUsed = comb.movement_used + squaresToFeet(movedSq);
+        }
       }
     }
+  } else if (input.isUndoRedo && typeof input.movementUsedOverride === "number") {
+    nextMovementUsed = Math.max(0, Math.round(input.movementUsedOverride));
   }
 
   const updatePatch: Database["public"]["Tables"]["encounter_combatants"]["Update"] = {
@@ -752,7 +770,10 @@ export async function updateCombatantPositionAction(input: {
     encounterId: comb.encounter_id,
     x: clampedX,
     y: clampedY,
+    pos_x: clampedX,
+    pos_y: clampedY,
     movementUsed: nextMovementUsed,
+    movement_used: nextMovementUsed,
   });
   return { ok: true, data: { movementUsed: nextMovementUsed } };
 }
@@ -1000,23 +1021,64 @@ export async function stepEncounterTurnAction(
   direction: "next" | "prev" | "next_round",
 ): Promise<CombatActionResult> {
   const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
   const [encRes, combRes] = await Promise.all([
-    supabase.from("encounters").select("*").eq("id", encounterId).maybeSingle(),
-    supabase
+    admin.from("encounters").select("*").eq("id", encounterId).maybeSingle(),
+    admin
       .from("encounter_combatants")
       .select("*")
       .eq("encounter_id", encounterId),
   ]);
 
-  if (!encRes.data) return { ok: false, error: "Encounter not found." };
-  const sorted = sortCombatantsByInitiative(
-    (combRes.data ?? []).map(rowToCombatantState),
-  );
-  if (sorted.length === 0) return { ok: false, error: "No combatants in encounter." };
+  if (!encRes.data) return { ok: false, error: "Encounter tidak ditemukan." };
+  const rawCombs = combRes.data ?? [];
+  const sorted = sortCombatantsByInitiative(rawCombs.map(rowToCombatantState));
+  if (sorted.length === 0) return { ok: false, error: "Belum ada peserta di encounter." };
+
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", encRes.data.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership) return { ok: false, error: "Kamu bukan anggota campaign ini." };
+  const isDm = membership.role === "dm";
+
+  const currentIdx = Math.min(encRes.data.active_turn_index, sorted.length - 1);
+  const currentActiveState = sorted[currentIdx] ?? null;
+
+  // Authorize: DM can step any direction; Active-turn Player can click "✅ Akhiri Giliran" (direction === "next")!
+  if (!isDm) {
+    if (direction !== "next") {
+      return { ok: false, error: "Hanya DM yang dapat memundurkan giliran atau melompat ronde." };
+    }
+    if (encRes.data.status !== "active") {
+      return { ok: false, error: "Pertarungan belum aktif." };
+    }
+    const currentRow = rawCombs.find((c) => c.id === currentActiveState?.id);
+    if (!currentRow || currentRow.kind !== "pc" || !currentRow.character_id) {
+      return { ok: false, error: "Hanya pemain yang sedang dalam giliran aktif yang dapat mengakhiri giliran." };
+    }
+    const { data: ownedChar } = await admin
+      .from("characters")
+      .select("id")
+      .eq("id", currentRow.character_id)
+      .eq("owner_id", user.id)
+      .maybeSingle();
+    if (!ownedChar) {
+      return { ok: false, error: "Tunggu giliran aktifmu untuk mengakhiri giliran." };
+    }
+  }
 
   const currentState = {
     roundNumber: encRes.data.round_number,
-    activeTurnIndex: Math.min(encRes.data.active_turn_index, sorted.length - 1),
+    activeTurnIndex: currentIdx,
     combatants: sorted,
   };
 
@@ -1039,7 +1101,7 @@ export async function stepEncounterTurnAction(
     };
   }
 
-  const { error } = await supabase
+  const { error } = await admin
     .from("encounters")
     .update({
       round_number: nextState.roundNumber,
@@ -1051,7 +1113,7 @@ export async function stepEncounterTurnAction(
   let resetCombatantId: string | null = null;
   const activeComb = nextState.combatants[nextState.activeTurnIndex] ?? null;
   if (direction === "next_round") {
-    await supabase
+    await admin
       .from("encounter_combatants")
       .update({
         action_used: false,
@@ -1064,7 +1126,7 @@ export async function stepEncounterTurnAction(
     // Both Next Turn AND Prev Turn ("< Sebelum" Undo!) reset action economy & movement!
     if (activeComb) {
       resetCombatantId = activeComb.id;
-      await supabase
+      await admin
         .from("encounter_combatants")
         .update({
           action_used: false,

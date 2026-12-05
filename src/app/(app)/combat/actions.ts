@@ -36,10 +36,14 @@ import {
 import {
   canPlayerMoveToken,
   COMBAT_BASIC_ACTIONS,
+  detectOpportunityAttackers,
   HELPED_CONDITION_LABEL,
   resolveDeathSaveRoll,
+  type CharacterSpellSlotsSnapshot,
+  type CombatantTurnSnapshot,
   type CombatBasicActionType,
   type DeathSaveOutcome,
+  type OpportunityAttackTrigger,
 } from "@/game/combat/official-rules";
 import {
   createAdminSupabaseClient,
@@ -621,7 +625,12 @@ export async function updateCombatantPositionAction(input: {
   /** Optional Undo/Redo restoration of movement_used within the current turn */
   movementUsedOverride?: number;
   isUndoRedo?: boolean;
-}): Promise<CombatActionResult<{ movementUsed?: number }>> {
+}): Promise<
+  CombatActionResult<{
+    movementUsed?: number;
+    opportunityAttacks?: OpportunityAttackTrigger[];
+  }>
+> {
   const clampedX = Math.max(3, Math.min(97, Math.round(input.x * 100) / 100));
   const clampedY = Math.max(4, Math.min(96, Math.round(input.y * 100) / 100));
   const supabase = await createServerSupabaseClient();
@@ -636,7 +645,7 @@ export async function updateCombatantPositionAction(input: {
   const { data: comb } = await admin
     .from("encounter_combatants")
     .select(
-      "id, encounter_id, campaign_id, kind, character_id, token_x, token_y, movement_used, movement_max, conditions",
+      "id, name, encounter_id, campaign_id, kind, character_id, token_x, token_y, movement_used, movement_max, conditions",
     )
     .eq("id", input.combatantId)
     .maybeSingle();
@@ -656,6 +665,10 @@ export async function updateCombatantPositionAction(input: {
 
   const isDm = membership.role === "dm";
   let nextMovementUsed = comb.movement_used;
+  let cachedEncStatus: string | null = null;
+  let cachedAllCombs:
+    | Database["public"]["Tables"]["encounter_combatants"]["Row"][]
+    | null = null;
 
   if (!isDm) {
     const [encRes, allCombsRes] = await Promise.all([
@@ -669,6 +682,8 @@ export async function updateCombatantPositionAction(input: {
         .select("*")
         .eq("encounter_id", comb.encounter_id),
     ]);
+    cachedEncStatus = encRes.data?.status ?? "prep";
+    cachedAllCombs = allCombsRes.data ?? [];
 
     let isOwnedToken = false;
     if (comb.kind === "pc" && comb.character_id) {
@@ -776,7 +791,217 @@ export async function updateCombatantPositionAction(input: {
     movementUsed: nextMovementUsed,
     movement_used: nextMovementUsed,
   });
-  return { ok: true, data: { movementUsed: nextMovementUsed } };
+
+  // Official D&D 5e Opportunity Attack detection (PC moves out of 1 sq reach of an alive enemy with reaction unused)
+  let opportunityAttacks: OpportunityAttackTrigger[] = [];
+  if (
+    !input.isUndoRedo &&
+    comb.kind === "pc" &&
+    comb.token_x !== null &&
+    comb.token_y !== null
+  ) {
+    if (cachedEncStatus === null || cachedAllCombs === null) {
+      const [encRes, allCombsRes] = await Promise.all([
+        admin
+          .from("encounters")
+          .select("status")
+          .eq("id", comb.encounter_id)
+          .maybeSingle(),
+        admin
+          .from("encounter_combatants")
+          .select("*")
+          .eq("encounter_id", comb.encounter_id),
+      ]);
+      cachedEncStatus = encRes.data?.status ?? "prep";
+      cachedAllCombs = allCombsRes.data ?? [];
+    }
+
+    if (cachedEncStatus === "active" && cachedAllCombs) {
+      opportunityAttacks = detectOpportunityAttackers({
+        moverId: comb.id,
+        moverKind: comb.kind,
+        moverConditions: comb.conditions ?? [],
+        fromX: Number(comb.token_x),
+        fromY: Number(comb.token_y),
+        toX: clampedX,
+        toY: clampedY,
+        combatants: cachedAllCombs,
+      });
+
+      if (opportunityAttacks.length > 0) {
+        await broadcastCampaignEventServer(
+          comb.campaign_id,
+          "combat",
+          "opportunity_attack_prompt",
+          {
+            encounterId: comb.encounter_id,
+            moverId: comb.id,
+            moverName: comb.name,
+            triggers: opportunityAttacks,
+          },
+        );
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    data: { movementUsed: nextMovementUsed, opportunityAttacks },
+  };
+}
+
+/**
+ * Full Turn Undo / Redo Server Action (v1.10.0):
+ * Restores combatant token positions, movement_used, action economy, conditions (Dash/Dodge/Disengage/Help),
+ * target HP/TempHP/death saves (and PC character HP sync), AND any expended Spell Slots within the active turn!
+ */
+export async function restoreCombatTurnSnapshotAction(input: {
+  encounterId: string;
+  combatants: CombatantTurnSnapshot[];
+  spellSlots?: CharacterSpellSlotsSnapshot[];
+  label?: string;
+}): Promise<CombatActionResult> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const [encRes, allCombsRes] = await Promise.all([
+    admin
+      .from("encounters")
+      .select("id, campaign_id, status, active_turn_index")
+      .eq("id", input.encounterId)
+      .maybeSingle(),
+    admin
+      .from("encounter_combatants")
+      .select("*")
+      .eq("encounter_id", input.encounterId),
+  ]);
+
+  if (!encRes.data) return { ok: false, error: "Encounter tidak ditemukan." };
+  const enc = encRes.data;
+  const allRows = allCombsRes.data ?? [];
+
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", enc.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (!membership) return { ok: false, error: "Kamu bukan anggota campaign ini." };
+
+  const isDm = membership.role === "dm";
+  if (!isDm) {
+    if (enc.status !== "active" && enc.status !== "prep") {
+      return { ok: false, error: "Pertarungan sudah selesai." };
+    }
+    if (enc.status === "active") {
+      const sorted = sortCombatantsByInitiative(allRows.map(rowToCombatantState));
+      const activeIdx = Math.min(
+        enc.active_turn_index,
+        Math.max(0, sorted.length - 1),
+      );
+      const activeState = sorted[activeIdx] ?? null;
+      const activeRow = allRows.find((r) => r.id === activeState?.id);
+      if (!activeRow || activeRow.kind !== "pc" || !activeRow.character_id) {
+        return {
+          ok: false,
+          error: "Hanya pemain yang sedang giliran aktif yang bisa Undo giliran.",
+        };
+      }
+      const { data: ownedChar } = await admin
+        .from("characters")
+        .select("id")
+        .eq("id", activeRow.character_id)
+        .eq("owner_id", user.id)
+        .maybeSingle();
+      if (!ownedChar) {
+        return {
+          ok: false,
+          error: "Hanya pemain pemilik giliran aktif yang bisa Undo.",
+        };
+      }
+    }
+  }
+
+  const rowById = new Map(allRows.map((r) => [r.id, r]));
+  const restoredPatches: Record<
+    string,
+    Partial<Database["public"]["Tables"]["encounter_combatants"]["Row"]>
+  > = {};
+
+  for (const snap of input.combatants) {
+    const existing = rowById.get(snap.combatantId);
+    if (!existing) continue;
+
+    const patch: Database["public"]["Tables"]["encounter_combatants"]["Update"] = {
+      token_x: snap.token_x,
+      token_y: snap.token_y,
+      movement_used: Math.max(0, Math.round(snap.movement_used)),
+      action_used: snap.action_used,
+      bonus_action_used: snap.bonus_action_used,
+      reaction_used: snap.reaction_used,
+      conditions: snap.conditions,
+      hp_current: Math.max(0, Math.min(existing.hp_max, Math.round(snap.hp_current))),
+      hp_temp: Math.max(0, Math.round(snap.hp_temp)),
+      is_concentrating: snap.is_concentrating,
+      death_save_successes: Math.max(0, Math.min(3, Math.round(snap.death_save_successes))),
+      death_save_failures: Math.max(0, Math.min(3, Math.round(snap.death_save_failures))),
+    };
+
+    await admin
+      .from("encounter_combatants")
+      .update(patch)
+      .eq("id", existing.id);
+
+    restoredPatches[existing.id] = patch;
+
+    if (
+      existing.kind === "pc" &&
+      existing.character_id &&
+      (existing.hp_current !== patch.hp_current ||
+        existing.hp_temp !== patch.hp_temp ||
+        existing.death_save_successes !== patch.death_save_successes ||
+        existing.death_save_failures !== patch.death_save_failures)
+    ) {
+      await syncPcCombatantToCharacter(existing.character_id, {
+        hit_points_current: patch.hp_current,
+        hit_points_temp: patch.hp_temp,
+        death_save_successes: patch.death_save_successes,
+        death_save_failures: patch.death_save_failures,
+      });
+    }
+  }
+
+  const restoredSpellSlots: Record<string, Record<string, { max: number; used: number }>> = {};
+  for (const slotSnap of input.spellSlots ?? []) {
+    await admin
+      .from("characters")
+      .update({
+        spell_slots:
+          slotSnap.spellSlots as unknown as Database["public"]["Tables"]["characters"]["Update"]["spell_slots"],
+      })
+      .eq("id", slotSnap.characterId);
+    restoredSpellSlots[slotSnap.characterId] = slotSnap.spellSlots;
+  }
+
+  await broadcastCampaignEventServer(
+    enc.campaign_id,
+    "combat",
+    "turn_snapshot_restored",
+    {
+      encounterId: enc.id,
+      patches: restoredPatches,
+      spellSlots: restoredSpellSlots,
+      summary: input.label
+        ? `↶ Undo giliran: ${input.label} dikembalikan.`
+        : "↶ Undo giliran: status, posisi, HP, & spell slot dikembalikan.",
+    },
+  );
+
+  return { ok: true };
 }
 
 function nextCloneName(baseName: string, existingNames: string[]): string {

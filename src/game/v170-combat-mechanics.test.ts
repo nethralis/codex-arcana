@@ -227,7 +227,7 @@ describe("v1.7.0 — Combat Bugfixes, 4-Type Spell Mechanics, Real Conditions, &
     expect(classifyTargetDistance(4, sword).label).toContain("🔴 Terlalu jauh");
 
     const fireBoltRange = getSpellRangeSquares("120 feet");
-    expect(fireBoltRange.maxSq).toBe(24);
+    expect(fireBoltRange.maxSq).toBe(12);
     expect(classifyTargetDistance(5, fireBoltRange).inRange).toBe(true);
   });
 });

@@ -111,6 +111,10 @@ interface BattleMapPanelProps {
   onRollDeathSave?: (comb: EncounterCombatantRow) => void;
   onEndTurn?: () => void;
   onSoftRefresh?: () => void;
+  canUndoTurn?: boolean;
+  canRedoTurn?: boolean;
+  onUndoTurn?: () => void;
+  onRedoTurn?: () => void;
   /** Optional active weapon/spell range overlay from parent Attack/Spell dialog (0% server load) */
   activeRangeOverlay?: {
     originCombatantId: string;
@@ -222,6 +226,10 @@ export function BattleMapPanel({
   onRollDeathSave,
   onEndTurn,
   onSoftRefresh,
+  canUndoTurn,
+  canRedoTurn,
+  onUndoTurn,
+  onRedoTurn,
   activeRangeOverlay = null,
 }: BattleMapPanelProps) {
   const [gridOverride, setGridOverride] = useState<boolean | null>(null);
@@ -920,8 +928,8 @@ export function BattleMapPanel({
           <ActionTooltip
             title={{ id: "Toggle Grid Kotak", en: "Toggle Square Grid" }}
             content={{
-              id: "Tampilkan atau sembunyikan kisi kotak taktis (1 kotak ≈ 5 ft) di atas Battle Map.",
-              en: "Show or hide a tactical square grid overlay (1 square ≈ 5 ft).",
+              id: "Tampilkan atau sembunyikan kisi kotak taktis (1 kotak = 10 ft) di atas Battle Map.",
+              en: "Show or hide a tactical square grid overlay (1 square = 10 ft).",
             }}
           >
             <Button
@@ -1651,12 +1659,6 @@ export function BattleMapPanel({
                 selectedCombatant.hp_current,
                 selectedCombatant.hp_max,
               );
-              const canPlayerAttackEnemy =
-                isEnemyForPlayer &&
-                Boolean(onQuickAttack) &&
-                Boolean(myActiveTurnCombatant) &&
-                !myActiveTurnCombatant?.action_used &&
-                selectedCombatant.hp_current > 0;
               const isMyOwnActiveToken =
                 !isDm &&
                 Boolean(onQuickAttack) &&
@@ -1840,34 +1842,65 @@ export function BattleMapPanel({
                       </Button>
                     </div>
                   ) : isEnemyForPlayer ? (
-                    <div className="pt-0.5 border-t border-border/60">
-                      {canPlayerAttackEnemy && myActiveTurnCombatant ? (
-                        <Button
-                          type="button"
-                          size="xs"
-                          disabled={isPending}
-                          onClick={() => {
-                            onQuickAttack?.(
-                              myActiveTurnCombatant,
-                              selectedCombatant.id,
-                            );
-                            setSelectedTokenId(null);
-                          }}
-                          className="w-full bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 text-[11px] h-7"
-                        >
-                          ⚔️ Serang {formatCompactTokenName(selectedCombatant.name, 14)}
-                        </Button>
-                      ) : selectedCombatant.hp_current <= 0 ? (
+                    <div className="pt-1 border-t border-border/60 space-y-1">
+                      {selectedCombatant.hp_current <= 0 ? (
                         <p className="text-center text-[10px] text-ink-muted">
                           Musuh sudah tumbang.
                         </p>
-                      ) : myActiveTurnCombatant?.action_used ? (
-                        <p className="text-center text-[10px] text-ink-muted">
-                          Action giliranmu sudah terpakai.
-                        </p>
+                      ) : myActiveTurnCombatant ? (
+                        <>
+                          {(() => {
+                            const actionUsed = myActiveTurnCombatant.action_used;
+                            const myPc = myActiveTurnCombatant.character_id
+                              ? partyCharMap.get(myActiveTurnCombatant.character_id)
+                              : null;
+                            const hasSpells = Boolean(myPc && myPc.spells.length > 0);
+                            return (
+                              <>
+                                <div className="grid grid-cols-2 gap-1">
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    disabled={isPending || actionUsed}
+                                    onClick={() => {
+                                      onQuickAttack?.(
+                                        myActiveTurnCombatant,
+                                        selectedCombatant.id,
+                                      );
+                                      setSelectedTokenId(null);
+                                    }}
+                                    className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 text-[10.5px] h-7 disabled:opacity-45"
+                                  >
+                                    ⚔️ Serang
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    disabled={isPending || actionUsed || !hasSpells}
+                                    onClick={() => {
+                                      onQuickSpell?.(
+                                        myActiveTurnCombatant,
+                                        selectedCombatant.id,
+                                      );
+                                      setSelectedTokenId(null);
+                                    }}
+                                    className="border border-sky-400/60 bg-sky-500/25 text-sky-100 font-bold hover:bg-sky-500/40 text-[10.5px] h-7 disabled:opacity-45"
+                                  >
+                                    ✨ Mantra
+                                  </Button>
+                                </div>
+                                {actionUsed && (
+                                  <p className="text-center text-[10px] font-medium text-amber-300/90">
+                                    Action giliran ini sudah terpakai
+                                  </p>
+                                )}
+                              </>
+                            );
+                          })()}
+                        </>
                       ) : (
                         <p className="text-center text-[10px] text-ink-muted">
-                          Tombol Serang aktif saat giliranmu.
+                          Tombol Serang &amp; Mantra aktif saat giliranmu.
                         </p>
                       )}
                     </div>
@@ -1992,23 +2025,41 @@ export function BattleMapPanel({
                 {/* Single-Row Horizontally Swipeable Game Dock (scrollbar hidden, never overlaps Left Pill!) */}
                 <div className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-gold/45 bg-obsidian/80 px-2 py-1 backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {(controlled || isDm) &&
-                    (moveHistory.past.length > 0 ||
-                      moveHistory.future.length > 0) && (
+                    ((onUndoTurn ? Boolean(canUndoTurn) : moveHistory.past.length > 0) ||
+                      (onRedoTurn ? Boolean(canRedoTurn) : moveHistory.future.length > 0)) && (
                       <div className="flex shrink-0 items-center gap-0.5 mr-0.5">
                         <button
                           type="button"
-                          disabled={isPending || moveHistory.past.length === 0}
-                          onClick={handleUndoMove}
-                          title="Undo gerak token giliran ini"
+                          disabled={
+                            isPending ||
+                            (onUndoTurn ? !canUndoTurn : moveHistory.past.length === 0)
+                          }
+                          onClick={() => {
+                            if (onUndoTurn) {
+                              onUndoTurn();
+                            } else {
+                              handleUndoMove();
+                            }
+                          }}
+                          title="Undo penuh langkah giliran ini (gerak, Dash, aksi, serangan, mantra)"
                           className="rounded border border-gold/40 bg-abyss/90 px-1.5 py-1 text-[10px] font-semibold text-gold-bright hover:bg-gold/15 disabled:opacity-35 whitespace-nowrap"
                         >
                           ↶ Undo
                         </button>
                         <button
                           type="button"
-                          disabled={isPending || moveHistory.future.length === 0}
-                          onClick={handleRedoMove}
-                          title="Redo gerak token giliran ini"
+                          disabled={
+                            isPending ||
+                            (onRedoTurn ? !canRedoTurn : moveHistory.future.length === 0)
+                          }
+                          onClick={() => {
+                            if (onRedoTurn) {
+                              onRedoTurn();
+                            } else {
+                              handleRedoMove();
+                            }
+                          }}
+                          title="Redo langkah giliran ini"
                           className="rounded border border-gold/40 bg-abyss/90 px-1.5 py-1 text-[10px] font-semibold text-gold-bright hover:bg-gold/15 disabled:opacity-35 whitespace-nowrap"
                         >
                           ↷ Redo
@@ -2113,10 +2164,10 @@ export function BattleMapPanel({
                                   <PopoverContent
                                     align="end"
                                     side="top"
-                                    className="w-60 border-gold/50 bg-obsidian text-parchment p-2.5 space-y-2 text-xs"
+                                    className="w-64 sm:w-72 border-gold/50 bg-obsidian text-parchment p-2.5 space-y-2 text-xs"
                                   >
-                                    <div className="flex items-center justify-between gap-1">
-                                      <p className="font-display font-bold text-gold-bright text-xs">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <p className="font-display font-bold text-gold-bright text-xs min-w-0">
                                         🤝 Pilih Rekan yang Dibantu
                                       </p>
                                       <button
@@ -2124,7 +2175,7 @@ export function BattleMapPanel({
                                         onClick={() =>
                                           setHelpFreeMode((v) => !v)
                                         }
-                                        className="text-[10px] text-sky-300 hover:underline"
+                                        className="shrink-0 text-[10px] text-sky-300 hover:underline whitespace-nowrap"
                                       >
                                         {helpFreeMode
                                           ? "Mode 1 sq"
@@ -2160,12 +2211,12 @@ export function BattleMapPanel({
                                                 ally.id,
                                               );
                                             }}
-                                            className="flex w-full items-center justify-between rounded border border-border bg-abyss/80 px-2 py-1.5 text-left hover:border-gold/60 hover:bg-gold/10"
+                                            className="flex w-full items-center justify-between gap-2 rounded border border-border bg-abyss/80 px-2.5 py-1.5 text-left hover:border-gold/60 hover:bg-gold/10"
                                           >
-                                            <span className="font-semibold text-parchment truncate">
+                                            <span className="min-w-0 flex-1 truncate font-semibold text-parchment">
                                               {ally.name}
                                             </span>
-                                            <span className="font-mono text-[10px] text-emerald-soft shrink-0">
+                                            <span className="shrink-0 whitespace-nowrap font-mono text-[10px] text-emerald-soft">
                                               +Advantage ({ally.distanceSq} sq)
                                             </span>
                                           </button>

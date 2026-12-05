@@ -102,8 +102,8 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "speed",
     title: { id: "Kecepatan (Speed)", en: "Speed" },
     summary: {
-      id: "Jarak maksimal karaktermu berjalan dalam 1 giliran tempur. 1 sq (1 square) = 1 kotak di Battle Map = 5 ft (6 sq = 30 ft).",
-      en: "Maximum distance you can move on your turn in combat. 1 sq (1 square) = 1 Battle Map square = 5 ft (6 sq = 30 ft).",
+      id: "Jarak maksimal karaktermu berjalan dalam 1 giliran tempur. 1 sq (1 kotak) = 10 ft (mis. 30 ft = 3 sq, 35 ft = 4 sq).",
+      en: "Maximum distance you can move on your turn in combat. 1 sq (1 square) = 10 ft (e.g. 30 ft = 3 sq, 35 ft = 4 sq).",
     },
   },
   sq: {
@@ -113,8 +113,8 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
       en: "sq (Battle Map Square)",
     },
     summary: {
-      id: "1 sq (1 square) = 1 kotak di Battle Map = 5 ft (6 sq = 30 ft, 7 sq = 35 ft).",
-      en: "1 sq (1 square) = 1 grid tile on the Battle Map = 5 ft (6 sq = 30 ft, 7 sq = 35 ft).",
+      id: "1 sq (1 kotak) = 10 ft (mis. 30 ft = 3 sq, 35 ft = 4 sq, Dash = 6 sq).",
+      en: "1 sq (1 square) = 10 ft (e.g. 30 ft = 3 sq, 35 ft = 4 sq, Dash = 6 sq).",
     },
   },
   proficiency: {

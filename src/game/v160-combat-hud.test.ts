@@ -14,21 +14,21 @@ import {
 import { resolveItemGuide } from "@/game/items/item-guide";
 
 describe("v1.6.0 — Full sq Grid Units, 3 Combat Phases, Official Rules & Pinch-to-Zoom", () => {
-  it("converts spell and weapon ft ranges to sq (1 sq = 5 ft) and keeps ft in tooltip", () => {
-    expect(convertFeetTextToSquares("120 feet", "id")).toBe("24 sq");
-    expect(convertFeetTextToSquares("60 ft", "id")).toBe("12 sq");
-    expect(convertFeetTextToSquares("30 feet", "en")).toBe("6 sq");
+  it("converts spell and weapon ft ranges to sq (1 sq = 10 ft) and keeps ft in tooltip", () => {
+    expect(convertFeetTextToSquares("120 feet", "id")).toBe("12 sq");
+    expect(convertFeetTextToSquares("60 ft", "id")).toBe("6 sq");
+    expect(convertFeetTextToSquares("30 feet", "en")).toBe("3 sq");
     expect(convertFeetTextToSquares("Touch", "id")).toBe("Sentuh (1 sq)");
     expect(convertFeetTextToSquares("Touch", "en")).toBe("Touch (1 sq)");
-    expect(convertFeetTextToSquares("80/320 ft", "id")).toBe("16/64 sq");
-    expect(convertFeetTextToSquares("Self (15-ft cube)", "id")).toContain("3 sq");
+    expect(convertFeetTextToSquares("80/320 ft", "id")).toBe("8/32 sq");
+    expect(convertFeetTextToSquares("Self (15-ft cube)", "id")).toContain("2 sq");
 
     const tipId = formatRangeFeetTooltip("120 feet", "id");
-    expect(tipId).toContain("24 sq");
+    expect(tipId).toContain("12 sq");
     expect(tipId).toContain("120 feet");
 
     const daggerGuide = resolveItemGuide({ name: "Dagger", category: "weapon" }, "id");
-    expect(daggerGuide.rule).toContain("4/12 sq");
+    expect(daggerGuide.rule).toContain("2/6 sq");
   });
 
   it("provides glossary definitions for all 4 official basic combat actions", () => {

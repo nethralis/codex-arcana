@@ -25,16 +25,16 @@ import {
 import { COMPANION_PRESETS } from "@/game/adventures/companion-presets";
 
 describe("v1.5.0 Tactical Grid, Boss Victory & Asset Expansion", () => {
-  describe("Grid Units (1 sq = 5 ft) & Mandatory Snap-to-Grid", () => {
+  describe("Grid Units (1 sq = 10 ft) & Mandatory Snap-to-Grid", () => {
     it("converts D&D feet to Battle Map squares and back cleanly", () => {
-      expect(feetToSquares(30)).toBe(6);
-      expect(feetToSquares(35)).toBe(7);
+      expect(feetToSquares(30)).toBe(3);
+      expect(feetToSquares(35)).toBe(4);
       expect(feetToSquares(0)).toBe(0);
-      expect(squaresToFeet(6)).toBe(30);
-      expect(formatSquaresLabel(30)).toBe("6 sq");
-      expect(formatSquaresLabel(35)).toBe("7 sq");
+      expect(squaresToFeet(3)).toBe(30);
+      expect(formatSquaresLabel(30)).toBe("3 sq");
+      expect(formatSquaresLabel(35)).toBe("4 sq");
       expect(isGlossaryKey("sq")).toBe(true);
-      expect(DND_GLOSSARY.sq.summary.id).toContain("5 ft");
+      expect(DND_GLOSSARY.sq.summary.id).toContain("10 ft");
     });
 
     it("snaps free coordinates squarely to the nearest 16×9 grid cell center", () => {

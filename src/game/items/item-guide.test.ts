@@ -4,12 +4,12 @@ import { resolveItemGuide } from "./item-guide";
 describe("D&D Item Detail Guide (resolveItemGuide)", () => {
   it("provides practical beginner guide & quick rules for Torch / Obor in ID & EN", () => {
     const idGuide = resolveItemGuide({ name: "Torch", category: "gear", weight: 1 }, "id");
-    expect(idGuide.rule).toContain("4 sq");
+    expect(idGuide.rule).toContain("2 sq");
     expect(idGuide.rule).toContain("1 jam");
     expect(idGuide.weightLabel).toBe("1 lb");
 
     const enGuide = resolveItemGuide({ name: "Obor", category: "gear", weight: 1 }, "en");
-    expect(enGuide.rule).toContain("4 sq bright light");
+    expect(enGuide.rule).toContain("2 sq bright light");
   });
 
   it("resolves Potion of Healing and Shortsword stats cleanly", () => {

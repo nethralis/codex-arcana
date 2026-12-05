@@ -1,34 +1,185 @@
 "use client"
 
 import * as React from "react"
+import { createPortal } from "react-dom"
 import { cn } from "@/lib/utils"
 import { Popover as PopoverPrimitive } from "radix-ui"
-import {
-  LANDSCAPE_COMPACT_POPOVER_CLASSES,
-  useLandscapePortalStore,
-} from "@/components/ui/portal-container-context"
+import { useLandscapePortalStore } from "@/components/ui/portal-container-context"
+
+interface LandscapePopoverContextValue {
+  active: boolean
+  container: HTMLElement | null
+  open: boolean
+  setOpen: (next: boolean) => void
+}
+
+const LandscapePopoverContext =
+  React.createContext<LandscapePopoverContextValue>({
+    active: false,
+    container: null,
+    open: false,
+    setOpen: () => undefined,
+  })
 
 function Popover({
+  open: controlledOpen,
+  defaultOpen = false,
+  onOpenChange,
+  children,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />
+  const landscapeContainer = useLandscapePortalStore((s) => s.container)
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen)
+  const isControlled = controlledOpen !== undefined
+  const currentOpen = isControlled ? controlledOpen : uncontrolledOpen
+
+  const setOpen = React.useCallback(
+    (next: boolean) => {
+      if (!isControlled) setUncontrolledOpen(next)
+      onOpenChange?.(next)
+    },
+    [isControlled, onOpenChange],
+  )
+
+  if (landscapeContainer) {
+    return (
+      <LandscapePopoverContext.Provider
+        value={{
+          active: true,
+          container: landscapeContainer,
+          open: currentOpen,
+          setOpen,
+        }}
+      >
+        {children}
+      </LandscapePopoverContext.Provider>
+    )
+  }
+
+  return (
+    <LandscapePopoverContext.Provider
+      value={{
+        active: false,
+        container: null,
+        open: currentOpen,
+        setOpen,
+      }}
+    >
+      <PopoverPrimitive.Root
+        data-slot="popover"
+        open={controlledOpen}
+        defaultOpen={defaultOpen}
+        onOpenChange={onOpenChange}
+        {...props}
+      >
+        {children}
+      </PopoverPrimitive.Root>
+    </LandscapePopoverContext.Provider>
+  )
 }
 
 function PopoverTrigger({
+  asChild,
+  onClick,
+  children,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
-  return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
+  const ctx = React.useContext(LandscapePopoverContext)
+
+  if (ctx.active) {
+    const handleToggle: React.MouseEventHandler<HTMLElement> = (e) => {
+      onClick?.(e as React.MouseEvent<HTMLButtonElement>)
+      if (!e.defaultPrevented) {
+        ctx.setOpen(!ctx.open)
+      }
+    }
+
+    if (asChild && React.isValidElement(children)) {
+      const childEl = children as React.ReactElement<{
+        onClick?: React.MouseEventHandler<HTMLElement>
+      }>
+      return React.cloneElement(childEl, {
+        onClick: (e: React.MouseEvent<HTMLElement>) => {
+          childEl.props.onClick?.(e)
+          handleToggle(e)
+        },
+      })
+    }
+
+    return (
+      <button
+        type="button"
+        data-slot="popover-trigger"
+        onClick={handleToggle}
+        {...props}
+      >
+        {children}
+      </button>
+    )
+  }
+
+  return (
+    <PopoverPrimitive.Trigger
+      data-slot="popover-trigger"
+      asChild={asChild}
+      onClick={onClick}
+      {...props}
+    >
+      {children}
+    </PopoverPrimitive.Trigger>
+  )
 }
 
 function PopoverContent({
   className,
   align = "center",
   sideOffset = 4,
+  children,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
-  const landscapeContainer = useLandscapePortalStore((s) => s.container)
+  const ctx = React.useContext(LandscapePopoverContext)
+
+  React.useEffect(() => {
+    if (!ctx.active || !ctx.open) return
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") ctx.setOpen(false)
+    }
+    document.addEventListener("keydown", onKeyDown)
+    return () => document.removeEventListener("keydown", onKeyDown)
+  }, [ctx])
+
+  // Inside CSS-Rotated Landscape Fullscreen, render directly inside the rotated container
+  // without Radix Floating-UI viewport transforms so popovers NEVER tilt or squish!
+  if (ctx.active && ctx.container) {
+    if (!ctx.open) return null
+    return createPortal(
+      <div
+        role="presentation"
+        onClick={(e) => {
+          e.stopPropagation()
+          ctx.setOpen(false)
+        }}
+        className="absolute inset-0 z-[85] flex items-center justify-center bg-black/45 p-3"
+      >
+        <div
+          role="dialog"
+          data-slot="popover-content"
+          onClick={(e) => e.stopPropagation()}
+          className={cn(
+            "relative z-10 rounded-lg border border-gold/45 bg-popover p-3 text-xs text-popover-foreground shadow-2xl outline-hidden overflow-y-auto overscroll-contain touch-pan-y",
+            className,
+            "!w-[min(21rem,78%)] !max-w-[82%] !max-h-[84%]",
+          )}
+        >
+          {children}
+        </div>
+      </div>,
+      ctx.container,
+    )
+  }
+
   return (
-    <PopoverPrimitive.Portal container={landscapeContainer ?? undefined}>
+    <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
         data-slot="popover-content"
         align={align}
@@ -36,10 +187,11 @@ function PopoverContent({
         className={cn(
           "z-50 w-72 origin-(--radix-popover-content-transform-origin) overscroll-contain touch-pan-y rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
           className,
-          landscapeContainer && LANDSCAPE_COMPACT_POPOVER_CLASSES
         )}
         {...props}
-      />
+      >
+        {children}
+      </PopoverPrimitive.Content>
     </PopoverPrimitive.Portal>
   )
 }

@@ -1,20 +1,20 @@
-export const FEET_PER_SQUARE = 5;
+export const FEET_PER_SQUARE = 10;
 export const BATTLE_MAP_GRID_COLS = 16;
 export const BATTLE_MAP_GRID_ROWS = 9;
 
-/** Converts D&D feet (e.g. 30 ft) to Battle Map squares (`1 sq = 5 ft`, e.g. 6 sq). */
+/** Converts D&D feet (e.g. 30 ft) to Battle Map squares (`1 sq = 10 ft`, e.g. 3 sq, 35 ft -> 4 sq). */
 export function feetToSquares(feet: number): number {
   if (!Number.isFinite(feet) || feet <= 0) return 0;
-  return Math.round(feet / FEET_PER_SQUARE);
+  return Math.max(1, Math.round(feet / FEET_PER_SQUARE));
 }
 
-/** Converts Battle Map squares back to D&D feet (`1 sq = 5 ft`) for DB persistence. */
+/** Converts Battle Map squares back to D&D feet (`1 sq = 10 ft`) for DB persistence. */
 export function squaresToFeet(squares: number): number {
   if (!Number.isFinite(squares) || squares <= 0) return 0;
   return Math.round(squares) * FEET_PER_SQUARE;
 }
 
-/** Formats feet as compact square label, e.g. `30 -> "6 sq"`, `35 -> "7 sq"`. */
+/** Formats feet as compact square label, e.g. `30 -> "3 sq"`, `35 -> "4 sq"`. */
 export function formatSquaresLabel(feet: number): string {
   return `${feetToSquares(feet)} sq`;
 }
@@ -73,7 +73,7 @@ export function convertFeetTextToSquares(
   return out;
 }
 
-/** Builds a helpful dotted-underline tooltip explaining the `sq` -> `ft` equivalence. */
+/** Builds a helpful dotted-underline tooltip explaining the `sq` -> `ft` equivalence (`1 sq = 10 ft`). */
 export function formatRangeFeetTooltip(
   rawFeetText: string,
   locale: "id" | "en" = "id",
@@ -82,12 +82,12 @@ export function formatRangeFeetTooltip(
   const cleanRaw = rawFeetText.trim();
   if (/^touch$/i.test(cleanRaw)) {
     return locale === "en"
-      ? "Touch (1 sq = 5 ft reach) · 1 sq = 5 ft"
-      : "Sentuh (1 sq = jangkauan 5 ft) · 1 sq = 5 ft";
+      ? "Touch (1 sq = melee reach) · 1 sq = 10 ft"
+      : "Sentuh (1 sq = jangkauan melee) · 1 sq = 10 ft";
   }
   return locale === "en"
-    ? `${sqText} = ${cleanRaw} · 1 sq = 5 ft`
-    : `${sqText} = ${cleanRaw} · 1 sq = 5 ft`;
+    ? `${sqText} = ${cleanRaw} · 1 sq = 10 ft`
+    : `${sqText} = ${cleanRaw} · 1 sq = 10 ft`;
 }
 
 /**
@@ -186,34 +186,43 @@ export interface TacticalRangeSpec {
 }
 
 /**
- * Infers tactical attack range in squares (`1 sq = 5 ft`) for any weapon name/ranged flag:
+ * Infers tactical attack range in squares (`1 sq = 10 ft`) for any weapon name/ranged flag:
  * - Melee swords/axes/daggers/unarmed: `1 sq` (Reach polearms: `2 sq`)
- * - Thrown / Shortbow / Crossbow / Longbow: `4–12 sq` up to `16–24 sq`
+ * - Javelin / Sling / Hand Crossbow (30 ft): `3 sq`
+ * - Shortbow / Light Crossbow (80 ft): `8 sq`
+ * - Heavy Crossbow (100 ft): `10 sq`
+ * - Longbow (150 ft): `15 sq`
  */
 export function getWeaponRangeSquares(
   weaponName: string,
   isRanged?: boolean | null,
 ): TacticalRangeSpec {
   const n = weaponName.toLowerCase();
-  if (/(longbow|heavy crossbow)/i.test(n)) {
-    return { normalSq: 16, maxSq: 24, isMelee: false, label: "16 sq" };
+  if (/(longbow)/i.test(n)) {
+    return { normalSq: 15, maxSq: 16, isMelee: false, label: "15 sq" };
   }
-  if (/(shortbow|light crossbow|hand crossbow|bow|crossbow|sling|busur|panah)/i.test(n)) {
-    return { normalSq: 12, maxSq: 16, isMelee: false, label: "12 sq" };
+  if (/(heavy crossbow)/i.test(n)) {
+    return { normalSq: 10, maxSq: 16, isMelee: false, label: "10 sq" };
+  }
+  if (/(hand crossbow|sling)/i.test(n)) {
+    return { normalSq: 3, maxSq: 12, isMelee: false, label: "3 sq" };
+  }
+  if (/(shortbow|light crossbow|bow|crossbow|busur|panah)/i.test(n)) {
+    return { normalSq: 8, maxSq: 16, isMelee: false, label: "8 sq" };
   }
   if (/(javelin|lembing)/i.test(n)) {
-    return { normalSq: 6, maxSq: 12, isMelee: false, label: "6 sq" };
+    return { normalSq: 3, maxSq: 12, isMelee: false, label: "3 sq" };
   }
   if (/(glaive|halberd|pike|whip|lance)/i.test(n)) {
     return { normalSq: 2, maxSq: 2, isMelee: true, label: "2 sq (Reach)" };
   }
   if (isRanged) {
-    return { normalSq: 12, maxSq: 16, isMelee: false, label: "12 sq" };
+    return { normalSq: 8, maxSq: 16, isMelee: false, label: "8 sq" };
   }
   return { normalSq: 1, maxSq: 1, isMelee: true, label: "1 sq (Melee)" };
 }
 
-/** Extracts tactical range in squares (`1 sq = 5 ft`) from a spell's `rangeText` (e.g. "120 feet" -> 24 sq). */
+/** Extracts tactical range in squares (`1 sq = 10 ft`) from a spell's `rangeText` (e.g. "120 feet" -> 12 sq). */
 export function getSpellRangeSquares(
   rangeText: string | null | undefined,
 ): TacticalRangeSpec {
@@ -234,7 +243,7 @@ export function getSpellRangeSquares(
     const sq = Math.max(1, feetToSquares(Number(ftMatch[1])));
     return { normalSq: sq, maxSq: sq, isMelee: sq <= 1, label: `${sq} sq` };
   }
-  return { normalSq: 6, maxSq: 6, isMelee: false, label: "6 sq" };
+  return { normalSq: 3, maxSq: 3, isMelee: false, label: "3 sq" };
 }
 
 export interface TargetDistanceBadge {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -59,6 +60,7 @@ import {
   rerollMonsterInitiativesAction,
   resolveAttackAction,
   respondPlayerAttackApprovalAction,
+  restoreCombatTurnSnapshotAction,
   rollCombatDeathSaveAction,
   rollMonsterSpellSaveAction,
   setCombatAttackApprovalModeAction,
@@ -86,14 +88,23 @@ import {
 import { classifyCombatSpell } from "@/game/combat/spell-mechanics";
 import { getConditionSummary } from "@/game/rules/glossary";
 import {
+  FEET_PER_SQUARE,
   feetToSquares,
   getSpellRangeSquares,
   getWeaponRangeSquares,
+  squaresToFeet,
 } from "@/game/rules/grid-units";
 import {
   COMBAT_BASIC_ACTIONS,
   getHelpEligibleAllies,
+  pushFullTurnHistory,
+  redoFullTurnHistory,
+  undoFullTurnHistory,
+  type CharacterSpellSlotsSnapshot,
+  type CombatantTurnSnapshot,
   type CombatBasicActionType,
+  type FullTurnHistoryState,
+  type FullTurnUndoSnapshot,
 } from "@/game/combat/official-rules";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
@@ -167,9 +178,22 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const router = useRouter();
   const { t } = useI18n();
   const [isPending, startTransition] = useTransition();
-  const isLandscapeFullscreen = useLandscapePortalStore((s) => Boolean(s.container));
+  const landscapeContainer = useLandscapePortalStore((s) => s.container);
+  const isLandscapeFullscreen = Boolean(landscapeContainer);
   const [portraitHelpOpenForId, setPortraitHelpOpenForId] = useState<string | null>(null);
   const [portraitHelpFreeMode, setPortraitHelpFreeMode] = useState(false);
+  const [turnHistoryKey, setTurnHistoryKey] = useState("");
+  const [turnHistory, setTurnHistory] = useState<FullTurnHistoryState>({
+    past: [],
+    future: [],
+  });
+  const [pendingOpportunityAttack, setPendingOpportunityAttack] = useState<{
+    encounterId: string;
+    moverId: string;
+    moverName: string;
+    enemyId: string;
+    enemyName: string;
+  } | null>(null);
 
   // Optimistic & Realtime Broadcast combatant + encounter patches (0ms updates, zero full-page reload!)
   const [liveCombatantPatches, setLiveCombatantPatches] = useState<
@@ -338,6 +362,62 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
               { max: number; used: number }
             >,
           }));
+        }
+        return;
+      }
+
+      if (eventType === "combat" && source === "turn_snapshot_restored" && meta) {
+        if (meta.patches && typeof meta.patches === "object") {
+          const incoming = meta.patches as Record<
+            string,
+            Partial<EncounterCombatantRow>
+          >;
+          setLiveCombatantPatches((prev) => {
+            const next = { ...prev };
+            for (const [cid, patch] of Object.entries(incoming)) {
+              next[cid] = { ...next[cid], ...patch };
+            }
+            return next;
+          });
+        }
+        if (meta.spellSlots && typeof meta.spellSlots === "object") {
+          const incomingSlots = meta.spellSlots as Record<
+            string,
+            Record<string, { max: number; used: number }>
+          >;
+          setLiveSpellSlots((prev) => ({ ...prev, ...incomingSlots }));
+        }
+        if (typeof meta.summary === "string") {
+          toast.info(meta.summary, { id: "combat-undo-live", duration: 4000 });
+        }
+        return;
+      }
+
+      if (
+        eventType === "combat" &&
+        source === "opportunity_attack_prompt" &&
+        meta
+      ) {
+        if (data.isDm) {
+          const encId =
+            typeof meta.encounterId === "string" ? meta.encounterId : null;
+          const moverId =
+            typeof meta.moverId === "string" ? meta.moverId : null;
+          const moverName =
+            typeof meta.moverName === "string" ? meta.moverName : "Pemain";
+          const triggers = Array.isArray(meta.triggers)
+            ? (meta.triggers as Array<{ enemyId?: string; enemyName?: string }>)
+            : [];
+          const first = triggers[0];
+          if (encId && moverId && first?.enemyId && first?.enemyName) {
+            setPendingOpportunityAttack({
+              encounterId: encId,
+              moverId,
+              moverName,
+              enemyId: first.enemyId,
+              enemyName: first.enemyName,
+            });
+          }
         }
         return;
       }
@@ -876,6 +956,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const [editHpMax, setEditHpMax] = useState(10);
   const [editAc, setEditAc] = useState(12);
   const [editInit, setEditInit] = useState(10);
+  const [editSpeedSq, setEditSpeedSq] = useState(3);
   const [editTokenImage, setEditTokenImage] = useState("");
   const [editTokenSize, setEditTokenSize] = useState<
     "small" | "medium" | "large" | "huge"
@@ -889,6 +970,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     setEditHpMax(comb.hp_max);
     setEditAc(comb.armor_class);
     setEditInit(comb.initiative);
+    setEditSpeedSq(Math.max(1, feetToSquares(comb.movement_max)));
     setEditTokenImage(comb.token_image ?? "");
     const sz = comb.token_size;
     setEditTokenSize(
@@ -907,6 +989,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     }
     const safeMax = Math.max(1, Math.trunc(editHpMax) || 1);
     const safeCur = Math.max(0, Math.min(safeMax, Math.trunc(editHpCurrent) || 0));
+    const safeSpeedSq = Math.max(1, Math.min(30, Math.trunc(editSpeedSq) || 3));
     startTransition(async () => {
       const patch = {
         name: trimmed,
@@ -914,6 +997,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         hp_current: safeCur,
         armor_class: Math.min(40, Math.max(1, Math.trunc(editAc) || 10)),
         initiative: Math.trunc(editInit) || 0,
+        movement_max: squaresToFeet(safeSpeedSq),
         token_image: editTokenImage.trim() || null,
         token_size: editTokenSize,
         notes: editNotes.trim(),
@@ -958,12 +1042,136 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     });
   }
 
+  // Auto-reset Full Turn Undo/Redo stack whenever encounter, round, or active turn changes
+  const activeTurnUndoKey = activeEncounter
+    ? `${activeEncounter.id}:${activeEncounter.round_number}:${activeEncounter.activeTurnCombatantId ?? activeEncounter.active_turn_index}`
+    : "";
+  if (turnHistoryKey !== activeTurnUndoKey) {
+    setTurnHistoryKey(activeTurnUndoKey);
+    if (turnHistory.past.length > 0 || turnHistory.future.length > 0) {
+      setTurnHistory({ past: [], future: [] });
+    }
+  }
+
+  function captureCurrentTurnSnapshot(label: string): FullTurnUndoSnapshot | null {
+    if (!activeEncounter) return null;
+    const combatants: CombatantTurnSnapshot[] = activeEncounter.combatants.map((c) => ({
+      combatantId: c.id,
+      token_x: c.token_x ?? null,
+      token_y: c.token_y ?? null,
+      movement_used: c.movement_used,
+      action_used: c.action_used,
+      bonus_action_used: c.bonus_action_used,
+      reaction_used: c.reaction_used,
+      conditions: [...(c.conditions ?? [])],
+      hp_current: c.hp_current,
+      hp_temp: c.hp_temp,
+      is_concentrating: c.is_concentrating,
+      death_save_successes: c.death_save_successes,
+      death_save_failures: c.death_save_failures,
+    }));
+    const spellSlots: CharacterSpellSlotsSnapshot[] = data.partyCharacters.map((pc) => {
+      const currentSlots = liveSpellSlots[pc.id] ?? pc.spellSlots ?? {};
+      const cloned: Record<string, { max: number; used: number }> = {};
+      for (const [lvl, val] of Object.entries(currentSlots)) {
+        cloned[lvl] = { max: val.max, used: val.used };
+      }
+      return { characterId: pc.id, spellSlots: cloned };
+    });
+    return { label, combatants, spellSlots };
+  }
+
+  function recordTurnUndoPoint(label: string) {
+    const snap = captureCurrentTurnSnapshot(label);
+    if (!snap) return;
+    setTurnHistory((prev) => pushFullTurnHistory(prev, snap));
+  }
+
+  function applyAndPersistTurnSnapshot(
+    restore: FullTurnUndoSnapshot,
+    mode: "undo" | "redo",
+  ) {
+    if (!activeEncounter) return;
+    // 0ms optimistic rollback/redo for all combatants + spell slots!
+    setLiveCombatantPatches((prev) => {
+      const next = { ...prev };
+      for (const snap of restore.combatants) {
+        next[snap.combatantId] = {
+          ...next[snap.combatantId],
+          token_x: snap.token_x,
+          token_y: snap.token_y,
+          movement_used: snap.movement_used,
+          action_used: snap.action_used,
+          bonus_action_used: snap.bonus_action_used,
+          reaction_used: snap.reaction_used,
+          conditions: [...snap.conditions],
+          hp_current: snap.hp_current,
+          hp_temp: snap.hp_temp,
+          is_concentrating: snap.is_concentrating,
+          death_save_successes: snap.death_save_successes,
+          death_save_failures: snap.death_save_failures,
+        };
+      }
+      return next;
+    });
+    if (restore.spellSlots.length > 0) {
+      setLiveSpellSlots((prev) => {
+        const next = { ...prev };
+        for (const s of restore.spellSlots) {
+          next[s.characterId] = s.spellSlots;
+        }
+        return next;
+      });
+    }
+    startTransition(async () => {
+      const res = await restoreCombatTurnSnapshotAction({
+        encounterId: activeEncounter.id,
+        combatants: restore.combatants,
+        spellSlots: restore.spellSlots,
+        label: restore.label,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal memulihkan langkah giliran.");
+        scheduleGlobalRouterRefresh(() => router.refresh());
+        return;
+      }
+      toast.info(
+        mode === "undo"
+          ? `↶ Undo penuh: ${restore.label} dikembalikan.`
+          : `↷ Redo: ${restore.label} diulangi.`,
+        { id: "combat-turn-undo", duration: 4000 },
+      );
+    });
+  }
+
+  function handleFullTurnUndo() {
+    const current = captureCurrentTurnSnapshot("Langkah saat ini");
+    if (!current) return;
+    const { nextHistory, restore } = undoFullTurnHistory(turnHistory, current);
+    if (!restore) return;
+    setTurnHistory(nextHistory);
+    applyAndPersistTurnSnapshot(restore, "undo");
+  }
+
+  function handleFullTurnRedo() {
+    const current = captureCurrentTurnSnapshot("Langkah sebelumnya");
+    if (!current) return;
+    const { nextHistory, restore } = redoFullTurnHistory(turnHistory, current);
+    if (!restore) return;
+    setTurnHistory(nextHistory);
+    applyAndPersistTurnSnapshot(restore, "redo");
+  }
+
   function handleMoveToken(
     combatantId: string,
     x: number,
     y: number,
     opts?: { movementUsedOverride?: number; isUndoRedo?: boolean },
   ) {
+    if (!opts?.isUndoRedo) {
+      const mover = activeEncounter?.combatants.find((c) => c.id === combatantId);
+      recordTurnUndoPoint(`Gerak ${mover?.name ?? "Token"}`);
+    }
     // 0ms Optimistic UI patch (zero router.refresh() needed!)
     setLiveCombatantPatches((prev) => ({
       ...prev,
@@ -997,6 +1205,22 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             movement_used: res.data!.movementUsed!,
           },
         }));
+      }
+      if (
+        data.isDm &&
+        activeEncounter &&
+        res.data?.opportunityAttacks &&
+        res.data.opportunityAttacks.length > 0
+      ) {
+        const mover = activeEncounter.combatants.find((c) => c.id === combatantId);
+        const first = res.data.opportunityAttacks[0]!;
+        setPendingOpportunityAttack({
+          encounterId: activeEncounter.id,
+          moverId: combatantId,
+          moverName: mover?.name ?? "Pemain",
+          enemyId: first.enemyId,
+          enemyName: first.enemyName,
+        });
       }
     });
   }
@@ -1420,6 +1644,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     dmWeaponName?: string;
     dmOnHitCondition?: AttackConditionOption | null;
   }) {
+    const atkName =
+      activeEncounter?.combatants.find((c) => c.id === opts.attackerId)?.name ??
+      "Peserta";
+    recordTurnUndoPoint(`Serangan ${atkName}`);
     startTransition(async () => {
       const res = await resolveAttackAction({
         encounterId: opts.encounterId,
@@ -1643,6 +1871,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     helpTargetCombatantId?: string | null,
   ) {
     if (!activeEncounter) return;
+    recordTurnUndoPoint(`Aksi ${actionType.toUpperCase()} (${comb.name})`);
     startTransition(async () => {
       const res = await performCombatBasicAction({
         encounterId: activeEncounter.id,
@@ -1794,6 +2023,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     if (!activeEncounter || !data.activeCampaignId || !spellCaster || !selectedSpellId) {
       return;
     }
+    recordTurnUndoPoint(`Mantra (${spellCaster.name})`);
     startTransition(async () => {
       const res = await castCombatSpellAction({
         campaignId: data.activeCampaignId!,
@@ -2873,6 +3103,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 onRollDeathSave={handleRollDeathSave}
                 onEndTurn={() => handleStepTurn("next")}
                 onSoftRefresh={() => router.refresh()}
+                canUndoTurn={turnHistory.past.length > 0}
+                canRedoTurn={turnHistory.future.length > 0}
+                onUndoTurn={handleFullTurnUndo}
+                onRedoTurn={handleFullTurnRedo}
                 activeRangeOverlay={activeRangeOverlay}
               />
 
@@ -3301,9 +3535,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                       type="button"
                                       onClick={() => {
                                         const nextMove =
-                                          comb.movement_used + 5 > comb.movement_max
+                                          comb.movement_used + FEET_PER_SQUARE > comb.movement_max
                                             ? 0
-                                            : comb.movement_used + 5;
+                                            : comb.movement_used + FEET_PER_SQUARE;
                                         patchCombatantOptimistic(comb.id, {
                                           movement_used: nextMove,
                                         });
@@ -3566,10 +3800,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                       <PopoverContent
                                         align="start"
                                         side="top"
-                                        className="w-60 border-gold/50 bg-obsidian text-parchment p-2.5 space-y-2 text-xs"
+                                        className="w-64 sm:w-72 border-gold/50 bg-obsidian text-parchment p-2.5 space-y-2 text-xs"
                                       >
-                                        <div className="flex items-center justify-between gap-1">
-                                          <p className="font-display font-bold text-gold-bright text-xs">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <p className="font-display font-bold text-gold-bright text-xs min-w-0">
                                             🤝 Pilih Rekan yang Dibantu
                                           </p>
                                           <button
@@ -3577,7 +3811,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                             onClick={() =>
                                               setPortraitHelpFreeMode((v) => !v)
                                             }
-                                            className="text-[10px] text-sky-300 hover:underline"
+                                            className="shrink-0 whitespace-nowrap text-[10px] text-sky-300 hover:underline"
                                           >
                                             {portraitHelpFreeMode
                                               ? "Mode 1 sq"
@@ -3615,12 +3849,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                                     ally.id,
                                                   );
                                                 }}
-                                                className="flex w-full items-center justify-between rounded border border-border bg-abyss/80 px-2 py-1.5 text-left hover:border-gold/60 hover:bg-gold/10"
+                                                className="flex w-full items-center justify-between gap-2 rounded border border-border bg-abyss/80 px-2.5 py-1.5 text-left hover:border-gold/60 hover:bg-gold/10"
                                               >
-                                                <span className="font-semibold text-parchment truncate">
+                                                <span className="min-w-0 flex-1 truncate font-semibold text-parchment">
                                                   {ally.name}
                                                 </span>
-                                                <span className="font-mono text-[10px] text-emerald-soft shrink-0">
+                                                <span className="shrink-0 whitespace-nowrap font-mono text-[10px] text-emerald-soft">
                                                   +Advantage ({ally.distanceSq} sq)
                                                 </span>
                                               </button>
@@ -3671,6 +3905,18 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                   </div>
                                 );
                               })}
+                              {turnHistory.past.length > 0 && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="outline"
+                                  disabled={isPending}
+                                  onClick={handleFullTurnUndo}
+                                  className="border-gold/45 bg-abyss text-gold-bright hover:bg-gold/15 h-6 px-2 text-[10.5px]"
+                                >
+                                  ↶ Undo
+                                </Button>
+                              )}
                               {!data.isDm && (
                                 <Button
                                   type="button"
@@ -4156,7 +4402,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                     : "space-y-3.5"
                 }
               >
-                <div className={isLandscapeFullscreen ? "space-y-2" : "space-y-3.5"}>
+                <div className={isLandscapeFullscreen ? "min-w-0 space-y-2" : "min-w-0 space-y-3.5"}>
                 <div className="space-y-1">
                   <Label className="text-xs">Pilih Target *</Label>
                   <FantasySelect
@@ -4177,42 +4423,43 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 </div>
 
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label className="text-xs">Mode Lemparan d20</Label>
-                    <span className="text-[10px] text-ink-muted">
-                      <GlossaryTerm term="advantage">Advantage</GlossaryTerm> /{" "}
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                    <Label className="text-xs shrink-0">Mode Lemparan d20</Label>
+                    <span className="text-[10px] text-ink-muted whitespace-nowrap">
+                      <GlossaryTerm term="advantage">Adv</GlossaryTerm> /{" "}
                       <GlossaryTerm term="disadvantage">
-                        Disadvantage
+                        Disadv
                       </GlossaryTerm>
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-1.5 rounded border border-border bg-abyss p-1 text-xs">
+                  <div className="grid grid-cols-3 gap-1 rounded border border-border bg-abyss p-1 overflow-hidden">
                     {(
                       [
-                        ["normal", "Normal"],
-                        ["advantage", "Advantage"],
-                        ["disadvantage", "Disadvantage"],
+                        ["normal", "Normal", "Normal"],
+                        ["advantage", "Advantage", "Adv"],
+                        ["disadvantage", "Disadvantage", "Disadv"],
                       ] as const
-                    ).map(([m, label]) => (
+                    ).map(([m, label, shortLabel]) => (
                       <button
                         key={m}
                         type="button"
                         onClick={() => setAttackMode(m)}
                         className={cn(
-                          "rounded py-1.5 font-medium transition-colors",
+                          "min-w-0 truncate rounded px-1 py-1 text-center font-medium transition-colors",
+                          isLandscapeFullscreen ? "text-[10px]" : "text-xs py-1.5",
                           attackMode === m
                             ? "bg-gold text-abyss font-semibold"
                             : "text-ink-secondary hover:text-parchment",
                         )}
                       >
-                        {label}
+                        {isLandscapeFullscreen ? shortLabel : label}
                       </button>
                     ))}
                   </div>
                 </div>
                 </div>
 
-                <div className={isLandscapeFullscreen ? "space-y-2" : "space-y-3.5"}>
+                <div className={isLandscapeFullscreen ? "min-w-0 space-y-2" : "min-w-0 space-y-3.5"}>
                 {data.isDm ? (
                   <>
                     <div className="grid grid-cols-2 gap-3">
@@ -4381,8 +4628,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       <Swords className="size-4" />
                     )}
                     {!data.isDm && requireDmApproval
-                      ? "⚔️ Ajukan Serang (Izin DM)"
-                      : "⚔️ Lempar Serangan"}
+                      ? "Ajukan Serang (Izin DM)"
+                      : "Lempar Serangan"}
                   </Button>
                 </DialogFooter>
                 </div>
@@ -4423,7 +4670,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
                   <div className="space-y-1">
                     <Label htmlFor="ec-hp" className="text-[11px]">
                       HP Saat Ini
@@ -4473,6 +4720,20 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       type="number"
                       value={editInit}
                       onChange={(e) => setEditInit(Number(e.target.value) || 0)}
+                      className="bg-surface border-border font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="ec-speed-sq" className="text-[11px]">
+                      Kecepatan (sq)
+                    </Label>
+                    <Input
+                      id="ec-speed-sq"
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={editSpeedSq}
+                      onChange={(e) => setEditSpeedSq(Number(e.target.value) || 1)}
                       className="bg-surface border-border font-mono"
                     />
                   </div>
@@ -4619,7 +4880,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                         : "space-y-3 text-xs"
                     }
                   >
-                    <div className={isLandscapeFullscreen ? "space-y-2" : "space-y-3"}>
+                    <div className={isLandscapeFullscreen ? "min-w-0 space-y-2" : "min-w-0 space-y-3"}>
                       <div className="space-y-1">
                         <Label className="text-xs text-parchment">Pilih Mantra</Label>
                         <FantasySelect
@@ -4671,7 +4932,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       )}
                     </div>
 
-                    <div className={isLandscapeFullscreen ? "space-y-2" : "space-y-3"}>
+                    <div className={isLandscapeFullscreen ? "min-w-0 space-y-2" : "min-w-0 space-y-3"}>
                       {profile && profile.category !== "utility" && (
                         <div className="space-y-1">
                           <Label className="text-xs text-parchment">
@@ -4692,24 +4953,29 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       )}
 
                       {profile?.category === "attack" && data.isDm && (
-                        <div className="grid grid-cols-3 gap-1.5">
-                          {(["normal", "advantage", "disadvantage"] as const).map(
-                            (m) => (
-                              <button
-                                key={m}
-                                type="button"
-                                onClick={() => setSpellRollMode(m)}
-                                className={cn(
-                                  "rounded border px-2 py-1 text-[11px] font-semibold capitalize",
-                                  spellRollMode === m
-                                    ? "border-gold bg-gold text-abyss"
-                                    : "border-border bg-abyss text-ink-secondary",
-                                )}
-                              >
-                                {m}
-                              </button>
-                            ),
-                          )}
+                        <div className="grid grid-cols-3 gap-1 overflow-hidden">
+                          {(
+                            [
+                              ["normal", "Normal", "Normal"],
+                              ["advantage", "Advantage", "Adv"],
+                              ["disadvantage", "Disadvantage", "Disadv"],
+                            ] as const
+                          ).map(([m, label, shortLabel]) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => setSpellRollMode(m)}
+                              className={cn(
+                                "min-w-0 truncate rounded border px-1.5 py-1 text-center font-semibold",
+                                isLandscapeFullscreen ? "text-[10px]" : "text-[11px]",
+                                spellRollMode === m
+                                  ? "border-gold bg-gold text-abyss"
+                                  : "border-border bg-abyss text-ink-secondary",
+                              )}
+                            >
+                              {isLandscapeFullscreen ? shortLabel : label}
+                            </button>
+                          ))}
                         </div>
                       )}
 
@@ -4766,6 +5032,78 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           targetMember={skillCheckTarget}
         />
       )}
+
+      {/* Official D&D 5e Opportunity Attack 1-Click DM Confirmation Pop-Up (Landscape-Portal Safe) */}
+      {data.isDm &&
+        pendingOpportunityAttack &&
+        activeEncounter &&
+        pendingOpportunityAttack.encounterId === activeEncounter.id &&
+        (() => {
+          const oa = pendingOpportunityAttack;
+          const enemyComb = activeEncounter.combatants.find(
+            (c) => c.id === oa.enemyId,
+          );
+          const oaCard = (
+            <div
+              role="alertdialog"
+              aria-label="Konfirmasi Opportunity Attack"
+              className={cn(
+                "z-[85] w-[min(23rem,90%)] rounded-xl border border-crimson-soft/75 bg-obsidian/96 p-3 text-xs text-parchment shadow-[0_18px_50px_rgba(0,0,0,0.88)] backdrop-blur-md space-y-2.5",
+                landscapeContainer
+                  ? "absolute bottom-14 left-1/2 -translate-x-1/2"
+                  : "fixed bottom-5 left-1/2 -translate-x-1/2",
+              )}
+            >
+              <p className="font-semibold leading-snug text-parchment">
+                ⚔️{" "}
+                <span className="text-gold-bright">{oa.moverName}</span>{" "}
+                menjauh dari{" "}
+                <span className="text-crimson-soft">{oa.enemyName}</span>! Beri{" "}
+                <span className="underline decoration-dotted">
+                  Opportunity Attack
+                </span>
+                ?{" "}
+                <span className="text-ink-secondary font-normal">
+                  (Memakai Reaction musuh)
+                </span>
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setPendingOpportunityAttack(null)}
+                  className="border-border bg-surface text-ink-secondary hover:text-parchment h-7 px-2.5 text-[11px]"
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={isPending || !enemyComb}
+                  onClick={() => {
+                    if (!enemyComb) {
+                      setPendingOpportunityAttack(null);
+                      return;
+                    }
+                    patchCombatantOptimistic(enemyComb.id, {
+                      reaction_used: true,
+                    });
+                    setPendingOpportunityAttack(null);
+                    openAttackDialog(enemyComb, oa.moverId);
+                  }}
+                  className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 h-7 px-3 text-[11px]"
+                >
+                  ⚔️ Ya, Serang
+                </Button>
+              </div>
+            </div>
+          );
+
+          return landscapeContainer
+            ? createPortal(oaCard, landscapeContainer)
+            : oaCard;
+        })()}
     </div>
   );
 }

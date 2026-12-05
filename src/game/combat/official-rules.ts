@@ -355,3 +355,136 @@ export function redoTokenMoveHistory(
     restore,
   };
 }
+
+export interface OpportunityAttackCandidate {
+  id: string;
+  name: string;
+  kind: "pc" | "npc" | "monster";
+  hp_current: number;
+  is_hidden?: boolean;
+  reaction_used?: boolean;
+  token_x?: number | null;
+  token_y?: number | null;
+}
+
+export interface OpportunityAttackTrigger {
+  enemyId: string;
+  enemyName: string;
+}
+
+/**
+ * Official D&D 5e Opportunity Attack trigger detection:
+ * Fires when a PC without Disengaged/Disengaging leaves 1 sq reach of an alive,
+ * visible enemy whose Reaction has not been used this round.
+ */
+export function detectOpportunityAttackers(params: {
+  moverId: string;
+  moverKind: "pc" | "npc" | "monster";
+  moverConditions: readonly string[];
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  combatants: readonly OpportunityAttackCandidate[];
+}): OpportunityAttackTrigger[] {
+  if (params.moverKind !== "pc") return [];
+  const isDisengaged = (params.moverConditions ?? []).some((c) =>
+    /disengag/i.test(c),
+  );
+  if (isDisengaged) return [];
+
+  const fromCell = percentToGridCell(params.fromX, params.fromY);
+  const toCell = percentToGridCell(params.toX, params.toY);
+  if (fromCell.col === toCell.col && fromCell.row === toCell.row) return [];
+
+  const triggers: OpportunityAttackTrigger[] = [];
+  for (const c of params.combatants) {
+    if (c.id === params.moverId) continue;
+    if (c.kind !== "monster") continue;
+    if (c.hp_current <= 0) continue;
+    if (c.is_hidden) continue;
+    if (c.reaction_used) continue;
+    if (c.token_x === null || c.token_x === undefined) continue;
+    if (c.token_y === null || c.token_y === undefined) continue;
+
+    const enemyCell = percentToGridCell(Number(c.token_x), Number(c.token_y));
+    const distBefore = chebyshevGridDistance(fromCell, enemyCell);
+    const distAfter = chebyshevGridDistance(toCell, enemyCell);
+    if (distBefore <= 1 && distAfter > 1) {
+      triggers.push({ enemyId: c.id, enemyName: c.name });
+    }
+  }
+  return triggers;
+}
+
+export interface CombatantTurnSnapshot {
+  combatantId: string;
+  token_x: number | null;
+  token_y: number | null;
+  movement_used: number;
+  action_used: boolean;
+  bonus_action_used: boolean;
+  reaction_used: boolean;
+  conditions: string[];
+  hp_current: number;
+  hp_temp: number;
+  is_concentrating: boolean;
+  death_save_successes: number;
+  death_save_failures: number;
+}
+
+export interface CharacterSpellSlotsSnapshot {
+  characterId: string;
+  spellSlots: Record<string, { max: number; used: number }>;
+}
+
+export interface FullTurnUndoSnapshot {
+  label: string;
+  combatants: CombatantTurnSnapshot[];
+  spellSlots: CharacterSpellSlotsSnapshot[];
+}
+
+export interface FullTurnHistoryState {
+  past: FullTurnUndoSnapshot[];
+  future: FullTurnUndoSnapshot[];
+}
+
+export function pushFullTurnHistory(
+  history: FullTurnHistoryState,
+  beforeAction: FullTurnUndoSnapshot,
+): FullTurnHistoryState {
+  return {
+    past: [...history.past.slice(-19), beforeAction],
+    future: [],
+  };
+}
+
+export function undoFullTurnHistory(
+  history: FullTurnHistoryState,
+  currentSnapshot: FullTurnUndoSnapshot,
+): { nextHistory: FullTurnHistoryState; restore: FullTurnUndoSnapshot | null } {
+  if (history.past.length === 0) return { nextHistory: history, restore: null };
+  const restore = history.past[history.past.length - 1]!;
+  return {
+    nextHistory: {
+      past: history.past.slice(0, -1),
+      future: [currentSnapshot, ...history.future.slice(0, 19)],
+    },
+    restore,
+  };
+}
+
+export function redoFullTurnHistory(
+  history: FullTurnHistoryState,
+  currentSnapshot: FullTurnUndoSnapshot,
+): { nextHistory: FullTurnHistoryState; restore: FullTurnUndoSnapshot | null } {
+  if (history.future.length === 0) return { nextHistory: history, restore: null };
+  const restore = history.future[0]!;
+  return {
+    nextHistory: {
+      past: [...history.past.slice(-19), currentSnapshot],
+      future: history.future.slice(1),
+    },
+    restore,
+  };
+}

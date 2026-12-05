@@ -3,6 +3,7 @@ import { sequenceRandom } from "../dice";
 import {
   advanceCombatTurn,
   applyCombatantHpDelta,
+  ATTACK_CONDITION_OPTIONS,
   computeAuthoritativePlayerAttack,
   estimateEncounterDifficulty,
   formatChallengeRating,
@@ -11,6 +12,7 @@ import {
   previousCombatTurn,
   resolveCombatAttack,
   sortCombatantsByInitiative,
+  suggestMonsterAttackCondition,
   type CombatantState,
 } from "./engine";
 
@@ -345,5 +347,16 @@ describe("Dry Run UX Helpers (Enemy HP Masking & Anti-Friendly-Fire)", () => {
     const pcRes = getFilteredAttackTargets(combatants[3]!, combatants, false);
     expect(pcRes.defaultTarget?.id).toBe("m1");
     expect(pcRes.targets.some((t) => t.kind === "pc")).toBe(false);
+  });
+
+  it("suggests hybrid default conditions for monster attacks while remaining optional", () => {
+    expect(ATTACK_CONDITION_OPTIONS).toContain("Poisoned");
+    expect(suggestMonsterAttackCondition("Giant Wolf Spider", "giant-wolf-spider")).toBe(
+      "Poisoned",
+    );
+    expect(suggestMonsterAttackCondition("Dire Wolf", "dire-wolf")).toBe("Prone");
+    expect(suggestMonsterAttackCondition("Ancient Red Dragon")).toBe("Frightened");
+    expect(suggestMonsterAttackCondition("Mimic")).toBe("Restrained");
+    expect(suggestMonsterAttackCondition("Goblin #1", "goblin")).toBe("");
   });
 });

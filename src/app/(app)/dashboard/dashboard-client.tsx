@@ -33,6 +33,7 @@ import { formatModifier, proficiencyBonus } from "@/game/rules/core";
 import { getRuleset } from "@/game/rulesets";
 import { useUiStore } from "@/stores/ui-store";
 import { useI18n } from "@/lib/i18n/use-i18n";
+import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { DiceRollerPanel } from "@/components/dice/dice-roller-panel";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { Button } from "@/components/ui/button";
@@ -56,14 +57,22 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ActionTooltip, InfoTip } from "@/components/ui/help-tooltip";
+import { ActionTooltip } from "@/components/ui/help-tooltip";
+import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
 import { cn } from "@/lib/utils";
 
 export function DashboardClient({ data }: { data: DashboardData }) {
   const router = useRouter();
   const { t } = useI18n();
-  const { shell, myCharactersFull, partyMembers, upcomingSession, recentJournalSessions, campaignActivity } = data;
+  const {
+    shell,
+    myCharactersFull,
+    partyMembers,
+    upcomingSession,
+    recentJournalSessions,
+    campaignActivity,
+  } = data;
   const activeCampaign = shell.activeCampaign;
   const isDm = activeCampaign?.myRole === "dm";
   const ruleset = getRuleset(
@@ -76,9 +85,9 @@ export function DashboardClient({ data }: { data: DashboardData }) {
 
   const [copiedCode, setCopiedCode] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
-  // Schedule session form state
   const [sessionNumber, setSessionNumber] = useState(
     (activeCampaign?.current_session_number ?? 0) + 1,
   );
@@ -102,7 +111,7 @@ export function DashboardClient({ data }: { data: DashboardData }) {
       const res = await setActiveCampaignAction(campaignId);
       if (res.ok) {
         toast.success("Campaign aktif diperbarui");
-        router.refresh();
+        scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
         toast.error(res.error ?? "Gagal mengganti campaign");
       }
@@ -130,7 +139,7 @@ export function DashboardClient({ data }: { data: DashboardData }) {
       setSessionDate("");
       setSessionRecap("");
       setScheduleOpen(false);
-      router.refresh();
+      scheduleGlobalRouterRefresh(() => router.refresh());
     });
   }
 
@@ -158,7 +167,7 @@ export function DashboardClient({ data }: { data: DashboardData }) {
             </p>
           </div>
 
-          {/* Quick Actions: Compact mobile bar + dropdown, full 5-button strip on sm+ */}
+          {/* Mobile Quick Actions */}
           <div className="flex items-center gap-2 sm:hidden">
             <Button
               type="button"
@@ -194,18 +203,21 @@ export function DashboardClient({ data }: { data: DashboardData }) {
               >
                 <DropdownMenuItem asChild className="cursor-pointer">
                   <Link href="/characters/new" className="gap-2">
-                    <ScrollText className="size-4 text-gold" /> {t.dashboard.createCharacter}
+                    <ScrollText className="size-4 text-gold" />{" "}
+                    {t.dashboard.createCharacter}
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => setJoinCampaignOpen(true)}
                   className="gap-2 cursor-pointer"
                 >
-                  <KeyRound className="size-4 text-gold" /> {t.dashboard.joinCampaign}
+                  <KeyRound className="size-4 text-gold" />{" "}
+                  {t.dashboard.joinCampaign}
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild className="cursor-pointer">
                   <Link href="/combat" className="gap-2">
-                    <Swords className="size-4 text-crimson-soft" /> {t.dashboard.startEncounter}
+                    <Swords className="size-4 text-crimson-soft" />{" "}
+                    {t.dashboard.startEncounter}
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
@@ -223,6 +235,7 @@ export function DashboardClient({ data }: { data: DashboardData }) {
             </DropdownMenu>
           </div>
 
+          {/* Desktop Quick Actions */}
           <div className="hidden sm:flex flex-wrap items-center gap-2">
             <ActionTooltip
               title="Buat Campaign Baru"
@@ -237,178 +250,160 @@ export function DashboardClient({ data }: { data: DashboardData }) {
                 <Castle className="size-4" /> {t.dashboard.createCampaign}
               </Button>
             </ActionTooltip>
-            <ActionTooltip
-              title="Pembuat Karakter"
-              content="Buat karakter pahlawan D&D baru langkah demi langkah (ras, kelas, statistik, & potret)."
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="border-border bg-surface text-parchment hover:bg-surface-elevated"
             >
-              <Button
-                asChild
-                size="sm"
-                variant="outline"
-                className="border-border bg-surface text-parchment hover:bg-surface-elevated"
-              >
-                <Link href="/characters/new">
-                  <ScrollText className="size-4 text-gold" /> {t.dashboard.createCharacter}
-                </Link>
-              </Button>
-            </ActionTooltip>
-            <ActionTooltip
-              title="Gabung Campaign"
-              content="Masukkan kode undangan dari Dungeon Master untuk bergabung ke meja permainan."
+              <Link href="/characters/new">
+                <ScrollText className="size-4 text-gold" />{" "}
+                {t.dashboard.createCharacter}
+              </Link>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setJoinCampaignOpen(true)}
+              className="border-border bg-surface text-parchment hover:bg-surface-elevated"
             >
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setJoinCampaignOpen(true)}
-                className="border-border bg-surface text-parchment hover:bg-surface-elevated"
-              >
-                <KeyRound className="size-4 text-gold" /> {t.dashboard.joinCampaign}
-              </Button>
-            </ActionTooltip>
-            <ActionTooltip
-              title="Pelacak Pertarungan"
-              content="Masuk ke mode tempur untuk mengatur giliran (Initiative), HP, serangan otomatis, dan kondisi."
+              <KeyRound className="size-4 text-gold" /> {t.dashboard.joinCampaign}
+            </Button>
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="border-border bg-surface text-parchment hover:bg-surface-elevated"
             >
-              <Button
-                asChild
-                size="sm"
-                variant="outline"
-                className="border-border bg-surface text-parchment hover:bg-surface-elevated"
-              >
-                <Link href="/combat">
-                  <Swords className="size-4 text-crimson-soft" /> {t.dashboard.startEncounter}
-                </Link>
-              </Button>
-            </ActionTooltip>
-            <ActionTooltip
-              title="Lempar Dadu Cepat"
-              content="Buka baki dadu acak (1d20, d12, d10, d8, d6, d4) untuk aksi mendadak."
+              <Link href="/combat">
+                <Swords className="size-4 text-crimson-soft" />{" "}
+                {t.dashboard.startEncounter}
+              </Link>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => openDiceDrawer("1d20")}
+              className="border-gold/40 bg-gold/10 text-gold-bright hover:bg-gold/20"
             >
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => openDiceDrawer("1d20")}
-                className="border-gold/40 bg-gold/10 text-gold-bright hover:bg-gold/20"
-              >
-                <Dices className="size-4" /> {t.dashboard.rollDice}
-              </Button>
-            </ActionTooltip>
+              <Dices className="size-4" /> {t.dashboard.rollDice}
+            </Button>
           </div>
         </div>
       </section>
 
-      {/* Main Grid: Active Campaign + Upcoming Session + Quick Dice Roller */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left / Center Column (8 cols) */}
-        <div className="space-y-6 lg:col-span-8">
-          {/* Active Campaign Card */}
-          <section className="panel-stone rounded-md p-5">
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Crown className="size-4 text-gold" />
-                <h2 className="font-display text-lg font-semibold text-parchment">
-                  Campaign Aktif
-                </h2>
-              </div>
-              <Link
-                href="/campaigns"
-                className="text-xs text-gold hover:text-gold-bright hover:underline"
-              >
-                Semua campaign &amp; paket cerita ({shell.campaigns.length})
-              </Link>
+      {/* Core 3 Cards: 1) Lanjut Sesi Campaign Aktif, 2) Karakter Saya, 3) Aktivitas Terbaru */}
+      <div className="space-y-6">
+        {/* 1. Lanjut Sesi Campaign Aktif */}
+        <section className="panel-stone rounded-md p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Crown className="size-4 text-gold" />
+              <h2 className="font-display text-lg font-semibold text-parchment">
+                Lanjut Sesi Campaign Aktif
+              </h2>
             </div>
+            <Link
+              href="/campaigns"
+              className="text-xs text-gold hover:text-gold-bright hover:underline"
+            >
+              Semua campaign ({shell.campaigns.length})
+            </Link>
+          </div>
 
-            {!activeCampaign ? (
-              <div className="rounded-md border border-dashed border-border bg-abyss/50 p-6 text-center space-y-3">
-                <p className="text-sm text-ink-secondary">
-                  Belum ada campaign aktif yang dipilih.
-                </p>
-                <div className="flex flex-wrap justify-center gap-2">
+          {!activeCampaign ? (
+            <div className="rounded-md border border-dashed border-border bg-abyss/50 p-6 text-center space-y-3">
+              <p className="text-sm text-ink-secondary">
+                Belum ada campaign aktif yang dipilih.
+              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => setCreateCampaignOpen(true)}
+                  className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                >
+                  <Plus className="size-4" /> Buat Campaign Baru
+                </Button>
+                <Button
+                  asChild
+                  size="sm"
+                  variant="outline"
+                  className="border-gold/40 bg-gold/10 text-gold-bright hover:bg-gold/20"
+                >
+                  <Link href="/campaigns#paket-cerita">
+                    <BookMarked className="size-4" /> Paket Cerita Siap Main
+                  </Link>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setJoinCampaignOpen(true)}
+                  className="border-border bg-surface"
+                >
+                  <KeyRound className="size-4" /> Masukkan Kode Undangan
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-display text-xl font-semibold text-parchment">
+                      {activeCampaign.name}
+                    </h3>
+                    <Badge
+                      variant="outline"
+                      className="border-gold/40 text-gold uppercase text-[10px]"
+                    >
+                      {activeCampaign.myRole === "dm" ? "Dungeon Master" : "Pemain"}
+                    </Badge>
+                    <Badge
+                      variant="outline"
+                      className="border-border text-ink-secondary capitalize text-[10px]"
+                    >
+                      {activeCampaign.status === "active"
+                        ? "Aktif"
+                        : activeCampaign.status === "planning"
+                          ? "Persiapan"
+                          : activeCampaign.status === "on_hold"
+                            ? "Ditunda"
+                            : activeCampaign.status === "completed"
+                              ? "Selesai"
+                              : "Diarsipkan"}
+                    </Badge>
+                  </div>
+                  {activeCampaign.description && (
+                    <p className="text-xs sm:text-sm text-ink-secondary line-clamp-2">
+                      {activeCampaign.description}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <Button
+                    asChild
                     size="sm"
-                    onClick={() => setCreateCampaignOpen(true)}
                     className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
                   >
-                    <Plus className="size-4" /> Buat Campaign Baru
+                    <Link href={`/campaigns/${activeCampaign.id}`}>
+                      <Crown className="size-4" /> Lanjut Sesi
+                    </Link>
                   </Button>
                   <Button
                     asChild
                     size="sm"
                     variant="outline"
-                    className="border-gold/40 bg-gold/10 text-gold-bright hover:bg-gold/20"
+                    className="border-border bg-surface text-parchment hover:border-gold/40"
                   >
-                    <Link href="/campaigns#paket-cerita">
-                      <BookMarked className="size-4" /> Paket Cerita Siap Main
+                    <Link href="/combat">
+                      <Swords className="size-4 text-crimson-soft" /> Combat
                     </Link>
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setJoinCampaignOpen(true)}
-                    className="border-border bg-surface"
-                  >
-                    <KeyRound className="size-4" /> Masukkan Kode Undangan
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-display text-xl font-semibold text-parchment">
-                        {activeCampaign.name}
-                      </h3>
-                      <Badge
-                        variant="outline"
-                        className="border-gold/40 text-gold uppercase text-[10px]"
-                      >
-                        {activeCampaign.myRole === "dm" ? "Dungeon Master" : "Pemain"}
-                      </Badge>
-                      <Badge
-                        variant="outline"
-                        className="border-border text-ink-secondary capitalize text-[10px]"
-                      >
-                        {activeCampaign.status === "active"
-                          ? "Aktif"
-                          : activeCampaign.status === "planning"
-                            ? "Persiapan"
-                            : activeCampaign.status === "on_hold"
-                              ? "Ditunda"
-                              : activeCampaign.status === "completed"
-                                ? "Selesai"
-                                : "Diarsipkan"}
-                      </Badge>
-                      <Badge
-                        variant="outline"
-                        className="border-border text-ink-secondary capitalize text-[10px]"
-                      >
-                        {activeCampaign.difficulty === "casual"
-                          ? "Santai"
-                          : activeCampaign.difficulty === "standard"
-                            ? "Standar"
-                            : activeCampaign.difficulty === "hard"
-                              ? "Sulit"
-                              : "Mematikan"}
-                      </Badge>
-                    </div>
-                    {activeCampaign.setting && (
-                      <p className="text-xs text-ink-muted">
-                        Latar Dunia: <span className="text-ink-secondary">{activeCampaign.setting}</span>
-                      </p>
-                    )}
-                    {activeCampaign.description && (
-                      <p className="text-sm text-ink-secondary pt-1">
-                        {activeCampaign.description}
-                      </p>
-                    )}
-                  </div>
-
                   {isDm && (
-                    <div className="flex items-center gap-1.5 rounded border border-gold/30 bg-abyss px-3 py-1.5 shrink-0">
-                      <span className="text-[11px] text-ink-muted">Kode Undangan:</span>
+                    <div className="flex items-center gap-1 rounded border border-gold/30 bg-abyss px-2.5 py-1">
                       <code className="font-mono text-xs font-semibold tracking-wider text-gold-bright">
                         {activeCampaign.invite_code}
                       </code>
@@ -416,7 +411,7 @@ export function DashboardClient({ data }: { data: DashboardData }) {
                         type="button"
                         onClick={() => copyInviteCode(activeCampaign.invite_code)}
                         aria-label="Salin kode undangan"
-                        className="ml-1 rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
+                        className="rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
                       >
                         {copiedCode ? (
                           <Check className="size-3.5 text-emerald-soft" />
@@ -427,39 +422,25 @@ export function DashboardClient({ data }: { data: DashboardData }) {
                     </div>
                   )}
                 </div>
+              </div>
 
-                {/* Upcoming Session Sub-panel */}
-                <div className="flex flex-col gap-3 rounded-md border border-border bg-abyss/60 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex items-start gap-3">
-                    <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded border border-gold/30 bg-obsidian text-gold">
-                      <Calendar className="size-4" />
+              {upcomingSession && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-abyss/60 px-3.5 py-2.5 text-xs">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Calendar className="size-4 shrink-0 text-gold" />
+                    <span className="truncate text-parchment font-medium">
+                      Sesi #{upcomingSession.session_number}: {upcomingSession.title}
                     </span>
-                    <div>
-                      <p className="text-xs uppercase tracking-wider text-ink-muted">
-                        Sesi Berikutnya
-                      </p>
-                      {upcomingSession ? (
-                        <>
-                          <p className="text-sm font-medium text-parchment">
-                            Sesi #{upcomingSession.session_number}: {upcomingSession.title}
-                          </p>
-                          <p className="text-xs text-ink-secondary" suppressHydrationWarning>
-                            {upcomingSession.scheduled_at
-                              ? new Date(upcomingSession.scheduled_at).toLocaleString("id-ID")
-                              : "Jadwal menyusul"}
-                          </p>
-                        </>
-                      ) : (
-                        <p className="text-sm text-ink-secondary">
-                          Belum ada sesi mendatang yang dijadwalkan.
-                        </p>
-                      )}
-                    </div>
+                    <span className="text-ink-muted shrink-0" suppressHydrationWarning>
+                      {upcomingSession.scheduled_at
+                        ? new Date(upcomingSession.scheduled_at).toLocaleString("id-ID")
+                        : "Jadwal menyusul"}
+                    </span>
                   </div>
                   {isDm && (
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="outline"
                       onClick={() => {
                         setSessionNumber(activeCampaign.current_session_number + 1);
@@ -467,230 +448,269 @@ export function DashboardClient({ data }: { data: DashboardData }) {
                       }}
                       className="border-border bg-surface text-parchment shrink-0"
                     >
-                      <Plus className="size-3.5 text-gold" /> Jadwalkan Sesi
+                      <Plus className="size-3 text-gold" /> Jadwal
                     </Button>
                   )}
                 </div>
+              )}
+            </div>
+          )}
+        </section>
 
-                {/* Recently Accessed Campaigns switcher strip */}
-                {shell.campaigns.length > 1 && (
-                  <div className="pt-1">
-                    <p className="mb-2 text-xs font-medium uppercase tracking-wider text-ink-muted">
-                      Campaign Lainnya
-                    </p>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {shell.campaigns
-                        .filter((c) => c.id !== activeCampaign.id)
-                        .slice(0, 4)
-                        .map((camp) => (
-                          <button
-                            key={camp.id}
-                            type="button"
-                            disabled={isPending}
-                            onClick={() => handleSwitchCampaign(camp.id)}
-                            className="flex items-center justify-between rounded border border-border bg-obsidian px-3 py-2 text-left transition-colors hover:border-gold/40 hover:bg-surface"
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-medium text-parchment">
-                                {camp.name}
-                              </p>
-                              <p className="text-[11px] text-ink-muted uppercase">
-                                {camp.myRole === "dm" ? "DM" : "Pemain"} · {getRuleset(camp.ruleset_id).shortName}
-                              </p>
-                            </div>
-                            <span className="text-xs text-gold shrink-0">Pindah</span>
-                          </button>
-                        ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* Character Overview + Party Members Grid */}
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-            {/* Character Overview */}
-            <section className="panel-stone rounded-md p-5 flex flex-col justify-between">
-              <div>
-                <div className="mb-4 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <ScrollText className="size-4 text-gold" />
-                    <h2 className="font-display text-base font-semibold text-parchment">
-                      Karakter Kamu
-                    </h2>
-                  </div>
-                  <Link
-                    href="/characters"
-                    className="text-xs text-gold hover:text-gold-bright hover:underline"
-                  >
-                    Kelola
-                  </Link>
+        {/* 2 & 3. Karakter Saya + Aktivitas Terbaru */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* 2. Karakter Saya */}
+          <section className="panel-stone rounded-md p-5 lg:col-span-7 flex flex-col justify-between">
+            <div>
+              <div className="mb-4 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <ScrollText className="size-4 text-gold" />
+                  <h2 className="font-display text-base font-semibold text-parchment">
+                    Karakter Saya
+                  </h2>
                 </div>
+                <Link
+                  href="/characters"
+                  className="text-xs text-gold hover:text-gold-bright hover:underline"
+                >
+                  Kelola ({myCharactersFull.length})
+                </Link>
+              </div>
 
-                {myCharactersFull.length === 0 ? (
-                  <div className="rounded border border-dashed border-border py-8 px-4 text-center space-y-2.5">
-                    <p className="text-xs text-ink-secondary">
-                      Belum ada petualang di daftar karaktermu.
-                    </p>
-                    <Button
-                      asChild
-                      size="sm"
-                      variant="outline"
-                      className="border-gold/40 text-gold-bright hover:bg-gold/10"
-                    >
-                      <Link href="/characters/new">
-                        <Plus className="size-3.5" /> Buat Karakter
-                      </Link>
-                    </Button>
-                  </div>
-                ) : (
-                  <ul className="space-y-2.5">
-                    {myCharactersFull.slice(0, 4).map((char) => {
-                      const hpPercent = Math.max(
-                        0,
-                        Math.min(
-                          100,
-                          Math.round((char.hit_points_current / char.hit_points_max) * 100),
+              {myCharactersFull.length === 0 ? (
+                <div className="rounded border border-dashed border-border py-8 px-4 text-center space-y-2.5">
+                  <p className="text-xs text-ink-secondary">
+                    Belum ada petualang di daftar karaktermu.
+                  </p>
+                  <Button
+                    asChild
+                    size="sm"
+                    variant="outline"
+                    className="border-gold/40 text-gold-bright hover:bg-gold/10"
+                  >
+                    <Link href="/characters/new">
+                      <Plus className="size-3.5" /> Buat Karakter
+                    </Link>
+                  </Button>
+                </div>
+              ) : (
+                <ul className="space-y-2.5">
+                  {myCharactersFull.slice(0, 4).map((char) => {
+                    const hpPercent = Math.max(
+                      0,
+                      Math.min(
+                        100,
+                        Math.round(
+                          (char.hit_points_current / Math.max(1, char.hit_points_max)) *
+                            100,
                         ),
-                      );
-                      const prof = proficiencyBonus(char.level);
-                      return (
-                        <li
-                          key={char.id}
-                          className="rounded border border-border bg-abyss/60 p-3 space-y-2"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <CharacterAvatar
-                      config={char.appearance_config}
-                      portraitUrl={char.portrait_path}
-                      speciesSlug={char.species_slug}
-                      classSlug={char.class_slug}
-                      name={char.name}
-                      size="sm"
-                    />
-                    <div className="min-w-0">
-                      <Link
-                        href={`/characters/${char.id}`}
-                        className="truncate block text-sm font-semibold text-parchment hover:text-gold"
-                      >
-                        {char.name}
-                      </Link>
-                      <p className="text-xs text-ink-secondary">
-                        Lv {char.level} {char.species_name ?? "Petualang"}{" "}
-                        {char.class_name ?? ""}
-                      </p>
-                    </div>
-                  </div>
-                            <div className="flex items-center gap-1.5 text-xs font-mono shrink-0">
-                              <ActionTooltip
-                                title="AC (Armor Class)"
-                                content="Nilai pertahanan karakter. Serangan musuh harus menyamai atau melebihi angka ini agar kena."
-                              >
-                                <span className="inline-flex items-center gap-1 rounded border border-border bg-obsidian px-2 py-0.5 text-parchment cursor-help">
-                                  <Shield className="size-3 text-gold" /> {char.armor_class}
-                                </span>
-                              </ActionTooltip>
-                              <ActionTooltip
-                                title="PB (Proficiency Bonus)"
-                                content="Bonus keahlian otomatis yang ditambahkan ke serangan, skill, dan mantra yang dikuasai karakter."
-                              >
-                                <span className="rounded border border-border bg-obsidian px-2 py-0.5 text-gold cursor-help">
-                                  {formatModifier(prof)}
-                                </span>
-                              </ActionTooltip>
-                            </div>
-                          </div>
-
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px] text-ink-muted">
-                              <span className="inline-flex items-center gap-1">
-                                <Heart className="size-3 text-emerald-soft" /> Hit Points
-                              </span>
-                              <span className="font-mono text-parchment">
-                                {char.hit_points_current} / {char.hit_points_max}
-                              </span>
-                            </div>
-                            <Progress value={hpPercent} className="h-1.5 bg-surface" />
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-            </section>
-
-            {/* Party Members */}
-            <section className="panel-stone rounded-md p-5 flex flex-col justify-between">
-              <div>
-                <div className="mb-4 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Users className="size-4 text-gold" />
-                    <h2 className="font-display text-base font-semibold text-parchment">
-                      Daftar Party
-                    </h2>
-                  </div>
-                  <Link
-                    href="/party"
-                    className="text-xs text-gold hover:text-gold-bright hover:underline"
-                  >
-                    Lihat party
-                  </Link>
-                </div>
-
-                {!activeCampaign ? (
-                  <p className="rounded border border-dashed border-border py-8 px-4 text-center text-xs text-ink-muted">
-                    Pilih atau gabung ke campaign untuk melihat anggota party dan kondisi HP mereka.
-                  </p>
-                ) : partyMembers.length === 0 ? (
-                  <p className="rounded border border-dashed border-border py-8 px-4 text-center text-xs text-ink-muted">
-                    Belum ada anggota.
-                  </p>
-                ) : (
-                  <ul className="space-y-2">
-                    {partyMembers.map((member) => (
+                      ),
+                    );
+                    const prof = proficiencyBonus(char.level);
+                    return (
                       <li
-                        key={member.userId}
-                        className="flex items-center justify-between gap-2 rounded border border-border bg-abyss/60 px-3 py-2.5"
+                        key={char.id}
+                        className="rounded border border-border bg-abyss/60 p-3 space-y-2"
                       >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={cn(
-                                "size-2 rounded-full shrink-0",
-                                member.availability === "available"
-                                  ? "bg-emerald-soft"
-                                  : member.availability === "tentative"
-                                    ? "bg-gold"
-                                    : "bg-crimson-soft",
-                              )}
-                              title={`Kehadiran: ${
-                                member.availability === "available"
-                                  ? t.party.available
-                                  : member.availability === "tentative"
-                                    ? t.party.tentative
-                                    : t.party.unavailable
-                              }`}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <CharacterAvatar
+                              config={char.appearance_config}
+                              portraitUrl={char.portrait_path}
+                              speciesSlug={char.species_slug}
+                              classSlug={char.class_slug}
+                              name={char.name}
+                              size="sm"
                             />
-                            <p className="truncate text-sm font-medium text-parchment">
-                              {member.character ? member.character.name : member.displayName}
-                            </p>
+                            <div className="min-w-0">
+                              <Link
+                                href={`/characters/${char.id}`}
+                                className="truncate block text-sm font-semibold text-parchment hover:text-gold"
+                              >
+                                {char.name}
+                              </Link>
+                              <p className="text-xs text-ink-secondary">
+                                Lv {char.level} {char.species_name ?? "Petualang"}{" "}
+                                {char.class_name ?? ""}
+                              </p>
+                            </div>
                           </div>
-                          <p className="text-xs text-ink-muted truncate">
-                            {member.character
-                              ? `Lv ${member.character.level} ${member.character.class_name ?? ""} · Dimainkan ${member.displayName}`
-                              : member.role === "dm"
-                                ? "Dungeon Master"
-                                : "Belum menautkan karakter"}
-                          </p>
+                          <div className="flex items-center gap-1.5 text-xs font-mono shrink-0">
+                            <span className="inline-flex items-center gap-1 rounded border border-border bg-obsidian px-2 py-0.5 text-parchment">
+                              <Shield className="size-3 text-gold" />{" "}
+                              <GlossaryTerm term="ac">{char.armor_class}</GlossaryTerm>
+                            </span>
+                            <span className="rounded border border-border bg-obsidian px-2 py-0.5 text-gold">
+                              <GlossaryTerm term="proficiency">
+                                {formatModifier(prof)}
+                              </GlossaryTerm>
+                            </span>
+                          </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px] text-ink-muted">
+                            <span className="inline-flex items-center gap-1">
+                              <Heart className="size-3 text-emerald-soft" />{" "}
+                              <GlossaryTerm term="hp">HP</GlossaryTerm>
+                            </span>
+                            <span className="font-mono text-parchment">
+                              {char.hit_points_current} / {char.hit_points_max}
+                            </span>
+                          </div>
+                          <Progress value={hpPercent} className="h-1.5 bg-surface" />
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </section>
+
+          {/* 3. Aktivitas Terbaru */}
+          <section className="panel-stone rounded-md p-5 lg:col-span-5">
+            <div className="mb-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Activity className="size-4 text-gold" />
+                <h2 className="font-display text-base font-semibold text-parchment">
+                  Aktivitas Terbaru
+                </h2>
+              </div>
+              <span className="font-mono text-[10px] text-ink-muted">
+                {campaignActivity.length} log
+              </span>
+            </div>
+
+            {campaignActivity.length === 0 ? (
+              <p className="rounded border border-dashed border-border py-8 px-3 text-center text-xs text-ink-muted">
+                Aktivitas meja bermain (pembuatan campaign, pemain bergabung, cek skill, hadiah item) muncul di sini.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {campaignActivity.slice(0, 6).map((act) => (
+                  <li
+                    key={act.id}
+                    className="border-l-2 border-gold/40 pl-3 py-1 text-xs"
+                  >
+                    <p className="text-parchment leading-snug">
+                      <span className="font-medium text-gold-bright">
+                        {act.actorName}
+                      </span>{" "}
+                      {act.summary}
+                    </p>
+                    <p className="text-[10.5px] text-ink-muted" suppressHydrationWarning>
+                      {new Date(act.created_at).toLocaleString("id-ID")}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+
+        {/* Progressive Disclosure Accordion: Secondary Stats, Party, Journal & Quick Dice */}
+        <section className="rounded-md border border-border bg-obsidian/70 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setDetailsOpen((prev) => !prev)}
+            className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-surface/40"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Users className="size-4 shrink-0 text-gold" />
+              <span className="font-display text-sm font-semibold text-parchment">
+                Lihat Statistik &amp; Detail
+              </span>
+              <span className="hidden sm:inline text-xs text-ink-muted">
+                · Party ({partyMembers.length}), Jurnal ({recentJournalSessions.length}), Campaign Lain &amp; Dadu Cepat
+              </span>
+            </div>
+            <ChevronDown
+              className={cn(
+                "size-4 shrink-0 text-gold transition-transform",
+                detailsOpen && "rotate-180",
+              )}
+            />
+          </button>
+
+          {detailsOpen && (
+            <div className="border-t border-border p-4 sm:p-5 space-y-5 bg-abyss/40">
+              {activeCampaign && shell.campaigns.length > 1 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-medium uppercase tracking-wider text-ink-muted">
+                    Pindah Campaign Lainnya
+                  </p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    {shell.campaigns
+                      .filter((c) => c.id !== activeCampaign.id)
+                      .slice(0, 4)
+                      .map((camp) => (
+                        <button
+                          key={camp.id}
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleSwitchCampaign(camp.id)}
+                          className="flex items-center justify-between rounded border border-border bg-obsidian px-3 py-2 text-left transition-colors hover:border-gold/40 hover:bg-surface"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-medium text-parchment">
+                              {camp.name}
+                            </p>
+                            <p className="text-[10px] text-ink-muted uppercase">
+                              {camp.myRole === "dm" ? "DM" : "Pemain"} ·{" "}
+                              {getRuleset(camp.ruleset_id).shortName}
+                            </p>
+                          </div>
+                          <span className="text-[11px] text-gold shrink-0">Pindah</span>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                {/* Party Members */}
+                <div className="panel-stone rounded-md p-4 lg:col-span-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-display text-sm font-semibold text-parchment flex items-center gap-1.5">
+                      <Users className="size-4 text-gold" /> Daftar Party
+                    </h3>
+                    <Link
+                      href="/party"
+                      className="text-xs text-gold hover:underline"
+                    >
+                      Lihat party
+                    </Link>
+                  </div>
+                  {!activeCampaign || partyMembers.length === 0 ? (
+                    <p className="text-xs text-ink-muted py-4 text-center">
+                      Belum ada anggota party.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {partyMembers.map((member) => (
+                        <li
+                          key={member.userId}
+                          className="flex items-center justify-between gap-2 rounded border border-border bg-abyss/60 px-2.5 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-parchment">
+                              {member.character
+                                ? member.character.name
+                                : member.displayName}
+                            </p>
+                            <p className="truncate text-[10.5px] text-ink-muted">
+                              {member.character
+                                ? `Lv ${member.character.level} ${member.character.class_name ?? ""}`
+                                : member.role === "dm"
+                                  ? "Dungeon Master"
+                                  : "Belum ada karakter"}
+                            </p>
+                          </div>
                           {member.character ? (
-                            <span className="font-mono text-xs text-ink-secondary">
-                              HP {member.character.hit_points_current}/{member.character.hit_points_max} · AC{" "}
+                            <span className="font-mono text-[11px] text-ink-secondary shrink-0">
+                              {member.character.hit_points_current}/
+                              {member.character.hit_points_max} · AC{" "}
                               {member.character.armor_class}
                             </span>
                           ) : (
@@ -701,134 +721,89 @@ export function DashboardClient({ data }: { data: DashboardData }) {
                               {member.role === "dm" ? "DM" : t.topbar.player}
                             </Badge>
                           )}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </section>
-          </div>
-
-          {/* Recent Journal Entries + Aktivitas Terbaru */}
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-            {/* Recent Journal Entries */}
-            <section className="panel-stone rounded-md p-5">
-              <div className="mb-4 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <BookMarked className="size-4 text-gold" />
-                  <h2 className="font-display text-base font-semibold text-parchment">
-                    Jurnal Sesi Terbaru
-                  </h2>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-                <Link
-                  href="/journal"
-                  className="text-xs text-gold hover:text-gold-bright hover:underline"
-                >
-                  Buka jurnal
-                </Link>
-              </div>
 
-              {recentJournalSessions.length === 0 ? (
-                <p className="rounded border border-dashed border-border py-6 px-3 text-center text-xs text-ink-muted">
-                  Rekap sesi dan catatan petualangan akan tampil di sini setelah dicatat.
-                </p>
-              ) : (
-                <ul className="space-y-2.5">
-                  {recentJournalSessions.map((sess) => (
-                    <li
-                      key={sess.id}
-                      className="rounded border border-border bg-abyss/60 p-3 space-y-1"
+                {/* Recent Journal Entries */}
+                <div className="panel-stone rounded-md p-4 lg:col-span-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-display text-sm font-semibold text-parchment flex items-center gap-1.5">
+                      <BookMarked className="size-4 text-gold" /> Jurnal Sesi Terbaru
+                    </h3>
+                    <Link
+                      href="/journal"
+                      className="text-xs text-gold hover:underline"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-mono text-gold">
-                          Sesi #{sess.session_number}
-                        </span>
-                        <Badge
-                          variant="outline"
-                          className="border-border text-[10px] text-ink-muted"
+                      Buka jurnal
+                    </Link>
+                  </div>
+                  {recentJournalSessions.length === 0 ? (
+                    <p className="text-xs text-ink-muted py-4 text-center">
+                      Belum ada catatan sesi.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {recentJournalSessions.map((sess) => (
+                        <li
+                          key={sess.id}
+                          className="rounded border border-border bg-abyss/60 p-2.5 space-y-1"
                         >
-                          {sess.status === "completed"
-                            ? "Selesai"
-                            : sess.status === "scheduled"
-                              ? "Terjadwal"
-                              : "Dibatalkan"}
-                        </Badge>
-                      </div>
-                      <p className="text-sm font-medium text-parchment">{sess.title}</p>
-                      {sess.recap && (
-                        <p className="line-clamp-2 text-xs text-ink-secondary">
-                          {sess.recap}
-                        </p>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono text-gold">
+                              Sesi #{sess.session_number}
+                            </span>
+                            <Badge
+                              variant="outline"
+                              className="border-border text-[9.5px] text-ink-muted"
+                            >
+                              {sess.status === "completed"
+                                ? "Selesai"
+                                : sess.status === "scheduled"
+                                  ? "Terjadwal"
+                                  : "Dibatalkan"}
+                            </Badge>
+                          </div>
+                          <p className="text-xs font-medium text-parchment">
+                            {sess.title}
+                          </p>
+                          {sess.recap && (
+                            <p className="line-clamp-2 text-[11px] text-ink-secondary">
+                              {sess.recap}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
 
-            {/* Aktivitas Terbaru */}
-            <section className="panel-stone rounded-md p-5">
-              <div className="mb-4 flex items-center gap-2">
-                <Activity className="size-4 text-gold" />
-                <h2 className="font-display text-base font-semibold text-parchment">
-                  Aktivitas Terbaru
-                </h2>
-              </div>
-
-              {campaignActivity.length === 0 ? (
-                <p className="rounded border border-dashed border-border py-6 px-3 text-center text-xs text-ink-muted">
-                  Aktivitas meja bermain (pembuatan campaign, pemain bergabung, catatan sesi) muncul di sini.
-                </p>
-              ) : (
-                <ul className="space-y-2">
-                  {campaignActivity.slice(0, 6).map((act) => (
-                    <li
-                      key={act.id}
-                      className="border-l-2 border-gold/40 pl-3 py-1 text-xs"
+                {/* Embedded Quick Dice Roller */}
+                <div className="panel-parchment-edge rounded-md p-4 lg:col-span-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-display text-sm font-semibold text-parchment flex items-center gap-1.5">
+                      <Dices className="size-4 text-gold" /> Lempar Dadu Cepat
+                    </h3>
+                    <GlossaryTerm
+                      title="Dadu Adil (CSPRNG)"
+                      description="Pengacak angka kriptografis yang menjamin hasil dadu 100% adil tanpa manipulasi."
+                      className="font-mono text-[10.5px] text-ink-muted"
                     >
-                      <p className="text-parchment">
-                        <span className="font-medium text-gold-bright">
-                          {act.actorName}
-                        </span>{" "}
-                        {act.summary}
-                      </p>
-                      <p className="text-[11px] text-ink-muted" suppressHydrationWarning>
-                        {new Date(act.created_at).toLocaleString("id-ID")}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          </div>
-        </div>
-
-        {/* Right Column (4 cols): Embedded Quick Dice Roller */}
-        <div className="lg:col-span-4">
-          <section className="panel-parchment-edge rounded-md p-5 sticky top-20">
-            <div className="mb-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Dices className="size-4 text-gold" />
-                <h2 className="font-display text-lg font-semibold text-parchment">
-                  Lempar Dadu Cepat
-                </h2>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="font-mono text-[11px] text-ink-muted">CSPRNG</span>
-                <InfoTip
-                  title="Dadu Adil (CSPRNG)"
-                  content="Sistem pengacak angka kriptografis yang menjamin hasil dadu 100% adil tanpa manipulasi dan tercatat otomatis di kronik campaign."
-                />
+                      CSPRNG
+                    </GlossaryTerm>
+                  </div>
+                  <DiceRollerPanel
+                    initialRolls={shell.recentRolls}
+                    activeCampaignId={activeCampaign?.id ?? null}
+                    compact
+                  />
+                </div>
               </div>
             </div>
-            <DiceRollerPanel
-              initialRolls={shell.recentRolls}
-              activeCampaignId={activeCampaign?.id ?? null}
-              compact
-            />
-          </section>
-        </div>
+          )}
+        </section>
       </div>
 
       {/* Schedule Session Dialog (DM) */}

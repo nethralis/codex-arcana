@@ -476,9 +476,6 @@ export function InventoryTab({
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-parchment">
-                      {item.name}
-                    </span>
                     <ItemDetailTooltip
                       locale={locale}
                       item={{
@@ -495,7 +492,10 @@ export function InventoryTab({
                         dexCap: item.dex_cap,
                         magicBonus: item.magic_bonus,
                       }}
-                    />
+                      className="text-sm font-semibold text-parchment"
+                    >
+                      {item.name}
+                    </ItemDetailTooltip>
                     <Badge
                       variant="outline"
                       className="border-border text-[10px] capitalize text-ink-muted"

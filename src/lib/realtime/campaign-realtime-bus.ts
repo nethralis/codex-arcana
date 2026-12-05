@@ -4,6 +4,7 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import {
   getCampaignBroadcastTopic,
+  type CampaignBroadcastEventName,
   type CampaignRealtimeEventType,
 } from "./campaign-broadcast";
 import { invalidateCampaignLiveCache } from "./campaign-live-client";
@@ -20,16 +21,8 @@ export type CampaignRealtimeTable =
   | "dice_rolls"
   | "activity_log";
 
-const TABLE_TO_EVENT: Record<CampaignRealtimeTable, CampaignRealtimeEventType> = {
-  campaigns: "campaign",
-  characters: "character",
-  skill_check_requests: "skill_check",
-  campaign_handouts: "handout",
-  encounters: "combat",
-  encounter_combatants: "combat",
-  dice_rolls: "character",
-  activity_log: "campaign",
-};
+/** Background idle threshold (30s): perform 1x lightweight catch-up sync on tab return. */
+export const BACKGROUND_RESYNC_THRESHOLD_MS = 30_000;
 
 interface BusSubscriber {
   tables: Set<CampaignRealtimeTable>;
@@ -44,11 +37,12 @@ interface BusSubscriber {
 
 interface CampaignBusEntry {
   campaignId: string;
-  /** Single multiplexed Realtime channel (Broadcast + filtered Postgres Changes) */
+  /** SINGLE Broadcast-Only Realtime channel (`codex-broadcast:${campaignId}`) — ZERO postgres_changes! */
   channel: RealtimeChannel;
   status: RealtimeStatus;
   subscribers: Set<BusSubscriber>;
   missedWhileHidden: boolean;
+  hiddenSinceMs: number | null;
   cleanupWindowListeners: () => void;
 }
 
@@ -59,26 +53,37 @@ function isTabVisible(): boolean {
   return document.visibilityState === "visible" && !document.hidden;
 }
 
+function eventNameToType(
+  eventName?: CampaignBroadcastEventName,
+): CampaignRealtimeEventType {
+  if (!eventName) return "campaign";
+  if (eventName.startsWith("combat:")) return "combat";
+  if (eventName.startsWith("handout:")) return "handout";
+  if (eventName.startsWith("shop:")) return "shop";
+  if (eventName.startsWith("skill-check:")) return "skill_check";
+  if (eventName === "party:rest") return "rest";
+  if (eventName === "item:granted") return "character";
+  return "campaign";
+}
+
 function notifySubscribers(
   entry: CampaignBusEntry,
   eventType: CampaignRealtimeEventType,
   source: string,
-  table?: CampaignRealtimeTable,
   meta?: Record<string, unknown>,
 ) {
-  // Always invalidate short client cache when a real event arrives
+  // Invalidate short client dedupe cache when a fresh broadcast arrives
   invalidateCampaignLiveCache(entry.campaignId);
 
-  // Pause fan-out while tab is in background; flush 1x cleanly when user returns!
+  // Pause fan-out while tab is in background; flush 1x cleanly when user returns
   if (!isTabVisible()) {
     entry.missedWhileHidden = true;
     return;
   }
 
   for (const sub of entry.subscribers) {
-    const matchesTable = table ? sub.tables.has(table) : false;
     const matchesEvent = sub.events.has(eventType);
-    if (matchesTable || matchesEvent || sub.events.size === 0) {
+    if (matchesEvent || sub.events.size === 0) {
       sub.onEvent(eventType, source, meta);
     }
   }
@@ -99,7 +104,7 @@ function getOrCreateBus(campaignId: string): CampaignBusEntry {
   const supabase = createBrowserSupabaseClient();
   const topic = getCampaignBroadcastTopic(campaignId);
 
-  // SINGLE multiplexed channel per campaign (50% fewer Supabase Free Tier connections!)
+  // BROADCAST-ONLY channel: 0% Postgres WAL/CPU overhead on Supabase Free Tier (<50ms latency)
   const channel = supabase.channel(topic, {
     config: { broadcast: { self: false } },
   });
@@ -110,57 +115,30 @@ function getOrCreateBus(campaignId: string): CampaignBusEntry {
     status: "connecting",
     subscribers: new Set(),
     missedWhileHidden: false,
+    hiddenSinceMs: isTabVisible() ? null : Date.now(),
     cleanupWindowListeners: () => {},
   };
 
-  // 1. Ultra-fast Broadcast listener on the shared campaign topic
+  // Single Broadcast listener handling all live events (`combat:patch`, `handout:present`,
+  // `handout:dismiss`, `shop:toggle`, `skill-check:created`, `skill-check:resolved`, `party:rest`, `item:granted`)
   channel.on("broadcast", { event: "campaign_update" }, (msg) => {
     const payload = msg.payload as
       | {
           type?: CampaignRealtimeEventType;
+          eventName?: CampaignBroadcastEventName;
           action?: string;
           meta?: Record<string, unknown>;
         }
       | undefined;
-    const evType: CampaignRealtimeEventType = payload?.type ?? "campaign";
+    const evType: CampaignRealtimeEventType =
+      payload?.type ?? eventNameToType(payload?.eventName);
     notifySubscribers(
       entry,
       evType,
-      payload?.action ?? "broadcast",
-      undefined,
+      payload?.action ?? payload?.eventName ?? "broadcast",
       payload?.meta,
     );
   });
-
-  // 2. Strictly campaign-filtered Postgres Changes on the SAME single channel
-  const pgTables: {
-    table: CampaignRealtimeTable;
-    filter: string;
-  }[] = [
-    { table: "skill_check_requests", filter: `campaign_id=eq.${campaignId}` },
-    { table: "campaign_handouts", filter: `campaign_id=eq.${campaignId}` },
-    { table: "encounters", filter: `campaign_id=eq.${campaignId}` },
-    { table: "encounter_combatants", filter: `campaign_id=eq.${campaignId}` },
-    { table: "campaigns", filter: `id=eq.${campaignId}` },
-    { table: "characters", filter: `campaign_id=eq.${campaignId}` },
-    { table: "dice_rolls", filter: `campaign_id=eq.${campaignId}` },
-  ];
-
-  for (const cfg of pgTables) {
-    channel.on(
-      "postgres_changes",
-      {
-        event: "*",
-        schema: "public",
-        table: cfg.table,
-        filter: cfg.filter,
-      },
-      () => {
-        const evType = TABLE_TO_EVENT[cfg.table];
-        notifySubscribers(entry, evType, `pg:${cfg.table}`, cfg.table);
-      },
-    );
-  }
 
   channel.subscribe((state) => {
     if (state === "SUBSCRIBED") {
@@ -174,10 +152,26 @@ function getOrCreateBus(campaignId: string): CampaignBusEntry {
     }
   });
 
-  // 3. Flush exactly 1 catch-up sync when returning to a hidden tab that missed events
-  const handleVisibilityResume = () => {
-    if (!isTabVisible()) return;
-    if (!entry.missedWhileHidden) return;
+  // 1x lightweight catch-up sync when returning to tab if events were missed OR hidden > 30s
+  const handleVisibilityChange = () => {
+    if (!isTabVisible()) {
+      if (entry.hiddenSinceMs === null) {
+        entry.hiddenSinceMs = Date.now();
+      }
+      return;
+    }
+
+    const hiddenDurationMs =
+      entry.hiddenSinceMs !== null ? Date.now() - entry.hiddenSinceMs : 0;
+    entry.hiddenSinceMs = null;
+
+    if (
+      !entry.missedWhileHidden &&
+      hiddenDurationMs < BACKGROUND_RESYNC_THRESHOLD_MS
+    ) {
+      return;
+    }
+
     entry.missedWhileHidden = false;
     invalidateCampaignLiveCache(entry.campaignId);
     for (const sub of entry.subscribers) {
@@ -197,10 +191,10 @@ function getOrCreateBus(campaignId: string): CampaignBusEntry {
   };
 
   if (typeof window !== "undefined") {
-    document.addEventListener("visibilitychange", handleVisibilityResume);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("online", handleOnline);
     entry.cleanupWindowListeners = () => {
-      document.removeEventListener("visibilitychange", handleVisibilityResume);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("online", handleOnline);
     };
   }

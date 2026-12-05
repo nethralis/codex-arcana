@@ -63,11 +63,16 @@ import {
 import { applyHpDelta, DND_CONDITIONS } from "@/game/character/calculations";
 import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import {
+  ATTACK_CONDITION_OPTIONS,
   estimateEncounterDifficulty,
   formatChallengeRating,
   formatEnemyHealthForPlayer,
   getFilteredAttackTargets,
+  suggestMonsterAttackCondition,
+  type AttackConditionOption,
 } from "@/game/combat/engine";
+import { getConditionSummary } from "@/game/rules/glossary";
+import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { resolveCombatantVisual } from "@/components/monsters/monster-sprites";
 import { BattleMapPanel } from "@/components/combat/battle-map-panel";
@@ -231,6 +236,13 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 ...(typeof meta.deathSaveFailures === "number"
                   ? { death_save_failures: meta.deathSaveFailures }
                   : {}),
+                ...(Array.isArray(meta.conditions)
+                  ? {
+                      conditions: meta.conditions.filter(
+                        (c): c is string => typeof c === "string",
+                      ),
+                    }
+                  : {}),
               };
             }
             return next;
@@ -386,8 +398,19 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     [data.monsters],
   );
 
-  // Per-row quick damage/heal input values
+  // Per-row quick damage/heal input values & progressive disclosure expansion
   const [hpAmounts, setHpAmounts] = useState<Record<string, string>>({});
+  const [expandedCombatantIds, setExpandedCombatantIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const toggleCombatantExpanded = (combatantId: string) => {
+    setExpandedCombatantIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(combatantId)) next.delete(combatantId);
+      else next.add(combatantId);
+      return next;
+    });
+  };
 
   // "Serang Target" Attack Dialog + Latest Result Banner State
   const [attackAttacker, setAttackAttacker] =
@@ -397,6 +420,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const [attackBonus, setAttackBonus] = useState<number>(5);
   const [attackDamageDice, setAttackDamageDice] = useState<string>("1d8+3");
   const [attackWeaponName, setAttackWeaponName] = useState<string>("");
+  const [attackOnHitCondition, setAttackOnHitCondition] = useState<
+    AttackConditionOption | ""
+  >("");
   const [attackInventoryItemId, setAttackInventoryItemId] = useState<string>("");
   const [lastAttackResult, setLastAttackResult] =
     useState<ResolveAttackActionData | null>(null);
@@ -949,6 +975,14 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     setAttackTargetId(defaultTarget?.id ?? "");
     setAttackMode("normal");
     setAttackWeaponName("");
+    const mSlug = attacker.monster_id
+      ? monsterSlugMap.get(attacker.monster_id)
+      : null;
+    setAttackOnHitCondition(
+      attacker.kind === "monster"
+        ? suggestMonsterAttackCondition(attacker.name, mSlug)
+        : "",
+    );
     const pc = attacker.character_id
       ? partyCharMap.get(attacker.character_id)
       : null;
@@ -974,6 +1008,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         weaponName: data.isDm ? attackWeaponName.trim() || undefined : undefined,
         inventoryItemId:
           !data.isDm && attackInventoryItemId ? attackInventoryItemId : null,
+        onHitCondition:
+          data.isDm && attackOnHitCondition ? attackOnHitCondition : null,
       });
       if (!res.ok || !res.data) {
         toast.error(res.error ?? "Serangan gagal diproses.");
@@ -984,13 +1020,14 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       const targetId = attackTargetId;
       setAttackAttacker(null);
 
-      // 0ms Optimistic HP & Action Used update (zero router.refresh()!)
+      // 0ms Optimistic HP, Conditions & Action Used update (zero router.refresh()!)
       setLiveCombatantPatches((prev) => ({
         ...prev,
         [attackerId]: { ...prev[attackerId], action_used: true },
         [targetId]: {
           ...prev[targetId],
           hp_current: res.data!.targetHpAfter,
+          conditions: res.data!.targetConditions,
           ...(res.data!.instantDeath ? { death_save_failures: 3 } : {}),
         },
       }));
@@ -1030,11 +1067,11 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
       if (res.data.resolution.outcome === "critical_hit") {
         toast.success(
-          `CRITICAL HIT! ${res.data.targetName} menerima ${res.data.resolution.damageTotal} damage!`,
+          `CRITICAL HIT! ${res.data.targetName} menerima ${res.data.resolution.damageTotal} damage${res.data.appliedCondition ? ` + ${res.data.appliedCondition}` : ""}!`,
         );
       } else if (res.data.resolution.outcome === "hit") {
         toast.success(
-          `HIT! ${res.data.targetName} menerima ${res.data.resolution.damageTotal} damage.`,
+          `HIT! ${res.data.targetName} menerima ${res.data.resolution.damageTotal} damage${res.data.appliedCondition ? ` + ${res.data.appliedCondition}` : ""}.`,
         );
       } else if (res.data.resolution.outcome === "critical_miss") {
         toast.error(`CRITICAL MISS! Serangan ${res.data.attackerName} meleset fatal (Nat 1).`);
@@ -1799,21 +1836,22 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                         (!comb.action_used &&
                           comb.character_id !== null &&
                           ownedCharSet.has(comb.character_id)));
+                    const isExpanded = expandedCombatantIds.has(comb.id);
 
                     return (
                       <article
                         key={comb.id}
                         className={cn(
-                          "rounded-md border-2 p-3.5 sm:p-4 transition-all space-y-3",
+                          "rounded-md border-2 p-3 sm:p-3.5 transition-all space-y-2.5",
                           isTurn
                             ? "border-gold bg-gradient-to-r from-[#231f16] via-[#171a21] to-[#14171b] shadow-[0_0_24px_-10px_rgba(198,167,107,0.55)]"
                             : "border-border bg-abyss/75",
                           comb.hp_current === 0 && "opacity-75",
                         )}
                       >
-                        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                          {/* Left: Initiative + Avatar + Identity */}
-                          <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                          {/* Left: Initiative + Avatar + Compact Identity & HP Bar */}
+                          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                             <div className="flex flex-col items-center shrink-0">
                               <span className="text-[9px] uppercase text-ink-muted">
                                 Init
@@ -1830,10 +1868,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                       });
                                     }
                                   }}
-                                  className="h-9 w-14 bg-obsidian border-gold/40 px-1 text-center font-mono text-base font-bold text-gold-bright"
+                                  className="h-8 w-12 sm:h-9 sm:w-14 bg-obsidian border-gold/40 px-1 text-center font-mono text-sm sm:text-base font-bold text-gold-bright"
                                 />
                               ) : (
-                                <span className="flex h-9 w-12 items-center justify-center rounded border border-gold/40 bg-obsidian font-mono text-base font-bold text-gold-bright">
+                                <span className="flex h-8 w-11 sm:h-9 sm:w-12 items-center justify-center rounded border border-gold/40 bg-obsidian font-mono text-sm sm:text-base font-bold text-gold-bright">
                                   {comb.initiative}
                                 </span>
                               )}
@@ -1851,7 +1889,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                             ) : (
                               <div
                                 className={cn(
-                                  "flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-md border",
+                                  "flex size-10 sm:size-11 shrink-0 items-center justify-center overflow-hidden rounded-md border",
                                   combatantVisual.isPixelSprite ? "p-1" : "p-0",
                                   combatantVisual.isBoss
                                     ? "border-amber-400/80 bg-crimson-rpg/25 ring-1 ring-gold/40"
@@ -1878,34 +1916,43 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                               </div>
                             )}
 
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-display text-base font-semibold text-parchment truncate">
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-display text-sm sm:text-base font-semibold text-parchment truncate">
                                   {comb.name}
                                 </span>
                                 {isTurn && (
                                   <Badge className="bg-gold text-abyss font-bold text-[10px] uppercase">
-                                    Giliran Aktif
+                                    GILIRAN AKTIF
                                   </Badge>
                                 )}
-                                <Badge
-                                  variant="outline"
-                                  className="border-border text-[10px] uppercase text-ink-muted"
+                                <GlossaryTerm
+                                  term="ac"
+                                  className="inline-flex items-center gap-1 font-mono text-xs text-gold"
                                 >
-                                  {comb.kind === "pc"
-                                    ? "Pemain"
-                                    : comb.kind === "monster"
-                                      ? "Monster"
-                                      : "NPC"}
-                                </Badge>
-                                <span className="inline-flex items-center gap-1 font-mono text-xs text-gold">
                                   <Shield className="size-3" /> AC {comb.armor_class}
-                                </span>
+                                </GlossaryTerm>
                                 {comb.is_concentrating && (
-                                  <Badge className="bg-[#2755c4]/30 border border-[#56a0ff]/50 text-[#89c4ff] text-[10px]">
-                                    <Sparkles className="mr-1 size-2.5" /> Kons.
-                                  </Badge>
+                                  <GlossaryTerm
+                                    term="concentration"
+                                    className="no-underline"
+                                  >
+                                    <Badge className="bg-[#2755c4]/30 border border-[#56a0ff]/50 text-[#89c4ff] text-[10px]">
+                                      <Sparkles className="mr-1 size-2.5" /> Kons.
+                                    </Badge>
+                                  </GlossaryTerm>
                                 )}
+                                {comb.conditions.map((cond) => (
+                                  <GlossaryTerm
+                                    key={cond}
+                                    term={cond}
+                                    className="no-underline"
+                                  >
+                                    <Badge className="border border-crimson-soft bg-crimson-rpg/25 px-1.5 py-0 text-[10px] font-semibold text-parchment hover:bg-crimson-rpg/40">
+                                      {cond}
+                                    </Badge>
+                                  </GlossaryTerm>
+                                ))}
                               </div>
 
                               {/* Amber-gold JRPG HP bar */}
@@ -1943,28 +1990,50 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                             </div>
                           </div>
 
-                          {/* Right: Active-Turn Attack Button + Inline DM Damage / Heal & Compact Mobile Menu */}
-                          {(canAttackThisTurn || data.isDm) && (
-                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                              {canAttackThisTurn && (
-                                <ActionTooltip
-                                  title="Serang Target Otomatis"
-                                  content="Pilih musuh & dadu serangan — sistem otomatis menghitung 1d20 + Bonus vs AC (Hit, Miss, atau Critical Hit 2× dadu!)."
+                          {/* Right: Active-Turn Attack Button + Compact Expand Toggle */}
+                          <div className="flex items-center justify-end gap-1.5 shrink-0">
+                            {canAttackThisTurn && (
+                              <ActionTooltip
+                                title="Serang Target Otomatis"
+                                content="Pilih musuh & dadu serangan — sistem otomatis menghitung 1d20 + Bonus vs AC (Hit, Miss, atau Critical Hit 2× dadu!)."
+                              >
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  disabled={isPending}
+                                  onClick={() => openAttackDialog(comb)}
+                                  className="bg-gold text-abyss font-bold hover:bg-gold-bright shadow-sm"
                                 >
-                                  <Button
-                                    type="button"
-                                    size="xs"
-                                    disabled={isPending}
-                                    onClick={() => openAttackDialog(comb)}
-                                    className="bg-gold text-abyss font-bold hover:bg-gold-bright shadow-sm"
-                                  >
-                                    <Crosshair className="size-3.5" /> Serang
-                                  </Button>
-                                </ActionTooltip>
-                              )}
+                                  <Crosshair className="size-3.5" /> Serang
+                                </Button>
+                              </ActionTooltip>
+                            )}
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => toggleCombatantExpanded(comb.id)}
+                              aria-expanded={isExpanded}
+                              className="border-border bg-surface text-ink-secondary hover:border-gold/40 hover:text-parchment"
+                            >
+                              <span>{data.isDm ? "Kontrol" : "Aksi"}</span>
+                              <ChevronDown
+                                className={cn(
+                                  "size-3.5 transition-transform",
+                                  isExpanded && "rotate-180",
+                                )}
+                              />
+                            </Button>
+                          </div>
+                        </div>
 
-                              {data.isDm && (
-                                <>
+                        {/* Progressive Disclosure: Folded Advanced Controls & Action Economy */}
+                        {isExpanded && (
+                          <div className="space-y-2.5 border-t border-border/60 pt-2.5 text-[11px]">
+                            {/* DM-Only HP Adjustment & Management Controls (strictly hidden from Players!) */}
+                            {data.isDm && (
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
                                   <Input
                                     type="number"
                                     min={1}
@@ -1978,353 +2047,220 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                     aria-label={`Jumlah HP untuk ${comb.name}`}
                                     className="h-8 w-14 sm:w-16 bg-surface border-border font-mono text-xs text-center"
                                   />
-                                  <ActionTooltip content="Kurangi HP peserta sesuai angka di samping">
-                                    <Button
-                                      type="button"
-                                      size="xs"
-                                      disabled={isPending}
-                                      onClick={() => handleHpDelta(comb, -1)}
-                                      className="bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90"
-                                    >
-                                      {t.combat.damageBtn}
-                                    </Button>
-                                  </ActionTooltip>
-                                  <ActionTooltip content="Pulihkan HP peserta sesuai angka di samping">
-                                    <Button
-                                      type="button"
-                                      size="xs"
-                                      disabled={isPending}
-                                      onClick={() => handleHpDelta(comb, 1)}
-                                      className="bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90"
-                                    >
-                                      {t.combat.healBtn}
-                                    </Button>
-                                  </ActionTooltip>
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    disabled={isPending}
+                                    onClick={() => handleHpDelta(comb, -1)}
+                                    className="bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90"
+                                  >
+                                    {t.combat.damageBtn}
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    disabled={isPending}
+                                    onClick={() => handleHpDelta(comb, 1)}
+                                    className="bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90"
+                                  >
+                                    {t.combat.healBtn}
+                                  </Button>
+                                </div>
 
-                                  {/* Desktop Secondary DM Buttons */}
-                                  <div className="hidden sm:flex items-center gap-1.5">
-                                    {pc && (
-                                      <ActionTooltip
-                                        title="Beri Izin Cek Skill"
-                                        content="Munculkan tombol lempar dadu skill secara live di HP pemain ini (terkunci setelah 1× lempar)."
-                                      >
-                                        <Button
-                                          type="button"
-                                          size="xs"
-                                          variant="outline"
-                                          disabled={isPending}
-                                          onClick={() => openSkillCheckForPc(pc)}
-                                          className="border-gold/45 bg-gold/10 text-gold-bright hover:bg-gold/20"
-                                        >
-                                          <Dices className="size-3.5" /> Cek Skill
-                                        </Button>
-                                      </ActionTooltip>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {pc && (
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      variant="outline"
+                                      disabled={isPending}
+                                      onClick={() => openSkillCheckForPc(pc)}
+                                      className="border-gold/45 bg-gold/10 text-gold-bright hover:bg-gold/20"
+                                    >
+                                      <Dices className="size-3.5" /> Cek Skill
+                                    </Button>
+                                  )}
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="outline"
+                                    onClick={() =>
+                                      patchCombatantOptimistic(comb.id, {
+                                        is_concentrating: !comb.is_concentrating,
+                                      })
+                                    }
+                                    className={cn(
+                                      "border-border text-xs",
+                                      comb.is_concentrating
+                                        ? "bg-[#2755c4]/25 border-[#56a0ff]/50 text-[#89c4ff]"
+                                        : "bg-surface text-ink-muted",
                                     )}
-                                    <ActionTooltip
-                                      title="Konsentrasi Mantra"
-                                      content="Tandai jika peserta sedang menjaga mantra Concentration (harus cek Constitution saat terkena damage)."
-                                    >
-                                      <Button
-                                        type="button"
-                                        size="xs"
-                                        variant="outline"
-                                        onClick={() =>
-                                          patchCombatantOptimistic(comb.id, {
-                                            is_concentrating: !comb.is_concentrating,
-                                          })
-                                        }
-                                        className={cn(
-                                          "border-border text-xs",
-                                          comb.is_concentrating
-                                            ? "bg-[#2755c4]/25 border-[#56a0ff]/50 text-[#89c4ff]"
-                                            : "bg-surface text-ink-muted",
-                                        )}
-                                      >
-                                        Kons.
-                                      </Button>
-                                    </ActionTooltip>
-                                    <ActionTooltip
-                                      content={
-                                        comb.is_hidden
-                                          ? "Sedang tersembunyi dari layar pemain — klik untuk menampilkan"
-                                          : "Terlihat di layar pemain — klik untuk menyembunyikan"
-                                      }
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          patchCombatantOptimistic(comb.id, {
-                                            is_hidden: !comb.is_hidden,
-                                          })
-                                        }
-                                        className="rounded p-1.5 text-ink-muted hover:bg-surface hover:text-parchment"
-                                      >
-                                        {comb.is_hidden ? (
-                                          <EyeOff className="size-3.5 text-gold" />
-                                        ) : (
-                                          <Eye className="size-3.5" />
-                                        )}
-                                      </button>
-                                    </ActionTooltip>
-                                    <ActionTooltip
-                                      title={{ id: "Edit Peserta / Token", en: "Edit Combatant / Token" }}
-                                      content={{
-                                        id: "Ubah nama, HP, AC, Inisiatif, gambar token, atau ukuran token peserta ini.",
-                                        en: "Edit name, HP, AC, Initiative, token image, or token size.",
-                                      }}
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() => openEditCombatantDialog(comb)}
-                                        className="rounded p-1.5 text-ink-muted hover:bg-surface hover:text-gold-bright"
-                                        aria-label={`Edit ${comb.name}`}
-                                      >
-                                        <Pencil className="size-3.5" />
-                                      </button>
-                                    </ActionTooltip>
-                                    <ActionTooltip
-                                      title={{ id: "Duplikat Peserta (1-Klik)", en: "Duplicate Combatant" }}
-                                      content={{
-                                        id: "Kloning peserta ini di Battle Map & urutan Inisiatif (mis. Goblin #1 → Goblin #2).",
-                                        en: "Clone this combatant on the Battle Map & Initiative order.",
-                                      }}
-                                    >
-                                      <button
-                                        type="button"
-                                        disabled={isPending}
-                                        onClick={() => handleDuplicateCombatant(comb)}
-                                        className="rounded p-1.5 text-ink-muted hover:bg-surface hover:text-sky-300"
-                                        aria-label={`Duplikat ${comb.name}`}
-                                      >
-                                        <CopyPlus className="size-3.5" />
-                                      </button>
-                                    </ActionTooltip>
-                                    <ActionTooltip content={`Hapus ${comb.name} dari encounter`}>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleRemoveCombatantOptimistic(comb.id)
-                                        }
-                                        className="rounded p-1.5 text-ink-muted hover:text-crimson-soft"
-                                        aria-label={`Hapus ${comb.name}`}
-                                      >
-                                        <Trash2 className="size-3.5" />
-                                      </button>
-                                    </ActionTooltip>
-                                  </div>
+                                  >
+                                    Kons.
+                                  </Button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      patchCombatantOptimistic(comb.id, {
+                                        is_hidden: !comb.is_hidden,
+                                      })
+                                    }
+                                    title={
+                                      comb.is_hidden
+                                        ? "Tampilkan ke pemain"
+                                        : "Sembunyikan dari pemain"
+                                    }
+                                    className="rounded p-1.5 text-ink-muted hover:bg-surface hover:text-parchment"
+                                  >
+                                    {comb.is_hidden ? (
+                                      <EyeOff className="size-3.5 text-gold" />
+                                    ) : (
+                                      <Eye className="size-3.5" />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditCombatantDialog(comb)}
+                                    className="rounded p-1.5 text-ink-muted hover:bg-surface hover:text-gold-bright"
+                                    aria-label={`Edit ${comb.name}`}
+                                  >
+                                    <Pencil className="size-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isPending}
+                                    onClick={() => handleDuplicateCombatant(comb)}
+                                    className="rounded p-1.5 text-ink-muted hover:bg-surface hover:text-sky-300"
+                                    aria-label={`Duplikat ${comb.name}`}
+                                  >
+                                    <CopyPlus className="size-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleRemoveCombatantOptimistic(comb.id)
+                                    }
+                                    className="rounded p-1.5 text-ink-muted hover:text-crimson-soft"
+                                    aria-label={`Hapus ${comb.name}`}
+                                  >
+                                    <Trash2 className="size-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            )}
 
-                                  {/* Mobile Compact Overflow Menu for Secondary DM Controls */}
+                            {/* Turn Action Economy + Movement + DM Condition Toggles */}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {(
+                                  [
+                                    ["action_used", "Aksi", comb.action_used],
+                                    ["bonus_action_used", "Bonus", comb.bonus_action_used],
+                                    ["reaction_used", "Reaksi", comb.reaction_used],
+                                  ] as const
+                                ).map(([field, label, used]) => (
+                                  <button
+                                    key={field}
+                                    type="button"
+                                    disabled={!data.isDm}
+                                    onClick={() =>
+                                      patchCombatantOptimistic(comb.id, {
+                                        [field]: !used,
+                                      })
+                                    }
+                                    className={cn(
+                                      "rounded border px-2 py-0.5 font-medium transition-colors",
+                                      used
+                                        ? "border-border bg-obsidian text-ink-muted line-through"
+                                        : "border-gold/40 bg-gold/10 text-gold-bright",
+                                    )}
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+
+                                <span className="inline-flex items-center gap-1 rounded border border-border bg-obsidian px-2 py-0.5 font-mono text-ink-secondary">
+                                  <Footprints className="size-3 text-gold" />
+                                  {comb.movement_used}/{comb.movement_max} ft
+                                  {data.isDm && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const nextMove =
+                                          comb.movement_used + 5 > comb.movement_max
+                                            ? 0
+                                            : comb.movement_used + 5;
+                                        patchCombatantOptimistic(comb.id, {
+                                          movement_used: nextMove,
+                                        });
+                                      }}
+                                      className="ml-1 text-gold hover:underline"
+                                    >
+                                      +5
+                                    </button>
+                                  )}
+                                </span>
+                              </div>
+
+                              {/* DM Condition Picker (strictly hidden from Players) */}
+                              {data.isDm && (
+                                <div className="flex flex-wrap gap-1">
+                                  {COMBAT_CONDITIONS.slice(0, 8).map((cond) => {
+                                    const active = comb.conditions.includes(cond);
+                                    return (
+                                      <button
+                                        key={cond}
+                                        type="button"
+                                        onClick={() => toggleCondition(comb, cond)}
+                                        className={cn(
+                                          "rounded border px-1.5 py-0.5 text-[10px]",
+                                          active
+                                            ? "border-crimson-soft bg-crimson-rpg/25 text-parchment font-semibold"
+                                            : "border-border/70 bg-obsidian text-ink-muted hover:text-ink-secondary",
+                                        )}
+                                      >
+                                        {cond}
+                                      </button>
+                                    );
+                                  })}
                                   <DropdownMenu>
                                     <DropdownMenuTrigger asChild>
-                                      <Button
+                                      <button
                                         type="button"
-                                        size="icon-xs"
-                                        variant="outline"
-                                        aria-label={`Opsi lainnya untuk ${comb.name}`}
-                                        className="sm:hidden border-border bg-surface text-ink-secondary"
+                                        className="inline-flex items-center gap-1 rounded border border-border bg-obsidian px-2 py-0.5 text-[10px] text-ink-secondary hover:border-gold/40 hover:text-parchment"
                                       >
-                                        <MoreHorizontal className="size-3.5" />
-                                      </Button>
+                                        Lainnya <ChevronDown className="size-3" />
+                                      </button>
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent
                                       align="end"
-                                      className="w-52 border-border bg-popover text-parchment"
+                                      className="w-48 border-border bg-popover text-parchment max-h-60 overflow-y-auto"
                                     >
-                                      {pc && (
-                                        <DropdownMenuItem
-                                          onClick={() => openSkillCheckForPc(pc)}
-                                          className="gap-2 cursor-pointer text-gold-bright"
-                                        >
-                                          <Dices className="size-3.5" /> Beri Izin Cek Skill
-                                        </DropdownMenuItem>
-                                      )}
-                                      <DropdownMenuItem
-                                        onClick={() =>
-                                          patchCombatantOptimistic(comb.id, {
-                                            is_concentrating: !comb.is_concentrating,
-                                          })
-                                        }
-                                        className="gap-2 cursor-pointer"
-                                      >
-                                        <Sparkles className="size-3.5 text-[#89c4ff]" />
-                                        {comb.is_concentrating
-                                          ? "Matikan Konsentrasi"
-                                          : "Tandai Konsentrasi"}
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem
-                                        onClick={() =>
-                                          patchCombatantOptimistic(comb.id, {
-                                            is_hidden: !comb.is_hidden,
-                                          })
-                                        }
-                                        className="gap-2 cursor-pointer"
-                                      >
-                                        {comb.is_hidden ? (
-                                          <Eye className="size-3.5 text-gold" />
-                                        ) : (
-                                          <EyeOff className="size-3.5" />
-                                        )}
-                                        {comb.is_hidden
-                                          ? "Tampilkan ke Pemain"
-                                          : "Sembunyikan dari Pemain"}
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem
-                                        onClick={() => openEditCombatantDialog(comb)}
-                                        className="gap-2 cursor-pointer text-gold-bright"
-                                      >
-                                        <Pencil className="size-3.5" /> Edit Stat &amp; Token
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem
-                                        onClick={() => handleDuplicateCombatant(comb)}
-                                        className="gap-2 cursor-pointer text-sky-300"
-                                      >
-                                        <CopyPlus className="size-3.5" /> Duplikat Peserta
-                                      </DropdownMenuItem>
-                                      <DropdownMenuSeparator />
-                                      <DropdownMenuItem
-                                        onClick={() =>
-                                          handleRemoveCombatantOptimistic(comb.id)
-                                        }
-                                        className="gap-2 cursor-pointer text-crimson-soft focus:text-crimson-soft"
-                                      >
-                                        <Trash2 className="size-3.5" /> Hapus Peserta
-                                      </DropdownMenuItem>
+                                      <DropdownMenuLabel className="text-[10px] uppercase text-ink-muted">
+                                        Semua Kondisi D&amp;D
+                                      </DropdownMenuLabel>
+                                      {COMBAT_CONDITIONS.map((cond) => {
+                                        const active = comb.conditions.includes(cond);
+                                        return (
+                                          <DropdownMenuItem
+                                            key={cond}
+                                            onClick={() => toggleCondition(comb, cond)}
+                                            className="flex items-center justify-between gap-2 cursor-pointer text-xs"
+                                          >
+                                            <span>{cond}</span>
+                                            {active && (
+                                              <Check className="size-3.5 text-crimson-soft" />
+                                            )}
+                                          </DropdownMenuItem>
+                                        );
+                                      })}
                                     </DropdownMenuContent>
                                   </DropdownMenu>
-                                </>
+                                </div>
                               )}
                             </div>
-                          )}
-                        </div>
-
-                        {/* Turn Action Economy + Movement + Conditions Row */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5 text-[11px]">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {(
-                              [
-                                ["action_used", "Aksi", comb.action_used, "Aksi utama per giliran (menyerang, sihir, lari, menolong)."],
-                                ["bonus_action_used", "Bonus", comb.bonus_action_used, "Aksi bonus cepat jika fitur/mantra memperbolehkannya."],
-                                ["reaction_used", "Reaksi", comb.reaction_used, "Tindakan instan di luar giliran (mis. Opportunity Attack / Shield)."],
-                              ] as const
-                            ).map(([field, label, used, tip]) => (
-                              <ActionTooltip key={field} title={label} content={tip}>
-                                <button
-                                  type="button"
-                                  disabled={!data.isDm}
-                                  onClick={() =>
-                                    patchCombatantOptimistic(comb.id, {
-                                      [field]: !used,
-                                    })
-                                  }
-                                  className={cn(
-                                    "rounded border px-2 py-0.5 font-medium transition-colors",
-                                    used
-                                      ? "border-border bg-obsidian text-ink-muted line-through"
-                                      : "border-gold/40 bg-gold/10 text-gold-bright",
-                                  )}
-                                >
-                                  {label}
-                                </button>
-                              </ActionTooltip>
-                            ))}
-
-                            <ActionTooltip
-                              title="Jarak Gerak (Movement)"
-                              content="Jarak langkah yang sudah terpakai di giliran ini (1 kotak peta biasanya = 5 kaki)."
-                            >
-                              <span className="inline-flex items-center gap-1 rounded border border-border bg-obsidian px-2 py-0.5 font-mono text-ink-secondary">
-                                <Footprints className="size-3 text-gold" />
-                                {comb.movement_used}/{comb.movement_max} ft
-                                {data.isDm && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const nextMove =
-                                        comb.movement_used + 5 > comb.movement_max
-                                          ? 0
-                                          : comb.movement_used + 5;
-                                      patchCombatantOptimistic(comb.id, {
-                                        movement_used: nextMove,
-                                      });
-                                    }}
-                                    className="ml-1 text-gold hover:underline"
-                                  >
-                                    +5
-                                  </button>
-                                )}
-                              </span>
-                            </ActionTooltip>
                           </div>
-
-                          {/* Conditions: Dropdown on mobile (decluttered!), pill strip on sm+ */}
-                          <div className="flex flex-wrap items-center gap-1 sm:hidden">
-                            {comb.conditions.map((cond) => (
-                              <Badge
-                                key={cond}
-                                className="border border-crimson-soft bg-crimson-rpg/25 px-1.5 py-0 text-[10px] font-semibold text-parchment"
-                              >
-                                {cond}
-                              </Badge>
-                            ))}
-                            {data.isDm && (
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <button
-                                    type="button"
-                                    className="inline-flex items-center gap-1 rounded border border-border bg-obsidian px-2 py-0.5 text-[10px] text-ink-secondary hover:border-gold/40 hover:text-parchment"
-                                  >
-                                    Kondisi{comb.conditions.length > 0 ? ` (${comb.conditions.length})` : ""}
-                                    <ChevronDown className="size-3" />
-                                  </button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent
-                                  align="end"
-                                  className="w-48 border-border bg-popover text-parchment max-h-60 overflow-y-auto"
-                                >
-                                  <DropdownMenuLabel className="text-[10px] uppercase text-ink-muted">
-                                    Status / Efek Kondisi
-                                  </DropdownMenuLabel>
-                                  {COMBAT_CONDITIONS.map((cond) => {
-                                    const active = comb.conditions.includes(cond);
-                                    return (
-                                      <DropdownMenuItem
-                                        key={cond}
-                                        onClick={() => toggleCondition(comb, cond)}
-                                        className="flex items-center justify-between gap-2 cursor-pointer text-xs"
-                                      >
-                                        <span>{cond}</span>
-                                        {active && <Check className="size-3.5 text-crimson-soft" />}
-                                      </DropdownMenuItem>
-                                    );
-                                  })}
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            )}
-                          </div>
-
-                          <div className="hidden sm:flex flex-wrap gap-1">
-                            {COMBAT_CONDITIONS.slice(0, 8).map((cond) => {
-                              const active = comb.conditions.includes(cond);
-                              if (!data.isDm && !active) return null;
-                              return (
-                                <button
-                                  key={cond}
-                                  type="button"
-                                  disabled={!data.isDm}
-                                  onClick={() => toggleCondition(comb, cond)}
-                                  className={cn(
-                                    "rounded border px-1.5 py-0.5 text-[10px]",
-                                    active
-                                      ? "border-crimson-soft bg-crimson-rpg/25 text-parchment font-semibold"
-                                      : "border-border/70 bg-obsidian text-ink-muted hover:text-ink-secondary",
-                                  )}
-                                >
-                                  {cond}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
+                        )}
 
                         {/* Monster defeated badge at 0 HP (NO Death Saving Throws for monsters!) */}
                         {comb.hp_current === 0 && comb.kind === "monster" && (
@@ -2340,9 +2276,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
                         {/* Death Saves strip ONLY for Player Characters (pc) at 0 HP */}
                         {comb.hp_current === 0 && comb.kind === "pc" && (
-                          <div className="flex items-center justify-between rounded border border-crimson-rpg/50 bg-crimson-rpg/10 px-3 py-1.5 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-crimson-rpg/50 bg-crimson-rpg/10 px-3 py-1.5 text-xs">
                             <span className="font-semibold text-crimson-soft inline-flex items-center gap-1.5">
-                              <Skull className="size-3.5" /> Tumbang — Death Saving Throw
+                              <Skull className="size-3.5" /> Tumbang —{" "}
+                              <GlossaryTerm
+                                term="death_saves"
+                                className="text-crimson-soft"
+                              >
+                                Death Saving Throw
+                              </GlossaryTerm>
                             </span>
                             <div className="flex items-center gap-3">
                               <div className="flex items-center gap-1">
@@ -2857,9 +2799,38 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                         id="atk-weapon"
                         value={attackWeaponName}
                         onChange={(e) => setAttackWeaponName(e.target.value)}
-                        placeholder="cth. Pedang Panjang, Fire Bolt"
+                        placeholder="cth. Pedang Panjang, Gigitan Berbisa, Fire Bolt"
                         className="bg-surface border-border text-sm"
                       />
+                    </div>
+
+                    <div className="space-y-1 rounded-md border border-crimson-rpg/35 bg-crimson-rpg/5 p-2.5">
+                      <Label className="text-xs text-parchment">
+                        Efek Kondisi jika Kena (opsional)
+                      </Label>
+                      <FantasySelect
+                        size="sm"
+                        value={attackOnHitCondition}
+                        onValueChange={(val) =>
+                          setAttackOnHitCondition(
+                            val as AttackConditionOption | "",
+                          )
+                        }
+                        options={[
+                          { value: "", label: "Tidak Ada (Hanya Damage)" },
+                          ...ATTACK_CONDITION_OPTIONS.map((cond) => ({
+                            value: cond,
+                            label: `${cond} — ${getConditionSummary(cond, "id").slice(0, 48)}…`,
+                          })),
+                        ]}
+                      />
+                      {attackOnHitCondition && (
+                        <p className="text-[11px] leading-snug text-crimson-soft">
+                          Jika kena, target otomatis terkena{" "}
+                          <strong>{attackOnHitCondition}</strong> dan layar pemain akan langsung menampilkan pop-up efeknya:{" "}
+                          {getConditionSummary(attackOnHitCondition, "id")}
+                        </p>
+                      )}
                     </div>
                   </>
                 ) : (

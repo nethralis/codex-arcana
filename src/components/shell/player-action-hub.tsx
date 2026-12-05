@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import {
   ChevronDown,
   ChevronRight,
+  Coins,
   Compass,
   Dices,
   ExternalLink,
@@ -36,6 +37,8 @@ import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { usePlayerHubStore } from "@/stores/player-hub-store";
+import { useSkillCheckPermissionStore } from "@/stores/skill-check-permission-store";
+import { GlossaryTerm } from "@/components/ui/glossary-term";
 import {
   VillageShopModal,
   type ShopBuyerCharacter,
@@ -173,6 +176,14 @@ export function PlayerActionHub({
       ),
     [effectiveSkillChecks, currentUserId],
   );
+
+  // Keep DM skill-check permission store in sync across all routes (Character Sheet & HUD)
+  const setPendingForCampaign = useSkillCheckPermissionStore(
+    (s) => s.setPendingForCampaign,
+  );
+  useEffect(() => {
+    setPendingForCampaign(campaignId, pendingForMe.length);
+  }, [campaignId, pendingForMe.length, setPendingForCampaign]);
 
   // Determine which pending Skill Check should show in the Center-Screen Pop-up:
   // Either an explicitly clicked check from the Hub, OR the newest undismissed pending check!
@@ -927,19 +938,107 @@ export function PlayerActionHub({
                             <p className="truncate font-semibold text-gold-bright">
                               {effectiveCharacter.name}
                             </p>
-                            <div className="flex items-center gap-2 font-mono text-[10px] text-ink-secondary">
+                            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-ink-secondary">
                               <span className="inline-flex items-center gap-0.5 text-parchment">
                                 <Heart className="size-2.5 text-crimson-soft" />
                                 {effectiveCharacter.hpCurrent}/
                                 {effectiveCharacter.hpMax}
+                                {effectiveCharacter.hpTemp > 0
+                                  ? ` (+${effectiveCharacter.hpTemp})`
+                                  : ""}
                               </span>
-                              <span className="inline-flex items-center gap-0.5 text-gold">
+                              <GlossaryTerm
+                                term="ac"
+                                className="inline-flex items-center gap-0.5 text-gold"
+                              >
                                 <Shield className="size-2.5" /> AC{" "}
                                 {effectiveCharacter.armorClass}
-                              </span>
+                              </GlossaryTerm>
                             </div>
                           </div>
                         </div>
+
+                        {/* Coins + Remaining Hit Dice */}
+                        <div className="grid grid-cols-2 gap-1.5 text-[10px] font-mono">
+                          <div className="flex items-center justify-between rounded border border-border/70 bg-abyss/70 px-2 py-1">
+                            <span className="inline-flex items-center gap-1 text-ink-muted">
+                              <Coins className="size-3 text-gold" /> Koin
+                            </span>
+                            <span className="text-gold-bright font-semibold">
+                              {effectiveCharacter.gp}g {effectiveCharacter.sp}s{" "}
+                              {effectiveCharacter.cp}c
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between rounded border border-border/70 bg-abyss/70 px-2 py-1">
+                            <GlossaryTerm term="hit_dice" className="text-ink-muted">
+                              Hit Dice
+                            </GlossaryTerm>
+                            <span className="text-parchment font-semibold">
+                              {Math.max(
+                                0,
+                                effectiveCharacter.level -
+                                  (effectiveCharacter.hitDiceUsed ?? 0),
+                              )}
+                              /{effectiveCharacter.level} d
+                              {effectiveCharacter.hitDie ?? 8}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Remaining Spell Slots (when character has spell slots) */}
+                        {Object.keys(effectiveCharacter.spellSlots ?? {}).length > 0 && (
+                          <div className="rounded border border-gold/25 bg-abyss/70 px-2.5 py-1.5 space-y-1">
+                            <div className="flex items-center justify-between text-[10px]">
+                              <GlossaryTerm
+                                term="spell_slot"
+                                className="font-semibold text-gold-bright"
+                              >
+                                Sisa Spell Slot
+                              </GlossaryTerm>
+                              <Sparkles className="size-3 text-gold" />
+                            </div>
+                            <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
+                              {Object.entries(effectiveCharacter.spellSlots)
+                                .sort(([a], [b]) => Number(a) - Number(b))
+                                .map(([lvl, slot]) => {
+                                  const rem = Math.max(0, slot.max - slot.used);
+                                  return (
+                                    <span
+                                      key={lvl}
+                                      className={cn(
+                                        "rounded border px-1.5 py-0.5",
+                                        rem > 0
+                                          ? "border-gold/40 bg-gold/10 text-gold-bright"
+                                          : "border-border bg-obsidian text-ink-muted line-through",
+                                      )}
+                                    >
+                                      Lv{lvl}: {rem}/{slot.max}
+                                    </span>
+                                  );
+                                })}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Active Conditions (with BG3 GlossaryTerm) */}
+                        {(effectiveCharacter.activeConditions ?? []).length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1 rounded border border-crimson-rpg/40 bg-crimson-rpg/10 px-2 py-1.5">
+                            <span className="text-[10px] font-semibold text-crimson-soft mr-0.5">
+                              Kondisi:
+                            </span>
+                            {effectiveCharacter.activeConditions.map((cond) => (
+                              <GlossaryTerm
+                                key={cond}
+                                term={cond}
+                                className="no-underline"
+                              >
+                                <Badge className="border border-crimson-soft bg-crimson-rpg/25 px-1.5 py-0 text-[10px] font-semibold text-parchment">
+                                  {cond}
+                                </Badge>
+                              </GlossaryTerm>
+                            ))}
+                          </div>
+                        )}
 
                         {effectiveCharacter.companion && (
                           <div className="flex items-center gap-1.5 rounded border border-emerald-rpg/45 bg-emerald-950/35 px-2.5 py-1.5 text-[11px] text-emerald-200">

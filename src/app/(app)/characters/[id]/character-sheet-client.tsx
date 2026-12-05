@@ -11,7 +11,9 @@ import {
   Eye,
   Heart,
   Loader2,
+  Lock,
   Moon,
+  PawPrint,
   Pencil,
   Printer,
   Shield,
@@ -65,6 +67,7 @@ import {
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { useUiStore } from "@/stores/ui-store";
+import { useSkillCheckPermissionStore } from "@/stores/skill-check-permission-store";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -72,7 +75,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ActionTooltip, InfoTip } from "@/components/ui/help-tooltip";
+import { ActionTooltip } from "@/components/ui/help-tooltip";
+import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { downloadCharacterCardPng } from "@/components/characters/character-card-exporter";
@@ -106,6 +110,12 @@ export function CharacterSheetClient({
 }) {
   const router = useRouter();
   const openDiceDrawer = useUiStore((s) => s.openDiceDrawer);
+  const pendingSkillCheckCount = useSkillCheckPermissionStore(
+    (s) => s.pendingCountForMe,
+  );
+  const syncedSkillCampaignId = useSkillCheckPermissionStore(
+    (s) => s.syncedCampaignId,
+  );
   const [isPending, startTransition] = useTransition();
 
   const {
@@ -385,7 +395,31 @@ export function CharacterSheetClient({
     return [...equippedWeapons, unarmed];
   }, [liveInventory, liveAbilities, character.level, character.class_slug]);
 
-  function rollCheck(mod: number) {
+  // Lock Skill/Ability checks in active campaign sessions until DM grants permission!
+  // Attacks & Spells stay freely usable during Combat; DMs and non-campaign characters stay unlocked.
+  const isSkillCheckLocked =
+    Boolean(character.campaign_id) &&
+    !isCampaignDm &&
+    !(
+      syncedSkillCampaignId === character.campaign_id &&
+      pendingSkillCheckCount > 0
+    );
+
+  const companionFeature = useMemo(
+    () =>
+      features.find((f) =>
+        /(companion|familiar|animal|beast|pendamping|hewan|steel defender|homunculus|drake|steed|mount)/i.test(
+          f.name,
+        ),
+      ) ?? null,
+    [features],
+  );
+
+  function rollCheck(mod: number, bypassSkillLock = false) {
+    if (!bypassSkillLock && isSkillCheckLocked) {
+      toast.info("Menunggu izin Cek Skill dari DM terlebih dahulu.");
+      return;
+    }
     openDiceDrawer(mod >= 0 ? `1d20+${mod}` : `1d20${mod}`);
   }
 
@@ -885,58 +919,54 @@ export function CharacterSheetClient({
             </div>
           </div>
 
-          {/* Core Stat Badges (2×2 on mobile so nothing overlaps, 4 cols on sm+) */}
+          {/* Core Stat Badges (BG3-style dotted underline tooltips — zero `?` clutter!) */}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
             <div className="rounded border border-gold/40 bg-abyss px-3 py-2 text-center">
-              <div className="flex items-center justify-center gap-1">
-                <p className="text-[10px] uppercase text-ink-muted">AC</p>
-                <InfoTip
-                  title="AC (Armor Class)"
-                  content="Pertahanan karaktermu. Serangan musuh harus menyamai atau melampaui angka AC ini agar kena."
-                />
-              </div>
+              <p className="text-[10px] uppercase text-ink-muted">
+                <GlossaryTerm term="ac">AC</GlossaryTerm>
+              </p>
               <p className="font-mono text-xl font-bold text-gold-bright inline-flex items-center gap-1">
                 <Shield className="size-4 text-gold" /> {liveArmorClass}
               </p>
             </div>
 
-            <ActionTooltip
-              title="Lempar Inisiatif"
-              content="Klik untuk melempar 1d20 + bonus Inisiatif demi menentukan urutan giliranmu saat pertarungan dimulai."
-            >
+            <div className="rounded border border-border bg-abyss px-3 py-2 text-center">
+              <p className="text-[10px] uppercase text-ink-muted">
+                <GlossaryTerm term="initiative">Inisiatif</GlossaryTerm>
+              </p>
               <button
                 type="button"
+                disabled={isSkillCheckLocked}
                 onClick={() => rollCheck(initMod)}
-                className="rounded border border-border bg-abyss px-3 py-2 text-center hover:border-gold"
+                title={
+                  isSkillCheckLocked
+                    ? "Menunggu izin Cek Skill dari DM"
+                    : "Lempar Inisiatif (1d20 + DEX)"
+                }
+                className={cn(
+                  "font-mono text-xl font-bold transition-colors",
+                  isSkillCheckLocked
+                    ? "text-ink-muted cursor-not-allowed"
+                    : "text-parchment hover:text-gold-bright",
+                )}
               >
-                <p className="text-[10px] uppercase text-ink-muted">Inisiatif</p>
-                <p className="font-mono text-xl font-bold text-parchment">
-                  {formatModifier(initMod)}
-                </p>
+                {formatModifier(initMod)}
               </button>
-            </ActionTooltip>
+            </div>
 
             <div className="rounded border border-border bg-abyss px-3 py-2 text-center">
-              <div className="flex items-center justify-center gap-1">
-                <p className="text-[10px] uppercase text-ink-muted">Kecepatan</p>
-                <InfoTip
-                  title="Kecepatan Gerak (Speed)"
-                  content="Jarak maksimal karaktermu bisa berjalan dalam 1 giliran tempur (30 kaki = 6 kotak peta)."
-                />
-              </div>
+              <p className="text-[10px] uppercase text-ink-muted">
+                <GlossaryTerm term="speed">Kecepatan</GlossaryTerm>
+              </p>
               <p className="font-mono text-xl font-bold text-parchment">
                 {character.speed} ft
               </p>
             </div>
 
             <div className="rounded border border-border bg-abyss px-3 py-2 text-center">
-              <div className="flex items-center justify-center gap-1">
-                <p className="text-[10px] uppercase text-ink-muted">Profisiensi</p>
-                <InfoTip
-                  title="Bonus Profisiensi (PB)"
-                  content="Bonus keahlian berdasarkan level karakter yang otomatis ditambahkan ke serangan, skill, dan mantra yang dikuasai."
-                />
-              </div>
+              <p className="text-[10px] uppercase text-ink-muted">
+                <GlossaryTerm term="proficiency">Profisiensi</GlossaryTerm>
+              </p>
               <p className="font-mono text-xl font-bold text-gold">
                 {formatModifier(profBonus)}
               </p>
@@ -949,7 +979,8 @@ export function CharacterSheetClient({
           <div className="space-y-2 lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 font-semibold text-parchment">
-                <Heart className="size-4 text-emerald-soft" /> Hit Points:{" "}
+                <Heart className="size-4 text-emerald-soft" />{" "}
+                <GlossaryTerm term="hp">Hit Points</GlossaryTerm>:{" "}
                 <span className="font-mono text-base">
                   {liveHpCurrent} / {liveHpMax}
                 </span>
@@ -1023,11 +1054,12 @@ export function CharacterSheetClient({
             )}
           </div>
 
-          {/* Death Saving Throws & Conditions */}
+          {/* Death Saving Throws & Conditions (BG3 dotted-underline tooltips) */}
           <div className="space-y-2.5 lg:col-span-5">
             <div className="flex items-center justify-between rounded border border-border bg-abyss/70 px-3 py-2 text-xs">
               <span className="inline-flex items-center gap-1.5 font-medium text-ink-secondary">
-                <Skull className="size-3.5 text-crimson-soft" /> Death Saves
+                <Skull className="size-3.5 text-crimson-soft" />
+                <GlossaryTerm term="death_saves">Death Saves</GlossaryTerm>
               </span>
               <div className="flex items-center gap-3">
                 <div className="flex items-center gap-1">
@@ -1081,20 +1113,29 @@ export function CharacterSheetClient({
               {DND_CONDITIONS.slice(0, 10).map((cond) => {
                 const active = liveConditions.includes(cond);
                 return (
-                  <button
+                  <div
                     key={cond}
-                    type="button"
-                    disabled={!isOwner}
-                    onClick={() => toggleCondition(cond)}
                     className={cn(
-                      "rounded border px-2 py-0.5 text-[10px] transition-colors",
+                      "inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] transition-colors",
                       active
                         ? "border-crimson-soft bg-crimson-rpg/25 text-parchment font-semibold"
                         : "border-border bg-obsidian text-ink-muted hover:text-ink-secondary",
                     )}
                   >
-                    {cond}
-                  </button>
+                    <GlossaryTerm term={cond.toLowerCase()} className="text-[10px]">
+                      {cond}
+                    </GlossaryTerm>
+                    {isOwner && (
+                      <button
+                        type="button"
+                        onClick={() => toggleCondition(cond)}
+                        aria-label={`${active ? "Hapus" : "Aktifkan"} kondisi ${cond}`}
+                        className="ml-0.5 text-[9px] text-gold hover:text-gold-bright"
+                      >
+                        {active ? "×" : "+"}
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -1102,252 +1143,323 @@ export function CharacterSheetClient({
         </div>
       </section>
 
-      {/* Main Sheet Grid: Left Column (Abilities, Saves, Skills) + Right Column (Tabs) */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left Column: Abilities, Saving Throws, Skills (4 cols) */}
-        <div className="space-y-5 lg:col-span-4">
-          {/* 6 Ability Scores */}
-          <section className="panel-stone rounded-md p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-parchment">
-                Ability Scores
-              </h2>
-              {isOwner && (
-                <button
-                  type="button"
-                  onClick={() => setEditAbilitiesOpen(true)}
-                  className="text-xs text-gold hover:underline"
-                >
-                  Edit
-                </button>
-              )}
-            </div>
+      {/* Progressive Disclosure: 4 Compact Character Sheet Tabs */}
+      <Tabs defaultValue="stats" className="panel-stone rounded-md p-3.5 sm:p-5">
+        <TabsList className="mb-4 flex h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto no-scrollbar bg-abyss border border-border p-1">
+          <TabsTrigger value="stats" className="shrink-0 text-xs">
+            Ringkasan &amp; Stats
+          </TabsTrigger>
+          <TabsTrigger value="actions" className="shrink-0 text-xs">
+            Aksi &amp; Spell ({computedAttacks.length + spells.length})
+          </TabsTrigger>
+          <TabsTrigger value="inventory" className="shrink-0 text-xs">
+            Inventory &amp; Companion ({liveInventory.length})
+          </TabsTrigger>
+          <TabsTrigger value="features" className="shrink-0 text-xs">
+            Fitur &amp; Catatan
+          </TabsTrigger>
+        </TabsList>
 
-            <div className="grid grid-cols-3 gap-2">
-              {ABILITIES.map((ab) => {
-                const score = liveAbilities[ab];
-                const mod = abilityModifier(score);
-                return (
-                  <button
-                    key={ab}
-                    type="button"
-                    onClick={() => rollCheck(mod)}
-                    title={`Roll ${ABILITY_NAMES[ab]} check`}
-                    className="rounded border border-border bg-abyss/80 p-2.5 text-center transition-colors hover:border-gold"
-                  >
-                    <p className="text-[10px] font-semibold uppercase text-ink-muted">
-                      {ab}
-                    </p>
-                    <p className="font-display text-xl font-bold text-gold-bright">
-                      {formatModifier(mod)}
-                    </p>
-                    <p className="font-mono text-xs text-ink-secondary">{score}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Saving Throws */}
-          <section className="panel-stone rounded-md p-4 space-y-2.5">
-            <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-parchment">
-              Saving Throws
-            </h2>
-            <div className="grid grid-cols-2 gap-1.5">
-              {ABILITIES.map((ab) => {
-                const isProf = normalizedSavingThrowProfs.has(ab);
-                const mod = savingThrowModifier(
-                  liveAbilities[ab],
-                  character.level,
-                  isProf,
-                );
-                return (
-                  <button
-                    key={ab}
-                    type="button"
-                    onClick={() => rollCheck(mod)}
-                    className={cn(
-                      "flex items-center justify-between rounded border px-2.5 py-1.5 text-xs transition-colors hover:border-gold",
-                      isProf
-                        ? "border-gold/40 bg-obsidian text-parchment"
-                        : "border-border bg-abyss/50 text-ink-secondary",
-                    )}
-                  >
-                    <span className="uppercase">{ab}</span>
-                    <span className="font-mono font-semibold text-gold-bright">
-                      {formatModifier(mod)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Skills + Passive Perception */}
-          <section className="panel-stone rounded-md p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-parchment">
-                Skills
-              </h2>
-              <span className="inline-flex items-center gap-1 font-mono text-xs text-gold">
-                <Eye className="size-3.5" /> Passive {passPerc}
+        {/* TAB 1: RINGKASAN & STATS (Abilities, Saving Throws, Skills) */}
+        <TabsContent value="stats" className="space-y-5">
+          {isSkillCheckLocked && (
+            <div className="flex items-center gap-2 rounded-md border border-gold/30 bg-gold/5 px-3 py-2 text-xs text-ink-secondary">
+              <Lock className="size-3.5 shrink-0 text-gold" />
+              <span>
+                Tombol lempar <strong className="text-parchment">Cek Skill &amp; Atribut</strong> terkunci — <strong className="text-gold-bright">Menunggu izin Cek Skill dari DM</strong>. (Serangan &amp; Spell tetap bebas dipakai di tab Aksi &amp; Spell.)
               </span>
             </div>
+          )}
 
-            <ul className="space-y-1">
-              {ruleset.skills.map((sk) => {
-                const prof = (skillMap.get(sk.key) ??
-                  "none") as SkillProficiencyLevel;
-                const mod = skillModifier(
-                  liveAbilities[sk.ability],
-                  character.level,
-                  prof,
-                );
-                return (
-                  <li
-                    key={sk.key}
-                    className="flex items-center justify-between rounded border border-border/60 bg-abyss/50 px-2.5 py-1 text-xs"
-                  >
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={!isOwner}
-                        onClick={() => cycleSkillProficiency(sk.key)}
-                        title="Cycle proficiency (None → Proficient → Expertise)"
-                        className={cn(
-                          "size-3 rounded-full border",
-                          prof === "expertise"
-                            ? "border-gold bg-gold"
-                            : prof === "proficient"
-                              ? "border-emerald-soft bg-emerald-soft"
-                              : "border-border bg-surface",
-                        )}
-                      />
-                      <span className="text-parchment">{sk.name}</span>
-                      <span className="font-mono text-[10px] uppercase text-ink-muted">
-                        {sk.ability}
-                      </span>
-                    </div>
-
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* Left: Ability Scores + Saving Throws */}
+            <div className="space-y-5 lg:col-span-5">
+              {/* 6 Ability Scores */}
+              <section className="rounded-md border border-border bg-abyss/50 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-parchment">
+                    Ability Scores
+                  </h2>
+                  {isOwner && (
                     <button
                       type="button"
-                      onClick={() => rollCheck(mod)}
-                      className="font-mono font-semibold text-gold-bright hover:underline"
+                      onClick={() => setEditAbilitiesOpen(true)}
+                      className="text-xs text-gold hover:underline"
                     >
-                      {formatModifier(mod)}
+                      Edit
                     </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        </div>
+                  )}
+                </div>
 
-        {/* Right Column: Tabbed Combat / Inventory / Spells / Features (8 cols) */}
-        <div className="lg:col-span-8 min-w-0">
-          <Tabs defaultValue="attacks" className="panel-stone rounded-md p-3.5 sm:p-5">
-            <TabsList className="mb-4 flex h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto no-scrollbar bg-abyss border border-border p-1">
-              <TabsTrigger value="attacks" className="shrink-0 text-xs">
-                Serangan
-              </TabsTrigger>
-              <TabsTrigger value="inventory" className="shrink-0 text-xs">
-                Inventaris ({inventory.length})
-              </TabsTrigger>
-              <TabsTrigger value="spells" className="shrink-0 text-xs">
-                Mantra ({spells.length})
-              </TabsTrigger>
-              <TabsTrigger value="features" className="shrink-0 text-xs">
-                Fitur &amp; Catatan
-              </TabsTrigger>
-            </TabsList>
+                <div className="grid grid-cols-3 gap-2">
+                  {ABILITIES.map((ab) => {
+                    const score = liveAbilities[ab];
+                    const mod = abilityModifier(score);
+                    return (
+                      <ActionTooltip
+                        key={ab}
+                        content={
+                          isSkillCheckLocked
+                            ? "Menunggu izin Cek Skill dari DM"
+                            : `Lempar cek ${ABILITY_NAMES[ab]} (1d20 ${formatModifier(mod)})`
+                        }
+                      >
+                        <button
+                          type="button"
+                          disabled={isSkillCheckLocked}
+                          onClick={() => rollCheck(mod)}
+                          className={cn(
+                            "rounded border border-border bg-abyss/80 p-2.5 text-center transition-colors",
+                            isSkillCheckLocked
+                              ? "opacity-75 cursor-not-allowed"
+                              : "hover:border-gold",
+                          )}
+                        >
+                          <p className="text-[10px] font-semibold uppercase text-ink-muted flex items-center justify-center gap-0.5">
+                            {ab}
+                            {isSkillCheckLocked && <Lock className="size-2.5 text-gold/70" />}
+                          </p>
+                          <p className="font-display text-xl font-bold text-gold-bright">
+                            {formatModifier(mod)}
+                          </p>
+                          <p className="font-mono text-xs text-ink-secondary">{score}</p>
+                        </button>
+                      </ActionTooltip>
+                    );
+                  })}
+                </div>
+              </section>
 
-            {/* COMBAT & ATTACKS TAB */}
-            <TabsContent value="attacks" className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="font-display text-base font-semibold text-parchment flex items-center gap-2">
-                  <Swords className="size-4 text-gold" /> Equipped Weapon Attacks
+              {/* Saving Throws */}
+              <section className="rounded-md border border-border bg-abyss/50 p-4 space-y-2.5">
+                <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-parchment">
+                  <GlossaryTerm term="saving_throw">Saving Throws</GlossaryTerm>
                 </h2>
-                <span className="text-xs text-ink-muted">
-                  Equip weapons in the Inventory tab to populate attacks
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ABILITIES.map((ab) => {
+                    const isProf = normalizedSavingThrowProfs.has(ab);
+                    const mod = savingThrowModifier(
+                      liveAbilities[ab],
+                      character.level,
+                      isProf,
+                    );
+                    return (
+                      <ActionTooltip
+                        key={ab}
+                        content={
+                          isSkillCheckLocked
+                            ? "Menunggu izin Cek Skill dari DM"
+                            : `Lempar ${ABILITY_NAMES[ab]} Saving Throw`
+                        }
+                      >
+                        <button
+                          type="button"
+                          disabled={isSkillCheckLocked}
+                          onClick={() => rollCheck(mod)}
+                          className={cn(
+                            "flex items-center justify-between rounded border px-2.5 py-1.5 text-xs transition-colors",
+                            isProf
+                              ? "border-gold/40 bg-obsidian text-parchment"
+                              : "border-border bg-abyss/50 text-ink-secondary",
+                            isSkillCheckLocked
+                              ? "opacity-75 cursor-not-allowed"
+                              : "hover:border-gold",
+                          )}
+                        >
+                          <span className="uppercase">{ab}</span>
+                          <span className="font-mono font-semibold text-gold-bright inline-flex items-center gap-1">
+                            {isSkillCheckLocked && <Lock className="size-2.5 text-ink-muted" />}
+                            {formatModifier(mod)}
+                          </span>
+                        </button>
+                      </ActionTooltip>
+                    );
+                  })}
+                </div>
+              </section>
+            </div>
+
+            {/* Right: Skills + Passive Perception */}
+            <section className="rounded-md border border-border bg-abyss/50 p-4 space-y-3 lg:col-span-7">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-parchment">
+                  Skills
+                </h2>
+                <span className="inline-flex items-center gap-1 font-mono text-xs text-gold">
+                  <Eye className="size-3.5" />{" "}
+                  <GlossaryTerm term="passive_perception">
+                    Passive {passPerc}
+                  </GlossaryTerm>
                 </span>
               </div>
 
-              <div className="space-y-2.5">
-                {computedAttacks.map((atk) => (
-                  <div
-                    key={atk.name}
-                    className="flex flex-col gap-2 rounded-md border border-border bg-abyss/70 p-3.5 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-parchment">
-                        {atk.name}
-                      </p>
-                      <p className="text-xs text-ink-muted uppercase">
-                        {atk.abilityUsed} · {atk.damageType}
-                      </p>
-                    </div>
+              <ul className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                {ruleset.skills.map((sk) => {
+                  const prof = (skillMap.get(sk.key) ??
+                    "none") as SkillProficiencyLevel;
+                  const mod = skillModifier(
+                    liveAbilities[sk.ability],
+                    character.level,
+                    prof,
+                  );
+                  return (
+                    <li
+                      key={sk.key}
+                      className="flex items-center justify-between rounded border border-border/60 bg-abyss/60 px-2.5 py-1.5 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <button
+                          type="button"
+                          disabled={!isOwner}
+                          onClick={() => cycleSkillProficiency(sk.key)}
+                          title="Cycle proficiency (None → Proficient → Expertise)"
+                          className={cn(
+                            "size-3 shrink-0 rounded-full border",
+                            prof === "expertise"
+                              ? "border-gold bg-gold"
+                              : prof === "proficient"
+                                ? "border-emerald-soft bg-emerald-soft"
+                                : "border-border bg-surface",
+                          )}
+                        />
+                        <span className="truncate text-parchment">{sk.name}</span>
+                        <span className="font-mono text-[10px] uppercase text-ink-muted shrink-0">
+                          {sk.ability}
+                        </span>
+                      </div>
 
-                    <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
-                        size="xs"
-                        onClick={() => openDiceDrawer(atk.attackRollNotation)}
-                        className="bg-gold text-abyss font-mono font-semibold hover:bg-gold-bright"
+                      <ActionTooltip
+                        content={
+                          isSkillCheckLocked
+                            ? "Menunggu izin Cek Skill dari DM"
+                            : `Lempar ${sk.name} (1d20 ${formatModifier(mod)})`
+                        }
                       >
-                        <Dices className="size-3.5" /> Hit {atk.toHitFormatted}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() => openDiceDrawer(atk.damageNotation)}
-                        className="border-border bg-surface font-mono text-parchment"
-                      >
-                        Dmg {atk.damageNotation}
-                      </Button>
-                    </div>
+                        <button
+                          type="button"
+                          disabled={isSkillCheckLocked}
+                          onClick={() => rollCheck(mod)}
+                          className={cn(
+                            "font-mono font-semibold inline-flex items-center gap-1 shrink-0",
+                            isSkillCheckLocked
+                              ? "text-ink-muted cursor-not-allowed"
+                              : "text-gold-bright hover:underline",
+                          )}
+                        >
+                          {isSkillCheckLocked && <Lock className="size-2.5" />}
+                          {formatModifier(mod)}
+                        </button>
+                      </ActionTooltip>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          </div>
+        </TabsContent>
+
+        {/* TAB 2: AKSI & SPELL (Attacks + Spellbook — always usable during Combat!) */}
+        <TabsContent value="actions" className="space-y-6">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-base font-semibold text-parchment flex items-center gap-2">
+                <Swords className="size-4 text-gold" /> Serangan Senjata (Equipped)
+              </h2>
+              <span className="text-xs text-ink-muted">
+                Equip senjata di tab Inventory untuk menambah opsi serangan
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              {computedAttacks.map((atk) => (
+                <div
+                  key={atk.name}
+                  className="flex flex-col gap-2 rounded-md border border-border bg-abyss/70 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div>
+                    <p className="text-sm font-semibold text-parchment">
+                      {atk.name}
+                    </p>
+                    <p className="text-xs text-ink-muted uppercase">
+                      {atk.abilityUsed} · {atk.damageType}
+                    </p>
                   </div>
-                ))}
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="xs"
+                      onClick={() => openDiceDrawer(atk.attackRollNotation)}
+                      className="bg-gold text-abyss font-mono font-semibold hover:bg-gold-bright"
+                    >
+                      <Dices className="size-3.5" /> Hit {atk.toHitFormatted}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => openDiceDrawer(atk.damageNotation)}
+                      className="border-border bg-surface font-mono text-parchment"
+                    >
+                      Dmg {atk.damageNotation}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="border-t border-border pt-5">
+            <SpellbookTab
+              character={character}
+              isOwner={isOwner}
+              abilities={liveAbilities}
+              characterSpells={spells}
+              compendiumSpells={sheet.compendiumSpells}
+            />
+          </div>
+        </TabsContent>
+
+        {/* TAB 3: INVENTORY & COMPANION */}
+        <TabsContent value="inventory" className="space-y-4">
+          {companionFeature && (
+            <div className="flex items-start gap-3 rounded-md border border-emerald-rpg/45 bg-emerald-rpg/10 p-3.5">
+              <PawPrint className="mt-0.5 size-5 shrink-0 text-emerald-soft" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="font-display text-sm font-semibold text-emerald-soft">
+                  Companion Aktif: {companionFeature.name}
+                </p>
+                {companionFeature.description && (
+                  <p className="text-xs text-ink-secondary leading-relaxed">
+                    {companionFeature.description}
+                  </p>
+                )}
               </div>
-            </TabsContent>
+            </div>
+          )}
 
-            {/* INVENTORY & EQUIPMENT TAB */}
-            <TabsContent value="inventory">
-              <InventoryTab
-                character={character}
-                isOwner={isOwner}
-                strengthScore={liveAbilities.str}
-                inventory={liveInventory}
-                compendiumItems={sheet.compendiumItems}
-                onInventoryChange={(nextItems) =>
-                  setInvOverride({ propSig: invPropSig, items: nextItems })
-                }
-              />
-            </TabsContent>
+          <InventoryTab
+            character={character}
+            isOwner={isOwner}
+            strengthScore={liveAbilities.str}
+            inventory={liveInventory}
+            compendiumItems={sheet.compendiumItems}
+            onInventoryChange={(nextItems) =>
+              setInvOverride({ propSig: invPropSig, items: nextItems })
+            }
+          />
+        </TabsContent>
 
-            {/* SPELLBOOK & SLOTS TAB */}
-            <TabsContent value="spells">
-              <SpellbookTab
-                character={character}
-                isOwner={isOwner}
-                abilities={liveAbilities}
-                characterSpells={spells}
-                compendiumSpells={sheet.compendiumSpells}
-              />
-            </TabsContent>
-
-            {/* FEATURES & NOTES TAB */}
-            <TabsContent value="features">
-              <FeaturesNotesTab
-                character={character}
-                isOwner={isOwner}
-                features={features}
-                initialPrivateNotes={sheet.privateNotes}
-              />
-            </TabsContent>
-          </Tabs>
-        </div>
-      </div>
+        {/* TAB 4: FITUR & CATATAN */}
+        <TabsContent value="features">
+          <FeaturesNotesTab
+            character={character}
+            isOwner={isOwner}
+            features={features}
+            initialPrivateNotes={sheet.privateNotes}
+          />
+        </TabsContent>
+      </Tabs>
 
       {/* Edit Level / XP / Hit Dice Dialog */}
       <Dialog open={editLevelOpen} onOpenChange={setEditLevelOpen}>

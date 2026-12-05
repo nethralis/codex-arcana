@@ -89,10 +89,15 @@ export function getClassStarterPackItems(
 
   const items: StarterPackItem[] = [...UNIVERSAL_ADVENTURER_ESSENTIALS];
 
-  const usesBow =
-    BOW_USER_CLASSES.has(slug) ||
-    selectedSlugs.has("shortbow") ||
-    selectedSlugs.has("longbow");
+  const selectedList = Array.from(selectedSlugs);
+  const hasBowSelected = selectedList.some(
+    (s) => (s.includes("bow") && !s.includes("crossbow")) || s === "shortbow" || s === "longbow",
+  );
+  const hasCrossbowSelected = selectedList.some(
+    (s) => s.includes("crossbow") || s === "light-crossbow" || s === "heavy-crossbow",
+  );
+
+  const usesBow = BOW_USER_CLASSES.has(slug) || hasBowSelected;
 
   if (usesBow) {
     items.push({
@@ -107,7 +112,7 @@ export function getClassStarterPackItems(
     });
   }
 
-  if (selectedSlugs.has("light-crossbow")) {
+  if (hasCrossbowSelected) {
     items.push({
       key: "crossbow-bolts",
       name: "Crossbow Bolts",
@@ -116,7 +121,7 @@ export function getClassStarterPackItems(
       weight: 0.075,
       properties: ["Ammunition"],
       description:
-        "20 baut panah besi untuk Light Crossbow. Setelah pertarungan selesai, setengah baut yang ditembakkan dapat diambil lagi.",
+        "20 baut panah besi untuk Light Crossbow atau Heavy Crossbow. Setelah pertarungan selesai, setengah baut yang ditembakkan dapat diambil lagi.",
     });
   }
 

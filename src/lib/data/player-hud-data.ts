@@ -22,6 +22,10 @@ export interface PlayerCharacterHudSnapshot {
   hpMax: number;
   hpTemp: number;
   armorClass: number;
+  hitDie: number;
+  hitDiceUsed: number;
+  spellSlots: Record<string, { max: number; used: number }>;
+  activeConditions: string[];
   pp: number;
   gp: number;
   sp: number;
@@ -82,7 +86,7 @@ export async function getPlayerCharacterHudSnapshot(
     supabase
       .from("characters")
       .select(
-        "id, name, level, class_name, class_slug, species_name, species_slug, portrait_path, appearance_config, hit_points_current, hit_points_max, hit_points_temp, armor_class, pp, gp, sp, cp",
+        "id, name, level, class_name, class_slug, species_name, species_slug, portrait_path, appearance_config, hit_points_current, hit_points_max, hit_points_temp, armor_class, hit_die, hit_dice_used, spell_slots, active_conditions, pp, gp, sp, cp",
       )
       .eq("id", charId)
       .eq("owner_id", userId)
@@ -106,6 +110,26 @@ export async function getPlayerCharacterHudSnapshot(
     COMPANION_REGEX.test(f.name),
   );
 
+  const normalizedSlots: Record<string, { max: number; used: number }> = {};
+  if (
+    c.spell_slots &&
+    typeof c.spell_slots === "object" &&
+    !Array.isArray(c.spell_slots)
+  ) {
+    for (const [lvl, entry] of Object.entries(
+      c.spell_slots as Record<string, unknown>,
+    )) {
+      if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+        const rec = entry as { max?: unknown; used?: unknown };
+        const max = typeof rec.max === "number" ? rec.max : 0;
+        const used = typeof rec.used === "number" ? rec.used : 0;
+        if (max > 0) {
+          normalizedSlots[lvl] = { max, used };
+        }
+      }
+    }
+  }
+
   return {
     id: c.id,
     name: c.name,
@@ -120,6 +144,12 @@ export async function getPlayerCharacterHudSnapshot(
     hpMax: c.hit_points_max,
     hpTemp: c.hit_points_temp,
     armorClass: c.armor_class,
+    hitDie: c.hit_die,
+    hitDiceUsed: c.hit_dice_used,
+    spellSlots: normalizedSlots,
+    activeConditions: Array.isArray(c.active_conditions)
+      ? c.active_conditions
+      : [],
     pp: c.pp,
     gp: c.gp,
     sp: c.sp,

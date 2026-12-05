@@ -591,3 +591,53 @@ export function getFilteredAttackTargets<T extends TargetableCombatant>(
 
   return { targets, defaultTarget };
 }
+
+/** Curated combat conditions that DM can optionally attach when a monster attack hits. */
+export const ATTACK_CONDITION_OPTIONS = [
+  "Poisoned",
+  "Prone",
+  "Frightened",
+  "Restrained",
+  "Stunned",
+  "Blinded",
+] as const;
+
+export type AttackConditionOption = (typeof ATTACK_CONDITION_OPTIONS)[number];
+
+export function isAttackConditionOption(
+  value: string,
+): value is AttackConditionOption {
+  return (ATTACK_CONDITION_OPTIONS as readonly string[]).includes(value);
+}
+
+/**
+ * Hybrid smart default for the DM "Efek jika kena" dropdown when a monster attacks.
+ * Always optional & editable by the DM before rolling.
+ */
+export function suggestMonsterAttackCondition(
+  attackerName: string,
+  monsterSlug?: string | null,
+): AttackConditionOption | "" {
+  const haystack = `${attackerName} ${monsterSlug ?? ""}`.toLowerCase();
+
+  if (
+    /(spider|snake|viper|scorpion|cobra|adder|wyvern|venom|poison|ghoul|ghast|ettercap|centipede|imp|quasit|mummy)/.test(
+      haystack,
+    )
+  ) {
+    return "Poisoned";
+  }
+  if (/(web|vine|shambling|entangle|mimic|otyugh|roper|kraken|octopus|toad|constrictor)/.test(haystack)) {
+    return "Restrained";
+  }
+  if (/(wolf|worg|boar|lion|tiger|panther|mastiff|elk|goat|giant_frog|warhorse|bull)/.test(haystack)) {
+    return "Prone";
+  }
+  if (/(dragon|wraith|specter|banshee|ghost|lich|mummy_lord|vampire|pit_fiend)/.test(haystack)) {
+    return "Frightened";
+  }
+  if (/(mind_flayer|illithid|cockatrice|medusa|basilisk|carrion|harpy)/.test(haystack)) {
+    return "Stunned";
+  }
+  return "";
+}

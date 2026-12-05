@@ -35,6 +35,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { FantasySelect } from "@/components/ui/fantasy-select";
+import { GlossaryTerm } from "@/components/ui/glossary-term";
 import {
   Dialog,
   DialogContent,
@@ -64,7 +65,20 @@ export function SpellbookTab({
   const [learnOpen, setLearnOpen] = useState(false);
   const [learnSearch, setLearnSearch] = useState("");
   const [learnLevel, setLearnLevel] = useState<string>("all");
+  const [showAllHomebrewSpells, setShowAllHomebrewSpells] = useState(false);
   const [detailSpell, setDetailSpell] = useState<SpellRow | null>(null);
+
+  const isNonSpellcaster =
+    character.spellcaster_progression === "none" && !character.spellcasting_ability;
+  const normalizedClassSlug = (character.class_slug ?? "").toLowerCase().trim();
+  const hasClassSpellsInCompendium = useMemo(
+    () =>
+      Boolean(normalizedClassSlug) &&
+      compendiumSpells.some((sp) =>
+        sp.classes.some((c) => c.toLowerCase() === normalizedClassSlug),
+      ),
+    [compendiumSpells, normalizedClassSlug],
+  );
 
   const castingAbility = (character.spellcasting_ability ?? "int") as Ability;
   const castingScore = abilities[castingAbility] ?? 10;
@@ -82,18 +96,32 @@ export function SpellbookTab({
   const filteredCompendium = useMemo(() => {
     const q = learnSearch.trim().toLowerCase();
     return compendiumSpells.filter((sp) => {
+      if (
+        !showAllHomebrewSpells &&
+        hasClassSpellsInCompendium &&
+        !sp.classes.some((c) => c.toLowerCase() === normalizedClassSlug)
+      ) {
+        return false;
+      }
       if (learnLevel !== "all" && sp.level !== Number(learnLevel)) return false;
       if (
         q &&
         !sp.name.toLowerCase().includes(q) &&
         !sp.school.toLowerCase().includes(q) &&
-        !sp.classes.some((c) => c.includes(q))
+        !sp.classes.some((c) => c.toLowerCase().includes(q))
       ) {
         return false;
       }
       return true;
     });
-  }, [compendiumSpells, learnSearch, learnLevel]);
+  }, [
+    compendiumSpells,
+    learnSearch,
+    learnLevel,
+    showAllHomebrewSpells,
+    hasClassSpellsInCompendium,
+    normalizedClassSlug,
+  ]);
 
   function handleSlotClick(slotLevel: string, nextUsed: number) {
     if (!isOwner) return;
@@ -154,6 +182,32 @@ export function SpellbookTab({
 
   return (
     <div className="space-y-5">
+      {/* Non-Spellcaster Notice */}
+      {isNonSpellcaster && (
+        <div className="rounded-md border border-border bg-abyss/75 px-3.5 py-2.5 text-xs text-ink-secondary">
+          <strong className="text-gold-bright">
+            {character.class_name ?? "Class ini"} bukan Class perapal sihir bawaan.
+          </strong>{" "}
+          Kamu belum memiliki <GlossaryTerm term="spell_slot">Spell Slot</GlossaryTerm> secara default — mantra biasanya baru diperoleh lewat Subkelas Lv 3 (mis. Eldritch Knight / Arcane Trickster), fitur Spesies, atau Feat khusus.
+        </div>
+      )}
+
+      {/* Cantrip vs Level 1+ Beginner Guide */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-md border border-gold/25 bg-gold/5 px-3.5 py-2 text-xs text-ink-secondary">
+        <span>
+          <GlossaryTerm term="cantrip" className="font-semibold text-gold-bright">
+            Cantrip (Lv 0)
+          </GlossaryTerm>
+          : gratis &amp; bisa dipakai berkali-kali tanpa batas.
+        </span>
+        <span>
+          <GlossaryTerm term="spell_slot" className="font-semibold text-gold-bright">
+            Spell Lv 1+
+          </GlossaryTerm>
+          : menghabiskan 1 Spell Slot saat dirapal (pulih penuh saat Long Rest).
+        </span>
+      </div>
+
       {/* Spellcasting Header Metrics */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-md border border-border bg-abyss/60 p-3.5 text-center">
@@ -163,13 +217,13 @@ export function SpellbookTab({
           <p className="mt-1 font-display text-lg font-semibold text-parchment">
             {character.spellcasting_ability
               ? ABILITY_NAMES[castingAbility]
-              : "None / Feat"}
+              : "Non-Caster / Feat"}
           </p>
         </div>
 
         <div className="rounded-md border border-border bg-abyss/60 p-3.5 text-center">
           <p className="text-[11px] uppercase tracking-wider text-ink-muted">
-            Spell Save DC
+            <GlossaryTerm term="spell_save_dc">Spell Save DC</GlossaryTerm>
           </p>
           <p className="mt-1 font-mono text-xl font-bold text-gold-bright">
             {saveDc}
@@ -186,7 +240,7 @@ export function SpellbookTab({
           className="rounded-md border border-gold/30 bg-obsidian p-3.5 text-center transition-colors hover:border-gold"
         >
           <p className="text-[11px] uppercase tracking-wider text-ink-muted">
-            Spell Attack Bonus
+            <GlossaryTerm term="spell_attack">Spell Attack Bonus</GlossaryTerm>
           </p>
           <p className="mt-1 inline-flex items-center gap-1.5 font-mono text-xl font-bold text-gold">
             <Dices className="size-4" /> {formatModifier(atkBonus)}
@@ -199,10 +253,10 @@ export function SpellbookTab({
         <div className="rounded-md border border-border bg-abyss/60 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="font-display text-sm font-semibold text-parchment">
-              Spell Slots
+              <GlossaryTerm term="spell_slot">Spell Slots</GlossaryTerm>
             </h3>
             <span className="text-xs text-ink-muted">
-              Click a circle to expend or restore a slot
+              Ketuk lingkaran untuk memakai / memulihkan slot
             </span>
           </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
@@ -436,34 +490,65 @@ export function SpellbookTab({
         <DialogContent className="border-border bg-obsidian text-parchment sm:max-w-xl">
           <DialogHeader>
             <DialogTitle className="font-display text-xl text-parchment">
-              Add Spells from SRD Spellbook
+              Tambah Mantra dari SRD Spellbook
             </DialogTitle>
             <DialogDescription className="text-ink-secondary">
-              Search by name, school, or class and add spells to {character.name}.
+              {hasClassSpellsInCompendium && !showAllHomebrewSpells
+                ? `Menampilkan mantra khusus class ${character.class_name ?? character.class_slug} (Cantrip gratis · Lv 1+ pakai Spell Slot).`
+                : `Menampilkan semua mantra SRD (Mode Homebrew) untuk ${character.name}.`}
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex gap-2">
-            <Input
-              value={learnSearch}
-              onChange={(e) => setLearnSearch(e.target.value)}
-              placeholder="Search Fireball, Evocation, wizard…"
-              className="bg-surface border-border"
-            />
-            <div className="w-36 shrink-0">
-              <FantasySelect
-                aria-label="Filter spell level"
-                value={learnLevel}
-                onValueChange={setLearnLevel}
-                options={[
-                  { value: "all", label: "All Levels" },
-                  ...[0, 1, 2, 3, 4, 5].map((lvl) => ({
-                    value: String(lvl),
-                    label: lvl === 0 ? "Cantrip" : `Level ${lvl}`,
-                  })),
-                ]}
+          <div className="space-y-2.5">
+            <div className="flex gap-2">
+              <Input
+                value={learnSearch}
+                onChange={(e) => setLearnSearch(e.target.value)}
+                placeholder="Cari Fireball, Healing Word, Evocation…"
+                className="bg-surface border-border"
               />
+              <div className="w-36 shrink-0">
+                <FantasySelect
+                  aria-label="Filter level mantra"
+                  value={learnLevel}
+                  onValueChange={setLearnLevel}
+                  options={[
+                    { value: "all", label: "Semua Level" },
+                    ...[0, 1, 2, 3, 4, 5].map((lvl) => ({
+                      value: String(lvl),
+                      label: lvl === 0 ? "Cantrip (Gratis)" : `Level ${lvl} (Slot)`,
+                    })),
+                  ]}
+                />
+              </div>
             </div>
+
+            {hasClassSpellsInCompendium && (
+              <div className="flex items-center justify-between gap-2 rounded border border-border/80 bg-abyss/70 px-3 py-1.5 text-xs">
+                <span className="text-ink-secondary">
+                  Filter Class:{" "}
+                  <strong className="text-gold-bright">
+                    {showAllHomebrewSpells
+                      ? "Semua Class (Homebrew)"
+                      : `Khusus ${character.class_name ?? character.class_slug}`}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAllHomebrewSpells((prev) => !prev)}
+                  className={cn(
+                    "rounded border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                    showAllHomebrewSpells
+                      ? "border-gold bg-gold/20 text-gold-bright"
+                      : "border-border bg-surface text-ink-secondary hover:text-parchment",
+                  )}
+                >
+                  {showAllHomebrewSpells
+                    ? `Kembali ke ${character.class_name ?? "Class"}`
+                    : "Tampilkan Semua (Homebrew)"}
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
@@ -475,9 +560,21 @@ export function SpellbookTab({
                   className="flex items-center justify-between rounded border border-border bg-abyss/70 px-3 py-2 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-semibold text-parchment">{sp.name}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="font-semibold text-parchment">{sp.name}</p>
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "text-[10px]",
+                          sp.level === 0
+                            ? "border-emerald-rpg/40 text-emerald-soft"
+                            : "border-gold/35 text-gold",
+                        )}
+                      >
+                        {sp.level === 0 ? "Cantrip · Gratis" : `Lv ${sp.level} · Slot`}
+                      </Badge>
+                    </div>
                     <p className="text-[11px] text-ink-muted">
-                      {sp.level === 0 ? "Cantrip" : `Level ${sp.level}`} ·{" "}
                       {sp.school} · {sp.classes.join(", ")}
                     </p>
                   </div>
@@ -492,11 +589,16 @@ export function SpellbookTab({
                         : "bg-gold text-abyss font-semibold hover:bg-gold-bright"
                     }
                   >
-                    {known ? "Known" : "Learn"}
+                    {known ? "Sudah Ada" : "Pelajari"}
                   </Button>
                 </div>
               );
             })}
+            {filteredCompendium.length === 0 && (
+              <p className="py-6 text-center text-xs text-ink-muted">
+                Tidak ada mantra yang cocok. Coba ubah pencarian atau aktifkan &quot;Tampilkan Semua (Homebrew)&quot;.
+              </p>
+            )}
           </div>
         </DialogContent>
       </Dialog>

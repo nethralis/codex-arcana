@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Heart,
   Loader2,
+  Lock,
   PawPrint,
   Plus,
   Shield,
@@ -26,6 +27,7 @@ import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
+import { useSkillCheckPermissionStore } from "@/stores/skill-check-permission-store";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -77,6 +79,17 @@ export function PlayerCharacterHud({
   const [rollingAbility, setRollingAbility] = useState<AbilityKey | null>(null);
   const [isLinking, startLinkTransition] = useTransition();
 
+  // DM Skill Check Permission Gate: lock ability rolls inside an active campaign until DM grants permission
+  const syncedCampaignId = useSkillCheckPermissionStore(
+    (s) => s.syncedCampaignId,
+  );
+  const pendingSkillChecks = useSkillCheckPermissionStore(
+    (s) => s.pendingCountForMe,
+  );
+  const skillRollLocked = !(
+    syncedCampaignId === campaignId && pendingSkillChecks > 0
+  );
+
   // Live HUD state fetched via `/api/campaign-live` on Realtime character/combat/shop updates
   const [liveOverride, setLiveOverride] = useState<{
     campaignId: string;
@@ -125,6 +138,10 @@ export function PlayerCharacterHud({
 
   async function handleQuickAbilityRoll(key: AbilityKey, label: string) {
     if (!character || rollingAbility) return;
+    if (skillRollLocked) {
+      toast.info("Menunggu izin Cek Skill dari DM.");
+      return;
+    }
     setRollingAbility(key);
 
     const score = character.abilities[key] ?? 10;
@@ -389,34 +406,52 @@ export function PlayerCharacterHud({
         : "bg-crimson-rpg";
 
   const abilitiesGrid = (
-    <div className="grid grid-cols-3 gap-1">
-      {ABILITY_META.map(({ key, short, label }) => {
-        const score = character.abilities[key] ?? 10;
-        const mod = abilityModifier(score);
-        const isRollingThis = rollingAbility === key;
+    <div className="space-y-1">
+      <div className="grid grid-cols-3 gap-1">
+        {ABILITY_META.map(({ key, short, label }) => {
+          const score = character.abilities[key] ?? 10;
+          const mod = abilityModifier(score);
+          const isRollingThis = rollingAbility === key;
 
-        return (
-          <button
-            key={key}
-            type="button"
-            disabled={rollingAbility !== null}
-            onClick={() => void handleQuickAbilityRoll(key, label)}
-            title={`Roll cepat 1d20 ${formatMod(mod)} (${label})`}
-            className="group flex flex-col items-center justify-center rounded border border-border/80 bg-abyss/80 px-1 py-1 text-center transition-colors hover:border-gold/60 hover:bg-surface active:scale-95 disabled:opacity-60"
-          >
-            <span className="text-[9px] font-semibold uppercase tracking-wider text-ink-muted group-hover:text-gold">
-              {short}
-            </span>
-            <span className="font-mono text-xs font-bold text-parchment group-hover:text-gold-bright">
-              {isRollingThis ? (
-                <Loader2 className="mx-auto size-3 animate-spin text-gold" />
-              ) : (
-                formatMod(mod)
+          return (
+            <button
+              key={key}
+              type="button"
+              disabled={rollingAbility !== null || skillRollLocked}
+              onClick={() => void handleQuickAbilityRoll(key, label)}
+              title={
+                skillRollLocked
+                  ? "Menunggu izin Cek Skill dari DM"
+                  : `Roll cepat 1d20 ${formatMod(mod)} (${label})`
+              }
+              className={cn(
+                "group flex flex-col items-center justify-center rounded border px-1 py-1 text-center transition-colors",
+                skillRollLocked
+                  ? "cursor-not-allowed border-border/50 bg-abyss/45 opacity-60"
+                  : "border-border/80 bg-abyss/80 hover:border-gold/60 hover:bg-surface active:scale-95 disabled:opacity-60",
               )}
-            </span>
-          </button>
-        );
-      })}
+            >
+              <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold uppercase tracking-wider text-ink-muted group-hover:text-gold">
+                {skillRollLocked && <Lock className="size-2.5 text-ink-muted" />}
+                {short}
+              </span>
+              <span className="font-mono text-xs font-bold text-parchment group-hover:text-gold-bright">
+                {isRollingThis ? (
+                  <Loader2 className="mx-auto size-3 animate-spin text-gold" />
+                ) : (
+                  formatMod(mod)
+                )}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {skillRollLocked && (
+        <p className="flex items-center gap-1 text-[10px] text-ink-muted">
+          <Lock className="size-2.5 shrink-0 text-gold/70" />
+          Menunggu izin Cek Skill dari DM
+        </p>
+      )}
     </div>
   );
 

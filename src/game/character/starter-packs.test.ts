@@ -65,6 +65,22 @@ describe("Class Starting Equipment Packs", () => {
       getClassStarterPackItems("warlock").some((i) => i.key === "arcane-focus"),
     ).toBe(true);
   });
+
+  it("auto-grants 20x Arrows for Shortbow/Longbow and 20x Crossbow Bolts for Light/Heavy Crossbow", () => {
+    const withLongbow = getClassStarterPackItems("cleric", {
+      selectedItemSlugs: ["longbow"],
+    });
+    expect(withLongbow.find((i) => i.key === "arrows")?.quantity).toBe(20);
+    expect(withLongbow.some((i) => i.key === "crossbow-bolts")).toBe(false);
+
+    const withHeavyXbow = getClassStarterPackItems("wizard", {
+      selectedItemSlugs: ["heavy-crossbow"],
+    });
+    expect(withHeavyXbow.find((i) => i.key === "crossbow-bolts")?.quantity).toBe(
+      20,
+    );
+    expect(withHeavyXbow.some((i) => i.key === "arrows")).toBe(false);
+  });
 });
 
 describe("Recommended Starter Spells per Class", () => {

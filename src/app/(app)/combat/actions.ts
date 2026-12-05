@@ -7,6 +7,7 @@ import { abilityModifier } from "@/game/rules/core";
 import {
   advanceCombatTurn,
   applyCombatantHpDelta,
+  ATTACK_CONDITION_OPTIONS,
   computeAuthoritativePlayerAttack,
   previousCombatTurn,
   resolveCombatAttack,
@@ -14,6 +15,7 @@ import {
   type CombatAttackResolution,
   type CombatantState,
 } from "@/game/combat/engine";
+import { getConditionSummary } from "@/game/rules/glossary";
 import {
   createAdminSupabaseClient,
   createServerSupabaseClient,
@@ -1139,6 +1141,10 @@ const resolveAttackSchema = z.object({
   mode: z.enum(["normal", "advantage", "disadvantage"]).default("normal"),
   weaponName: z.string().trim().max(80).optional(),
   inventoryItemId: z.uuid().nullable().optional(),
+  onHitCondition: z
+    .enum(ATTACK_CONDITION_OPTIONS)
+    .nullable()
+    .optional(),
 });
 
 export type ResolveAttackInput = z.input<typeof resolveAttackSchema>;
@@ -1153,6 +1159,8 @@ export interface ResolveAttackActionData {
   targetHpMax: number;
   concentrationCheckDc: number | null;
   instantDeath: boolean;
+  appliedCondition: string | null;
+  targetConditions: string[];
   summary: string;
 }
 
@@ -1350,7 +1358,7 @@ export async function resolveAttackAction(
     };
   }
 
-  // Strictly after server-side role & active-turn verification, apply authoritative HP update + activity_log
+  // Strictly after server-side role & active-turn verification, apply authoritative HP update + condition + activity_log
   let targetHpAfter = target.hp_current;
   let targetHpTempAfter = target.hp_temp;
   let targetIsConcentrating = target.is_concentrating;
@@ -1358,13 +1366,36 @@ export async function resolveAttackAction(
   let targetDeathFailures = target.death_save_failures;
   let concentrationCheckDc: number | null = null;
   let instantDeath = false;
+  let appliedCondition: string | null = null;
+  let targetConditions: string[] = Array.isArray(target.conditions)
+    ? [...target.conditions]
+    : [];
 
-  if (resolution.isHit && resolution.damageTotal > 0) {
-    const computed = applyCombatantHpDelta(
-      rowToCombatantState(target),
-      -resolution.damageTotal,
-      { isCriticalHit: resolution.isCrit },
-    );
+  if (isDm && resolution.isHit && d.onHitCondition) {
+    appliedCondition = d.onHitCondition;
+    if (!targetConditions.includes(appliedCondition)) {
+      targetConditions = [...targetConditions, appliedCondition];
+    }
+  }
+
+  if (resolution.isHit && (resolution.damageTotal > 0 || appliedCondition)) {
+    const computed =
+      resolution.damageTotal > 0
+        ? applyCombatantHpDelta(
+            rowToCombatantState(target),
+            -resolution.damageTotal,
+            { isCriticalHit: resolution.isCrit },
+          )
+        : {
+            hpCurrent: target.hp_current,
+            hpTemp: target.hp_temp,
+            isConcentrating: target.is_concentrating,
+            deathSaveSuccesses: target.death_save_successes,
+            deathSaveFailures: target.death_save_failures,
+            concentrationCheckDc: null,
+            instantDeath: false,
+          };
+
     targetHpAfter = computed.hpCurrent;
     targetHpTempAfter = computed.hpTemp;
     targetIsConcentrating = computed.isConcentrating;
@@ -1381,6 +1412,7 @@ export async function resolveAttackAction(
         is_concentrating: computed.isConcentrating,
         death_save_successes: computed.deathSaveSuccesses,
         death_save_failures: computed.deathSaveFailures,
+        conditions: targetConditions,
       })
       .eq("id", target.id);
     if (hpErr) {
@@ -1393,6 +1425,7 @@ export async function resolveAttackAction(
         hit_points_temp: computed.hpTemp,
         death_save_successes: computed.deathSaveSuccesses,
         death_save_failures: computed.deathSaveFailures,
+        ...(appliedCondition ? { active_conditions: targetConditions } : {}),
       });
     }
   }
@@ -1408,11 +1441,12 @@ export async function resolveAttackAction(
   const weaponPart = effectiveWeaponName ? ` (${effectiveWeaponName})` : "";
   const sign = resolution.attackBonus >= 0 ? "+" : "";
   const rollNote = `d20=${resolution.naturalD20}${sign}${resolution.attackBonus}=${resolution.attackTotal} vs AC ${resolution.targetAc}`;
+  const conditionSuffix = appliedCondition ? ` + ${appliedCondition}` : "";
   const outcomeTag =
     resolution.outcome === "critical_hit"
-      ? `CRITICAL HIT! -${resolution.damageTotal} HP`
+      ? `CRITICAL HIT! -${resolution.damageTotal} HP${conditionSuffix}`
       : resolution.outcome === "hit"
-        ? `HIT! -${resolution.damageTotal} HP`
+        ? `HIT! -${resolution.damageTotal} HP${conditionSuffix}`
         : resolution.outcome === "critical_miss"
           ? "CRITICAL MISS! (Nat 1)"
           : "MISS / DIHINDARI";
@@ -1442,6 +1476,8 @@ export async function resolveAttackAction(
       isConcentrating: targetIsConcentrating,
       deathSaveSuccesses: targetDeathSuccesses,
       deathSaveFailures: targetDeathFailures,
+      conditions: targetConditions,
+      appliedCondition,
     },
   );
   if (target.kind === "pc" && target.character_id) {
@@ -1453,8 +1489,33 @@ export async function resolveAttackAction(
         characterId: target.character_id,
         hpCurrent: targetHpAfter,
         hpTemp: targetHpTempAfter,
+        ...(appliedCondition ? { activeConditions: targetConditions } : {}),
       },
     );
+
+    if (appliedCondition) {
+      const { data: charRow } = await admin
+        .from("characters")
+        .select("owner_id, name")
+        .eq("id", target.character_id)
+        .maybeSingle();
+
+      if (charRow?.owner_id) {
+        await broadcastCampaignEventServer(
+          encounter.campaign_id,
+          "character",
+          "condition_applied",
+          {
+            targetUserId: charRow.owner_id,
+            characterId: target.character_id,
+            characterName: charRow.name ?? target.name,
+            attackerName: attacker.name,
+            condition: appliedCondition,
+            summary: getConditionSummary(appliedCondition, "id"),
+          },
+        );
+      }
+    }
   }
 
   return {
@@ -1469,6 +1530,8 @@ export async function resolveAttackAction(
       targetHpMax: target.hp_max,
       concentrationCheckDc,
       instantDeath,
+      appliedCondition,
+      targetConditions,
       summary,
     },
   };

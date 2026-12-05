@@ -18,18 +18,24 @@ interface ItemDetailTooltipProps {
   item: ItemGuideInput;
   locale?: "id" | "en";
   className?: string;
+  /**
+   * When `children` is provided, renders a BG3-style dotted-underline trigger directly
+   * on the item name (zero `?` icon clutter). When omitted, renders the compact `?` button.
+   */
+  children?: React.ReactNode;
 }
 
 /**
  * Beginner-friendly D&D Item Detail Tooltip / Popover:
- * - Desktop: hover over the `?` icon (or click to pin)
- * - Mobile: tap the `?` icon cleanly without hover quirks
+ * - Desktop: hover (or click to pin)
+ * - Mobile: tap cleanly without hover quirks
  * Displays practical D&D purpose, quick rules summary, category, rarity, and weight.
  */
 export function ItemDetailTooltip({
   item,
   locale = "id",
   className,
+  children,
 }: ItemDetailTooltipProps) {
   const [open, setOpen] = useState(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -53,26 +59,57 @@ export function ItemDetailTooltip({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button
-          type="button"
-          onPointerEnter={handlePointerEnter}
-          onPointerLeave={handlePointerLeave}
-          onClick={(e) => {
-            e.stopPropagation();
-            setOpen((prev) => !prev);
-          }}
-          aria-label={
-            locale === "en"
-              ? `Item details for ${item.name}`
-              : `Detail kegunaan ${item.name}`
-          }
-          className={cn(
-            "inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-gold/35 bg-abyss/90 text-gold/80 transition-colors hover:border-gold hover:bg-gold/15 hover:text-gold-bright focus:outline-none focus:ring-1 focus:ring-gold",
-            className,
-          )}
-        >
-          <HelpCircle className="size-3" />
-        </button>
+        {children ? (
+          <span
+            role="button"
+            tabIndex={0}
+            onPointerEnter={handlePointerEnter}
+            onPointerLeave={handlePointerLeave}
+            onClick={(e) => {
+              e.stopPropagation();
+              setOpen((prev) => !prev);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                setOpen((prev) => !prev);
+              }
+            }}
+            aria-label={
+              locale === "en"
+                ? `Item details for ${item.name}`
+                : `Detail kegunaan ${item.name}`
+            }
+            className={cn(
+              "inline underline decoration-dotted decoration-gold/50 underline-offset-4 cursor-help hover:decoration-gold-bright transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-gold rounded-xs",
+              className,
+            )}
+          >
+            {children}
+          </span>
+        ) : (
+          <button
+            type="button"
+            onPointerEnter={handlePointerEnter}
+            onPointerLeave={handlePointerLeave}
+            onClick={(e) => {
+              e.stopPropagation();
+              setOpen((prev) => !prev);
+            }}
+            aria-label={
+              locale === "en"
+                ? `Item details for ${item.name}`
+                : `Detail kegunaan ${item.name}`
+            }
+            className={cn(
+              "inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-gold/35 bg-abyss/90 text-gold/80 transition-colors hover:border-gold hover:bg-gold/15 hover:text-gold-bright focus:outline-none focus:ring-1 focus:ring-gold",
+              className,
+            )}
+          >
+            <HelpCircle className="size-3" />
+          </button>
+        )}
       </PopoverTrigger>
       <PopoverContent
         align="start"

@@ -67,6 +67,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ActionTooltip } from "@/components/ui/help-tooltip";
 import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
+import { GlossaryTerm } from "@/components/ui/glossary-term";
+import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
 import { AppearanceStudio } from "@/components/characters/appearance-studio";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import {
@@ -599,7 +601,7 @@ export function CharacterWizard({
   }, [compendium.items, itemSearch]);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto max-w-6xl space-y-6 pb-24 sm:pb-16">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -1163,29 +1165,39 @@ export function CharacterWizard({
                   </div>
 
                   {availableSubclasses.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Label htmlFor="wiz-subclass" className="text-xs text-ink-secondary shrink-0">
-                        {t.builder.subclassLabel} {level < 3 ? t.builder.unlocksLv3 : ""}:
-                      </Label>
-                      <div className="w-52">
-                        <FantasySelect
-                          id="wiz-subclass"
-                          size="sm"
-                          value={subclassSlug}
-                          onValueChange={setSubclassSlug}
-                          options={[
-                            {
-                              value: "",
-                              label:
-                                level < 3 ? t.builder.chooseAtLv3 : t.builder.selectSubclass,
-                            },
-                            ...availableSubclasses.map((sc) => ({
-                              value: sc.slug,
-                              label: sc.name,
-                            })),
-                          ]}
-                        />
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Label htmlFor="wiz-subclass" className="text-xs text-ink-secondary shrink-0">
+                          <GlossaryTerm term="subclass">
+                            {t.builder.subclassLabel}
+                          </GlossaryTerm>{" "}
+                          {level < 3 ? "(terbuka Lv 3)" : ""}:
+                        </Label>
+                        <div className="w-52">
+                          <FantasySelect
+                            id="wiz-subclass"
+                            size="sm"
+                            value={subclassSlug}
+                            onValueChange={setSubclassSlug}
+                            options={[
+                              {
+                                value: "",
+                                label:
+                                  level < 3 ? "Pilih nanti di Level 3" : t.builder.selectSubclass,
+                              },
+                              ...availableSubclasses.map((sc) => ({
+                                value: sc.slug,
+                                label: sc.name,
+                              })),
+                            ]}
+                          />
+                        </div>
                       </div>
+                      {level < 3 && (
+                        <p className="text-[11px] text-ink-muted">
+                          Catatan: Subkelas (terbuka Lv 3) adalah spesialisasi lanjutan — untuk Level 1–2 boleh dibiarkan kosong.
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1687,16 +1699,28 @@ export function CharacterWizard({
                   {autoStarterPackItems.map((packItem) => (
                     <span
                       key={packItem.key}
-                      title={packItem.description}
                       className="inline-flex items-center gap-1 rounded border border-gold/25 bg-obsidian/80 px-2 py-0.5 text-[11px] text-parchment"
                     >
                       <span className="font-mono text-gold-bright">
                         {packItem.quantity}×
                       </span>
-                      <span>{packItem.name}</span>
+                      <ItemDetailTooltip
+                        item={{
+                          name: packItem.name,
+                          category: packItem.category,
+                          weight: packItem.weight,
+                          description: packItem.description,
+                        }}
+                        locale={locale}
+                      >
+                        {packItem.name}
+                      </ItemDetailTooltip>
                     </span>
                   ))}
                 </div>
+                <p className="text-[11px] text-ink-muted">
+                  Auto-Amunisi aktif: memilih Shortbow/Longbow otomatis menambah 20× Arrows, dan Light/Heavy Crossbow otomatis menambah 20× Crossbow Bolts. Ketuk nama item bergaris titik untuk melihat kegunaannya.
+                </p>
               </div>
             )}
 
@@ -1711,19 +1735,44 @@ export function CharacterWizard({
               {filteredItems.map((item) => {
                 const picked = selectedItemIds.includes(item.id);
                 return (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => toggleStartingItem(item.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        toggleStartingItem(item.id);
+                      }
+                    }}
                     className={cn(
-                      "flex min-w-0 items-center justify-between gap-2 rounded border px-3 py-2 text-left text-xs transition-colors",
+                      "flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded border px-3 py-2 text-left text-xs transition-colors",
                       picked
                         ? "border-gold bg-gold/15 text-parchment"
                         : "border-border bg-surface/40 text-ink-secondary hover:text-parchment",
                     )}
                   >
                     <div className="min-w-0">
-                      <p className="truncate font-medium">{item.name}</p>
+                      <div
+                        className="truncate font-medium"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <ItemDetailTooltip
+                          item={{
+                            name: item.name,
+                            category: item.category,
+                            weight: Number(item.weight),
+                            damageDice: item.damage_dice,
+                            damageType: item.damage_type,
+                            armorClassBase: item.armor_class_base,
+                            description: item.description,
+                          }}
+                          locale={locale}
+                        >
+                          {item.name}
+                        </ItemDetailTooltip>
+                      </div>
                       <p className="truncate text-[10px] text-ink-muted">
                         {t.builder.itemCategories[item.category] ?? item.category}
                         {item.damage_dice ? ` · ${item.damage_dice}` : ""}
@@ -1734,7 +1783,7 @@ export function CharacterWizard({
                       </p>
                     </div>
                     {picked && <Check className="size-4 text-gold shrink-0" />}
-                  </button>
+                  </div>
                 );
               })}
             </div>

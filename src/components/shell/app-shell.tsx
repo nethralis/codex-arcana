@@ -46,6 +46,7 @@ import { LiveHandoutOverlay } from "@/components/handouts/live-handout-overlay";
 import { PlayerCharacterHud } from "@/components/shell/player-character-hud";
 import { PlayerActionHub } from "@/components/shell/player-action-hub";
 import { ItemGiftPopup } from "@/components/shell/item-gift-popup";
+import { CombatConditionPopup } from "@/components/shell/combat-condition-popup";
 import { SoftRefreshButton } from "@/components/shell/soft-refresh-button";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -81,6 +82,7 @@ import {
 import { ActionTooltip } from "@/components/ui/help-tooltip";
 import { ActiveRoleProvider } from "@/components/shell/active-role-context";
 import { SidebarNavItem } from "@/components/shell/sidebar-nav-item";
+import { APP_VERSION_LABEL } from "@/lib/version";
 import { cn } from "@/lib/utils";
 
 export function AppShell({
@@ -341,6 +343,15 @@ export function AppShell({
               </div>
             </ActionTooltip>
           )}
+          <div
+            className={cn(
+              "flex items-center px-2 pt-0.5 font-mono text-[10px] text-ink-muted/80",
+              collapsed ? "justify-center" : "justify-between",
+            )}
+          >
+            {!collapsed && <span>Codex Arcana</span>}
+            <span>{APP_VERSION_LABEL}</span>
+          </div>
         </div>
       </aside>
 
@@ -631,8 +642,15 @@ export function AppShell({
           />
         </div>
 
-        {/* Page Workspace */}
-        <main className="flex-1 min-w-0 p-3 sm:p-6 lg:p-8 print:p-0">{children}</main>
+        {/* Page Workspace (pb-28 + safe-area-inset-bottom so floating Aksi & Soft Refresh never block bottom buttons) */}
+        <main
+          className="flex-1 min-w-0 p-3 pb-28 sm:p-6 sm:pb-24 lg:p-8 lg:pb-24 print:p-0"
+          style={{
+            paddingBottom: "calc(7rem + env(safe-area-inset-bottom, 0px))",
+          }}
+        >
+          {children}
+        </main>
       </div>
 
       {/* Mobile Navigation Sheet */}
@@ -717,10 +735,15 @@ export function AppShell({
               </Link>
             </div>
           )}
-          <div className="border-t border-border px-4 py-2.5 text-[10.5px] text-ink-muted">
-            {locale === "en"
-              ? "Tap to open · Hold (~0.4s) or tap (i) for detailed help"
-              : "Ketuk untuk buka · Tekan-tahan (~0,4 dtk) atau ketuk (i) untuk penjelasan"}
+          <div className="border-t border-border px-4 py-2.5 flex items-center justify-between gap-2 text-[10.5px] text-ink-muted">
+            <span className="truncate">
+              {locale === "en"
+                ? "Tap to open · Hold (~0.4s) for help"
+                : "Ketuk buka · Tahan (~0,4 dtk) info"}
+            </span>
+            <span className="shrink-0 font-mono text-gold/80">
+              {APP_VERSION_LABEL}
+            </span>
           </div>
         </SheetContent>
       </Sheet>
@@ -883,10 +906,16 @@ export function AppShell({
       )}
       <CenterDiceOverlay />
       {data.activeCampaign && (
-        <ItemGiftPopup
-          campaignId={data.activeCampaign.id}
-          currentUserId={data.userId}
-        />
+        <>
+          <ItemGiftPopup
+            campaignId={data.activeCampaign.id}
+            currentUserId={data.userId}
+          />
+          <CombatConditionPopup
+            campaignId={data.activeCampaign.id}
+            currentUserId={data.userId}
+          />
+        </>
       )}
     </div>
     </ActiveRoleProvider>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   CheckCircle2,
   Dices,
@@ -17,6 +17,7 @@ import { resolveSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
+import { useSkillCheckPermissionStore } from "@/stores/skill-check-permission-store";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { InfoTip } from "@/components/ui/help-tooltip";
@@ -98,6 +99,12 @@ export function SkillCheckLiveBanner({
       ),
     [effectiveRequests, currentUserId],
   );
+
+  useEffect(() => {
+    useSkillCheckPermissionStore
+      .getState()
+      .setPendingForCampaign(campaignId, pendingForMe.length);
+  }, [campaignId, pendingForMe.length]);
 
   // Show the most recent completed check across the party (if not dismissed)
   const latestCompleted = useMemo(() => {

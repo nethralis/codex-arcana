@@ -1469,6 +1469,8 @@ export function CharacterSheetClient({
             <SpellbookTab
               character={character}
               isOwner={isOwner}
+              isCampaignDm={sheet.isCampaignDm}
+              hasActiveCombat={sheet.hasActiveCombat}
               abilities={liveAbilities}
               characterSpells={spells}
               compendiumSpells={sheet.compendiumSpells}

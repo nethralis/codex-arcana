@@ -9,6 +9,7 @@ export interface FantasySelectOption {
   value: string;
   label: string;
   description?: string;
+  disabled?: boolean;
 }
 
 interface FantasySelectProps {
@@ -142,18 +143,23 @@ export function FantasySelect({
                   key={opt.value === "" ? "__EMPTY__" : opt.value}
                   type="button"
                   role="option"
+                  disabled={opt.disabled}
+                  aria-disabled={opt.disabled}
                   aria-selected={isSelected}
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (opt.disabled) return;
                     onValueChange(opt.value);
                     setOpen(false);
                   }}
                   className={cn(
-                    "relative flex w-full cursor-pointer items-center gap-2 rounded-xs py-1.5 pr-7 pl-2 text-left transition-colors hover:bg-gold/15 hover:text-gold-bright",
+                    "relative flex w-full items-center gap-2 rounded-xs py-1.5 pr-7 pl-2 text-left transition-colors",
                     inLandscape ? "text-xs py-1" : "text-sm",
-                    isSelected
-                      ? "bg-gold/10 text-gold-bright font-medium"
-                      : "text-parchment",
+                    opt.disabled
+                      ? "opacity-40 cursor-not-allowed text-ink-muted"
+                      : isSelected
+                        ? "cursor-pointer bg-gold/10 text-gold-bright font-medium hover:bg-gold/15"
+                        : "cursor-pointer text-parchment hover:bg-gold/15 hover:text-gold-bright",
                   )}
                 >
                   <div className="min-w-0 flex-1">

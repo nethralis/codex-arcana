@@ -22,6 +22,8 @@ import {
   Settings,
   Shield,
   User as UserIcon,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -38,6 +40,7 @@ import {
 import { signOutAction } from "@/app/(auth)/actions";
 import { getRuleset } from "@/game/rulesets";
 import { useUiStore } from "@/stores/ui-store";
+import { useHandoutSfxStore } from "@/lib/audio/handout-sfx";
 import { useI18n } from "@/lib/i18n/use-i18n";
 import { DiceRollerPanel } from "@/components/dice/dice-roller-panel";
 import { CenterDiceOverlay } from "@/components/dice/center-dice-overlay";
@@ -107,6 +110,13 @@ export function AppShell({
   const setSearchOpen = useUiStore((s) => s.setSearchOpen);
   const setCreateCampaignOpen = useUiStore((s) => s.setCreateCampaignOpen);
   const setJoinCampaignOpen = useUiStore((s) => s.setJoinCampaignOpen);
+  const sfxMuted = useHandoutSfxStore((s) => s.muted);
+  const hydrateSfx = useHandoutSfxStore((s) => s.hydrate);
+  const toggleSfxMute = useHandoutSfxStore((s) => s.toggleMute);
+
+  useEffect(() => {
+    hydrateSfx();
+  }, [hydrateSfx]);
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const viewerRole = data.activeCampaign?.myRole === "dm" ? "dm" : "player";
@@ -484,6 +494,43 @@ export function AppShell({
               >
                 <Dices className="size-4" />
                 <span className="hidden sm:inline">{t.topbar.roll}</span>
+              </Button>
+            </ActionTooltip>
+
+            {/* Handout SFX Mute Toggle (Web Audio API Chime ONLY on DM Handouts) */}
+            <ActionTooltip
+              side="bottom"
+              title={sfxMuted ? "Suara Handout Dimatikan" : "Suara Handout Aktif"}
+              content={
+                sfxMuted
+                  ? "Ketuk untuk menyalakan bunyi lonceng lembut saat DM mengirim Handout."
+                  : "Ketuk untuk membisukan bunyi lonceng saat DM mengirim Handout."
+              }
+            >
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => {
+                  toggleSfxMute();
+                  toast.info(
+                    !sfxMuted
+                      ? "🔇 Suara notifikasi Handout dibisukan."
+                      : "🔊 Suara notifikasi Handout diaktifkan.",
+                    { id: "handout-sfx-toggle", duration: 2500 },
+                  );
+                }}
+                aria-label={sfxMuted ? "Aktifkan suara handout" : "Bisukan suara handout"}
+                className={cn(
+                  "text-ink-secondary hover:bg-surface hover:text-parchment",
+                  !sfxMuted && "text-gold",
+                )}
+              >
+                {sfxMuted ? (
+                  <VolumeX className="size-4" />
+                ) : (
+                  <Volume2 className="size-4" />
+                )}
               </Button>
             </ActionTooltip>
 

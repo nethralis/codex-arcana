@@ -60,6 +60,7 @@ import {
 import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
 import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
+import { useCombatVfxStore } from "@/stores/combat-vfx-store";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { StoryAssetPicker } from "@/components/campaigns/story-asset-picker";
 import { ActionTooltip } from "@/components/ui/help-tooltip";
@@ -280,6 +281,9 @@ export function BattleMapPanel({
       setLandscapeContainer(null);
     };
   }, [expanded, cssRotated, setLandscapeContainer]);
+
+  const textsByCombatant = useCombatVfxStore((s) => s.textsByCombatant);
+  const tokenFxByCombatant = useCombatVfxStore((s) => s.tokenFxByCombatant);
 
   function notifyMap(message: string, tone: "info" | "success" | "error" = "info") {
     if (expanded && cssRotated) {
@@ -1513,6 +1517,54 @@ export function BattleMapPanel({
 
                 {/* Circular Token Frame */}
                 <div className="relative">
+                  {(() => {
+                    const fxList = textsByCombatant[comb.id] ?? [];
+                    if (fxList.length === 0) return null;
+                    return (
+                      <div
+                        aria-live="polite"
+                        className="pointer-events-none absolute -top-3 left-1/2 z-40 select-none"
+                      >
+                        {fxList.map((fx) => {
+                          const toneClass =
+                            fx.tone === "crit"
+                              ? "text-amber-300 drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]"
+                              : fx.tone === "downed"
+                                ? "text-red-300 drop-shadow-[0_0_10px_rgba(220,38,38,0.95)]"
+                                : fx.tone === "damage"
+                                  ? "text-red-400 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
+                                  : fx.tone === "miss"
+                                    ? "text-slate-300 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
+                                    : fx.tone === "heal"
+                                      ? "text-emerald-300 drop-shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                                      : fx.tone === "revive"
+                                        ? "text-amber-200 drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]"
+                                        : fx.tone === "condition_purple"
+                                          ? "text-purple-300 drop-shadow-[0_0_8px_rgba(192,132,252,0.9)]"
+                                          : fx.tone === "condition_yellow"
+                                            ? "text-yellow-300 drop-shadow-[0_0_8px_rgba(253,224,71,0.9)]"
+                                            : "text-orange-300 drop-shadow-[0_0_8px_rgba(251,146,60,0.9)]";
+                          return (
+                            <span
+                              key={fx.id}
+                              style={{
+                                top: `${fx.offsetIndex * -16}px`,
+                              }}
+                              className={cn(
+                                "absolute left-0 whitespace-nowrap font-mono leading-none tracking-tight",
+                                fx.dramatic
+                                  ? "text-[16px] sm:text-[18px] font-black animate-combat-float-dramatic"
+                                  : "text-[12px] sm:text-[14px] font-extrabold animate-combat-float-normal",
+                                toneClass,
+                              )}
+                            >
+                              {fx.text}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                   {isTurn && (
                     <span
                       aria-label="Giliran aktif"
@@ -1521,10 +1573,35 @@ export function BattleMapPanel({
                       <Crown className="size-2.5" />
                     </span>
                   )}
+                  {(() => {
+                    const tokenFx = tokenFxByCombatant[comb.id];
+                    const shakeClass =
+                      tokenFx?.shake === "heavy"
+                        ? "animate-token-shake-heavy"
+                        : tokenFx?.shake === "normal"
+                          ? "animate-token-shake-normal"
+                          : "";
+                    const flashBgClass =
+                      tokenFx?.flash === "red"
+                        ? "bg-red-500/55 ring-2 ring-red-400"
+                        : tokenFx?.flash === "green"
+                          ? "bg-emerald-400/50 ring-2 ring-emerald-300"
+                          : tokenFx?.flash === "gold"
+                            ? "bg-amber-300/60 ring-2 ring-amber-200"
+                            : tokenFx?.flash === "purple"
+                              ? "bg-purple-500/55 ring-2 ring-purple-300"
+                              : tokenFx?.flash === "yellow"
+                                ? "bg-yellow-400/55 ring-2 ring-yellow-200"
+                                : tokenFx?.flash === "orange"
+                                  ? "bg-orange-500/55 ring-2 ring-orange-300"
+                                  : "";
+                    return (
                   <div
+                    key={tokenFx ? `fx-${tokenFx.seq}` : "fx-idle"}
                     className={cn(
                       "relative rounded-full border-2 overflow-hidden flex items-center justify-center bg-obsidian shadow-[0_4px_16px_rgba(0,0,0,0.8)]",
                       sizeClass,
+                      shakeClass,
                       isTurn
                         ? "border-gold-bright ring-2 sm:ring-4 ring-gold/85 animate-pulse sm:animate-none shadow-[0_0_20px_rgba(198,167,107,0.95)]"
                         : isSelected
@@ -1539,6 +1616,15 @@ export function BattleMapPanel({
                       isDead && "grayscale opacity-65",
                     )}
                   >
+                  {tokenFx && flashBgClass && (
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "pointer-events-none absolute inset-0 z-20 rounded-full animate-token-flash",
+                        flashBgClass,
+                      )}
+                    />
+                  )}
                   {pc ? (
                     pc.portrait_path ? (
                       /* eslint-disable-next-line @next/next/no-img-element */
@@ -1588,6 +1674,8 @@ export function BattleMapPanel({
                     </span>
                   )}
                   </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Thin 3px HP Bar on mobile, 6px on desktop */}

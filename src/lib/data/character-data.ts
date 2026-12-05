@@ -81,6 +81,7 @@ export interface FullCharacterSheetData {
   character: CharacterRow;
   isOwner: boolean;
   isCampaignDm: boolean;
+  hasActiveCombat: boolean;
   abilities: CharacterAbilitiesRow;
   skills: CharacterSkillRow[];
   features: CharacterFeatureRow[];
@@ -136,6 +137,7 @@ export async function getFullCharacterSheetData(
     compSpellsRes,
     directLogsRes,
     campaignLogsRes,
+    activeCombatRes,
   ] = await Promise.all([
     supabase
       .from("character_abilities")
@@ -191,6 +193,14 @@ export async function getFullCharacterSheetData(
       : Promise.resolve({
           data: [] as { id: number; verb: string; summary: string; created_at: string }[],
         }),
+    character.campaign_id
+      ? admin
+          .from("encounters")
+          .select("id")
+          .eq("campaign_id", character.campaign_id)
+          .eq("status", "active")
+          .limit(1)
+      : Promise.resolve({ data: [] as { id: string }[] }),
   ]);
 
   const seenLogKeys = new Set<string>();
@@ -246,6 +256,7 @@ export async function getFullCharacterSheetData(
     character,
     isOwner,
     isCampaignDm,
+    hasActiveCombat: (activeCombatRes.data?.length ?? 0) > 0,
     abilities,
     skills: skillsRes.data ?? [],
     features: featuresRes.data ?? [],

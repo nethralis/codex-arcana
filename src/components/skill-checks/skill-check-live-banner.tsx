@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { createPortal } from "react-dom";
 import {
   CheckCircle2,
   Dices,
@@ -18,6 +19,7 @@ import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { useSkillCheckPermissionStore } from "@/stores/skill-check-permission-store";
+import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { InfoTip } from "@/components/ui/help-tooltip";
@@ -42,6 +44,7 @@ export function SkillCheckLiveBanner({
 }: SkillCheckLiveBannerProps) {
   const [isPending, startTransition] = useTransition();
   const [rollingId, setRollingId] = useState<string | null>(null);
+  const landscapeContainer = useLandscapePortalStore((s) => s.container);
   // Seed already-old completed checks (>15s ago) as dismissed so stale results don't re-pop on navigation
   const [dismissedResultIds, setDismissedResultIds] = useState<string[]>(() => {
     const cutoff = getStaleCheckCutoffMs();
@@ -342,69 +345,79 @@ export function SkillCheckLiveBanner({
         </div>
       )}
 
-      {/* Floating Auto-Dismiss (5s) Skill Check Result Toast — never pushes down page content */}
-      {latestCompleted && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={cn(
-            "fixed top-14 right-3 sm:top-16 sm:right-4 z-50 w-[calc(100vw-1.5rem)] max-w-sm overflow-hidden rounded-lg border-2 px-3.5 py-2.5 text-xs shadow-[0_14px_40px_rgba(0,0,0,0.85)] backdrop-blur-md transition-all print:hidden",
-            latestCompleted.is_success === true
-              ? "border-emerald-rpg/75 bg-obsidian/95 text-parchment"
-              : latestCompleted.is_success === false
-                ? "border-crimson-soft/75 bg-obsidian/95 text-parchment"
-                : "border-gold/60 bg-obsidian/95 text-parchment",
-          )}
-        >
-          <div className="flex flex-wrap items-center gap-1.5 pr-6 min-w-0">
-            {latestCompleted.is_success === true ? (
-              <Badge className="bg-emerald-rpg text-parchment font-bold text-[10px] uppercase">
-                <CheckCircle2 className="mr-1 size-3" /> Berhasil
-              </Badge>
-            ) : latestCompleted.is_success === false ? (
-              <Badge className="bg-crimson-rpg text-parchment font-bold text-[10px] uppercase">
-                <XCircle className="mr-1 size-3" /> Gagal
-              </Badge>
-            ) : (
-              <Badge className="bg-gold/20 text-gold-bright border border-gold/40 text-[10px] uppercase">
-                <Dices className="mr-1 size-3" /> Hasil Cek
-              </Badge>
-            )}
+      {/* Floating Auto-Dismiss (4.5s) Skill Check Result Toast — Portaled into Landscape Container when active */}
+      {latestCompleted &&
+        (() => {
+          const resultToast = (
+            <div
+              role="status"
+              aria-live="polite"
+              className={cn(
+                "overflow-hidden rounded-lg border-2 shadow-[0_14px_40px_rgba(0,0,0,0.85)] backdrop-blur-md transition-all print:hidden",
+                landscapeContainer
+                  ? "absolute top-2 right-2 z-[76] w-auto max-w-[300px] px-2.5 py-2 text-[11px]"
+                  : "fixed top-14 right-3 sm:top-16 sm:right-4 z-50 w-[calc(100vw-1.5rem)] max-w-sm px-3.5 py-2.5 text-xs",
+                latestCompleted.is_success === true
+                  ? "border-emerald-rpg/75 bg-obsidian/95 text-parchment"
+                  : latestCompleted.is_success === false
+                    ? "border-crimson-soft/75 bg-obsidian/95 text-parchment"
+                    : "border-gold/60 bg-obsidian/95 text-parchment",
+              )}
+            >
+              <div className="flex flex-wrap items-center gap-1.5 pr-6 min-w-0">
+                {latestCompleted.is_success === true ? (
+                  <Badge className="bg-emerald-rpg text-parchment font-bold text-[10px] uppercase">
+                    <CheckCircle2 className="mr-1 size-3" /> Berhasil
+                  </Badge>
+                ) : latestCompleted.is_success === false ? (
+                  <Badge className="bg-crimson-rpg text-parchment font-bold text-[10px] uppercase">
+                    <XCircle className="mr-1 size-3" /> Gagal
+                  </Badge>
+                ) : (
+                  <Badge className="bg-gold/20 text-gold-bright border border-gold/40 text-[10px] uppercase">
+                    <Dices className="mr-1 size-3" /> Hasil Cek
+                  </Badge>
+                )}
 
-            <span className="font-semibold text-gold-bright truncate">
-              {latestCompleted.characterName ?? latestCompleted.targetPlayerName}
-            </span>
-            <span className="text-ink-secondary truncate">
-              — {latestCompleted.label}
-            </span>
-          </div>
+                <span className="font-semibold text-gold-bright truncate">
+                  {latestCompleted.characterName ?? latestCompleted.targetPlayerName}
+                </span>
+                <span className="text-ink-secondary truncate">
+                  — {latestCompleted.label}
+                </span>
+              </div>
 
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 pr-6 font-mono text-[11px]">
-            <span className="font-bold text-parchment">
-              {latestCompleted.roll_breakdown ?? latestCompleted.roll_total}
-            </span>
-            {(isDm || !latestCompleted.hide_dc) && latestCompleted.dc !== null && (
-              <span className="text-gold">(vs DC {latestCompleted.dc})</span>
-            )}
-          </div>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 pr-6 font-mono text-[11px]">
+                <span className="font-bold text-parchment">
+                  {latestCompleted.roll_breakdown ?? latestCompleted.roll_total}
+                </span>
+                {(isDm || !latestCompleted.hide_dc) && latestCompleted.dc !== null && (
+                  <span className="text-gold">(vs DC {latestCompleted.dc})</span>
+                )}
+              </div>
 
-          <button
-            type="button"
-            aria-label="Tutup hasil cek skill"
-            onClick={() => {
-              const idsToDismiss = allCompletedIdsKey
-                ? allCompletedIdsKey.split(",")
-                : [latestCompleted.id];
-              setDismissedResultIds((prev) =>
-                Array.from(new Set([...prev, ...idsToDismiss])),
-              );
-            }}
-            className="absolute top-2 right-2 rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
-          >
-            <X className="size-3.5" />
-          </button>
-        </div>
-      )}
+              <button
+                type="button"
+                aria-label="Tutup hasil cek skill"
+                onClick={() => {
+                  const idsToDismiss = allCompletedIdsKey
+                    ? allCompletedIdsKey.split(",")
+                    : [latestCompleted.id];
+                  setDismissedResultIds((prev) =>
+                    Array.from(new Set([...prev, ...idsToDismiss])),
+                  );
+                }}
+                className="absolute top-2 right-2 rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          );
+
+          return landscapeContainer
+            ? createPortal(resultToast, landscapeContainer)
+            : resultToast;
+        })()}
     </>
   );
 }

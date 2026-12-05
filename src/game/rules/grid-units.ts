@@ -563,3 +563,98 @@ export function evaluateDmRequestRangeBadge(
     label: `🔴 Di Luar Jangkauan (${distanceSq} sq > ${spec.maxSq} sq)`,
   };
 }
+
+export interface TargetOptionRangeEval {
+  distanceSq: number | null;
+  disabled: boolean;
+  isLongRangeDisadvantage: boolean;
+  suffixLabel: string;
+}
+
+/**
+ * Evaluates a target's distance on the 16×9 Battle Map (`1 sq = 10 ft`) for Target Select dropdowns:
+ * - Players (`!isDm`): targets beyond `maxSq` are disabled (`opacity-40 cursor-not-allowed`).
+ * - Thrown weapons (Handaxe/Dagger): `1–thrownNormalSq` = Normal, `(thrownNormalSq+1)–maxSq` = `Lempar · Disadvantage`, `> maxSq` = disabled.
+ * - DM (`isDm`): never disabled (DM stays God), shows informative distance suffix.
+ */
+export function evaluateTargetOptionRange(params: {
+  attackerX: number | null | undefined;
+  attackerY: number | null | undefined;
+  targetX: number | null | undefined;
+  targetY: number | null | undefined;
+  isDm: boolean;
+  spec: Pick<WeaponDmInspection, "normalSq" | "thrownNormalSq" | "maxSq" | "isThrown">;
+}): TargetOptionRangeEval {
+  const { attackerX, attackerY, targetX, targetY, isDm, spec } = params;
+  if (
+    attackerX === null ||
+    attackerX === undefined ||
+    attackerY === null ||
+    attackerY === undefined ||
+    targetX === null ||
+    targetX === undefined ||
+    targetY === null ||
+    targetY === undefined
+  ) {
+    return {
+      distanceSq: null,
+      disabled: false,
+      isLongRangeDisadvantage: false,
+      suffixLabel: "",
+    };
+  }
+
+  const distanceSq = chebyshevGridDistance(
+    percentToGridCell(Number(attackerX), Number(attackerY)),
+    percentToGridCell(Number(targetX), Number(targetY)),
+  );
+
+  if (spec.isThrown && spec.thrownNormalSq) {
+    if (distanceSq <= spec.thrownNormalSq) {
+      return {
+        distanceSq,
+        disabled: false,
+        isLongRangeDisadvantage: false,
+        suffixLabel:
+          distanceSq <= 1 ? ` · ${distanceSq} sq (Melee)` : ` · ${distanceSq} sq (Lempar)`,
+      };
+    }
+    if (distanceSq <= spec.maxSq) {
+      return {
+        distanceSq,
+        disabled: false,
+        isLongRangeDisadvantage: true,
+        suffixLabel: ` · ${distanceSq} sq (Lempar · Disadvantage)`,
+      };
+    }
+    return {
+      distanceSq,
+      disabled: !isDm,
+      isLongRangeDisadvantage: false,
+      suffixLabel: ` · ${distanceSq} sq (Di luar jangkauan ${spec.maxSq} sq)`,
+    };
+  }
+
+  if (distanceSq <= spec.normalSq) {
+    return {
+      distanceSq,
+      disabled: false,
+      isLongRangeDisadvantage: false,
+      suffixLabel: ` · ${distanceSq} sq`,
+    };
+  }
+  if (distanceSq <= spec.maxSq) {
+    return {
+      distanceSq,
+      disabled: false,
+      isLongRangeDisadvantage: true,
+      suffixLabel: ` · ${distanceSq} sq (Jarak Jauh · Disadvantage)`,
+    };
+  }
+  return {
+    distanceSq,
+    disabled: !isDm,
+    isLongRangeDisadvantage: false,
+    suffixLabel: ` · ${distanceSq} sq (Di luar jangkauan ${spec.maxSq} sq)`,
+  };
+}

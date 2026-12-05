@@ -18,6 +18,7 @@ import type {
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { usePlayerHubStore } from "@/stores/player-hub-store";
+import { playHandoutChime } from "@/lib/audio/handout-sfx";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -299,6 +300,9 @@ export function LiveHandoutOverlay({
             },
             propSig,
           });
+          if (!isDm) {
+            playHandoutChime();
+          }
           return;
         }
       }

@@ -704,11 +704,11 @@ export function getFilteredAttackTargets<T extends TargetableCombatant>(
     (c) => c.id !== attacker.id && (isDm || !c.is_hidden),
   );
 
-  // When a PC attacks (or a player attacks), hide fellow PCs to prevent accidental friendly fire
-  const targets =
-    attacker.kind === "pc"
-      ? visibleOthers.filter((c) => c.kind !== "pc")
-      : visibleOthers;
+  // Anti Friendly-Fire: Players (!isDm) can ONLY attack Monsters (hide fellow PCs & allied NPCs/companions).
+  // DM (isDm) retains full freedom over all combatants.
+  const targets = !isDm
+    ? visibleOthers.filter((c) => c.kind === "monster")
+    : visibleOthers;
 
   const isOpposing = (c: T) =>
     attacker.kind === "monster"

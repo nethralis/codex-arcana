@@ -85,12 +85,16 @@ import {
   type AttackConditionOption,
 } from "@/game/combat/engine";
 import { classifyCombatSpell } from "@/game/combat/spell-mechanics";
+import { classifyFloatingCombatFeedback } from "@/game/combat/floating-feedback";
+import { useCombatVfxStore } from "@/stores/combat-vfx-store";
 import { getConditionSummary } from "@/game/rules/glossary";
 import {
+  evaluateTargetOptionRange,
   FEET_PER_SQUARE,
   feetToSquares,
   getSpellRangeSquares,
   getWeaponRangeSquares,
+  inspectWeaponForDmRequest,
   squaresToFeet,
 } from "@/game/rules/grid-units";
 import {
@@ -306,27 +310,47 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       if (eventType === "combat" && source === "hp_updated" && meta) {
         const cid = typeof meta.combatantId === "string" ? meta.combatantId : null;
         if (cid) {
-          setLiveCombatantPatches((prev) => ({
-            ...prev,
-            [cid]: {
-              ...prev[cid],
-              ...(typeof meta.hpCurrent === "number"
-                ? { hp_current: meta.hpCurrent }
-                : {}),
-              ...(typeof meta.hpTemp === "number"
-                ? { hp_temp: meta.hpTemp }
-                : {}),
-              ...(typeof meta.isConcentrating === "boolean"
-                ? { is_concentrating: meta.isConcentrating }
-                : {}),
-              ...(typeof meta.deathSaveSuccesses === "number"
-                ? { death_save_successes: meta.deathSaveSuccesses }
-                : {}),
-              ...(typeof meta.deathSaveFailures === "number"
-                ? { death_save_failures: meta.deathSaveFailures }
-                : {}),
-            },
-          }));
+          const nextHp = typeof meta.hpCurrent === "number" ? meta.hpCurrent : null;
+          setLiveCombatantPatches((prev) => {
+            if (nextHp !== null) {
+              const baseComb = data.encounters
+                .flatMap((e) => e.combatants)
+                .find((c) => c.id === cid);
+              const prevHp =
+                typeof prev[cid]?.hp_current === "number"
+                  ? prev[cid]!.hp_current!
+                  : (baseComb?.hp_current ?? nextHp);
+              if (prevHp !== nextHp) {
+                const vfx = classifyFloatingCombatFeedback({
+                  kind: "hp_change",
+                  prevHp,
+                  nextHp,
+                });
+                if (vfx.length > 0) {
+                  useCombatVfxStore.getState().emitVfx(cid, vfx);
+                }
+              }
+            }
+            return {
+              ...prev,
+              [cid]: {
+                ...prev[cid],
+                ...(nextHp !== null ? { hp_current: nextHp } : {}),
+                ...(typeof meta.hpTemp === "number"
+                  ? { hp_temp: meta.hpTemp }
+                  : {}),
+                ...(typeof meta.isConcentrating === "boolean"
+                  ? { is_concentrating: meta.isConcentrating }
+                  : {}),
+                ...(typeof meta.deathSaveSuccesses === "number"
+                  ? { death_save_successes: meta.deathSaveSuccesses }
+                  : {}),
+                ...(typeof meta.deathSaveFailures === "number"
+                  ? { death_save_failures: meta.deathSaveFailures }
+                  : {}),
+              },
+            };
+          });
           return;
         }
       }
@@ -338,10 +362,47 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             ? (meta.patch as Partial<EncounterCombatantRow>)
             : null;
         if (cid && patch) {
-          setLiveCombatantPatches((prev) => ({
-            ...prev,
-            [cid]: { ...prev[cid], ...patch },
-          }));
+          setLiveCombatantPatches((prev) => {
+            const baseComb = data.encounters
+              .flatMap((e) => e.combatants)
+              .find((c) => c.id === cid);
+            if (typeof patch.hp_current === "number") {
+              const prevHp =
+                typeof prev[cid]?.hp_current === "number"
+                  ? prev[cid]!.hp_current!
+                  : (baseComb?.hp_current ?? patch.hp_current);
+              if (prevHp !== patch.hp_current) {
+                const hpVfx = classifyFloatingCombatFeedback({
+                  kind: "hp_change",
+                  prevHp,
+                  nextHp: patch.hp_current,
+                });
+                if (hpVfx.length > 0) {
+                  useCombatVfxStore.getState().emitVfx(cid, hpVfx);
+                }
+              }
+            }
+            if (Array.isArray(patch.conditions)) {
+              const prevConds = new Set(
+                prev[cid]?.conditions ?? baseComb?.conditions ?? [],
+              );
+              for (const cond of patch.conditions) {
+                if (typeof cond === "string" && !prevConds.has(cond)) {
+                  const condVfx = classifyFloatingCombatFeedback({
+                    kind: "condition",
+                    condition: cond,
+                  });
+                  if (condVfx.length > 0) {
+                    useCombatVfxStore.getState().emitVfx(cid, condVfx);
+                  }
+                }
+              }
+            }
+            return {
+              ...prev,
+              [cid]: { ...prev[cid], ...patch },
+            };
+          });
           if (typeof meta.toastSummary === "string") {
             toast.info(meta.toastSummary, {
               id: "combat-action-live",
@@ -448,32 +509,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         if (reqId) {
           useCombatAttackApprovalStore.getState().removePendingRequest(reqId);
         }
-        const targetUid =
-          typeof meta.targetUserId === "string" ? meta.targetUserId : null;
-        if (!data.isDm && targetUid === data.userId) {
-          const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
-          const attackerId = typeof meta.attackerId === "string" ? meta.attackerId : null;
-          const targetId = typeof meta.targetId === "string" ? meta.targetId : null;
-          const rollMode: RollMode =
-            meta.rollMode === "advantage" || meta.rollMode === "disadvantage"
-              ? meta.rollMode
-              : "normal";
-          const inventoryItemId =
-            typeof meta.inventoryItemId === "string" ? meta.inventoryItemId : null;
-          if (encId && attackerId && targetId) {
-            toast.success("✅ DM mengizinkan seranganmu — melempar dadu!", {
-              id: "atk-approved-roll",
-              duration: 4500,
-            });
-            void runAuthoritativeAttack({
-              encounterId: encId,
-              attackerId,
-              targetId,
-              mode: rollMode,
-              inventoryItemId,
-            });
-          }
-        }
+        // Player roll is now explicitly triggered via Golden Pop-Up "⚔️ DM Mengizinkan! Siap Lempar Dadu" in PlayerActionHub (no auto-roll).
         return;
       }
 
@@ -608,6 +644,34 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
               next[attackerId] = { ...next[attackerId], action_used: true };
             }
             if (targetId) {
+              const baseTarget = data.encounters
+                .flatMap((e) => e.combatants)
+                .find((c) => c.id === targetId);
+              const prevHp =
+                typeof prev[targetId]?.hp_current === "number"
+                  ? prev[targetId]!.hp_current!
+                  : (baseTarget?.hp_current ?? null);
+              const prevConds = new Set(
+                prev[targetId]?.conditions ?? baseTarget?.conditions ?? [],
+              );
+              const incomingConds = Array.isArray(meta.conditions)
+                ? meta.conditions.filter((c): c is string => typeof c === "string")
+                : [];
+              const newlyAppliedCond =
+                incomingConds.find((c) => !prevConds.has(c)) ?? null;
+              const vfxSpecs = classifyFloatingCombatFeedback({
+                kind: "attack",
+                isHit,
+                isCrit,
+                damageTotal: dmg,
+                prevHp,
+                targetHpAfter:
+                  typeof meta.hpCurrent === "number" ? meta.hpCurrent : null,
+                appliedCondition: newlyAppliedCond,
+              });
+              if (vfxSpecs.length > 0) {
+                useCombatVfxStore.getState().emitVfx(targetId, vfxSpecs);
+              }
               next[targetId] = {
                 ...next[targetId],
                 ...(typeof meta.hpCurrent === "number"
@@ -627,9 +691,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   : {}),
                 ...(Array.isArray(meta.conditions)
                   ? {
-                      conditions: meta.conditions.filter(
-                        (c): c is string => typeof c === "string",
-                      ),
+                      conditions: incomingConds,
                     }
                   : {}),
               };
@@ -1341,6 +1403,14 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       { current: comb.hp_current, max: comb.hp_max, temp: comb.hp_temp },
       delta,
     );
+    const localHpVfx = classifyFloatingCombatFeedback({
+      kind: "hp_change",
+      prevHp: comb.hp_current,
+      nextHp: optimistic.current,
+    });
+    if (localHpVfx.length > 0) {
+      useCombatVfxStore.getState().emitVfx(comb.id, localHpVfx);
+    }
     setLiveCombatantPatches((prev) => ({
       ...prev,
       [comb.id]: {
@@ -1705,6 +1775,17 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
       // Trigger dramatic center-screen d20 roll overlay with exact server result
       const r = res.data.resolution;
+      const localAtkVfx = classifyFloatingCombatFeedback({
+        kind: "attack",
+        isHit: r.outcome === "hit" || r.outcome === "critical_hit",
+        isCrit: r.outcome === "critical_hit",
+        damageTotal: r.damageTotal,
+        targetHpAfter: res.data.targetHpAfter,
+        appliedCondition: res.data.appliedCondition,
+      });
+      if (localAtkVfx.length > 0) {
+        useCombatVfxStore.getState().emitVfx(opts.targetId, localAtkVfx);
+      }
       const weaponSuffix = res.data.weaponName ? ` · ${res.data.weaponName}` : "";
       useDiceOverlayStore.getState().triggerRoll({
         title: `Serangan${weaponSuffix}`,
@@ -2063,6 +2144,25 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       setSpellCaster(null);
 
       if (d.targetId && d.targetHpAfter !== null) {
+        const prevTarget = activeEncounter.combatants.find((c) => c.id === d.targetId);
+        if (d.category === "attack" && d.attackResolution) {
+          const vfx = classifyFloatingCombatFeedback({
+            kind: "attack",
+            isHit: d.attackResolution.isHit,
+            isCrit: d.attackResolution.isCrit,
+            damageTotal: d.attackResolution.damageTotal,
+            prevHp: prevTarget?.hp_current ?? null,
+            targetHpAfter: d.targetHpAfter,
+          });
+          if (vfx.length > 0) useCombatVfxStore.getState().emitVfx(d.targetId, vfx);
+        } else if (d.category === "heal" && prevTarget) {
+          const vfx = classifyFloatingCombatFeedback({
+            kind: "hp_change",
+            prevHp: prevTarget.hp_current,
+            nextHp: d.targetHpAfter,
+          });
+          if (vfx.length > 0) useCombatVfxStore.getState().emitVfx(d.targetId, vfx);
+        }
         setLiveCombatantPatches((prev) => ({
           ...prev,
           [d.targetId!]: {
@@ -4299,21 +4399,63 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 <div className={isLandscapeFullscreen ? "min-w-0 space-y-2" : "min-w-0 space-y-3.5"}>
                 <div className="space-y-1">
                   <Label className="text-xs">Pilih Target *</Label>
-                  <FantasySelect
-                    value={attackTargetId}
-                    onValueChange={setAttackTargetId}
-                    options={getFilteredAttackTargets(
+                  {(() => {
+                    const pcForRange = attackAttacker.character_id
+                      ? partyCharMap.get(attackAttacker.character_id)
+                      : null;
+                    const activeWeaponForRange =
+                      pcForRange?.weapons.find((w) => w.id === attackInventoryItemId) ??
+                      null;
+                    const weaponNameForRange = data.isDm
+                      ? attackWeaponName.trim() || "Serangan"
+                      : activeWeaponForRange?.name ??
+                        pcForRange?.unarmedAttack.weaponName ??
+                        "Serangan Tangan Kosong";
+                    const weaponSpec = inspectWeaponForDmRequest({
+                      weaponName: weaponNameForRange,
+                      isRanged: activeWeaponForRange?.ranged,
+                    });
+                    const targetOptions = getFilteredAttackTargets(
                       attackAttacker,
                       activeEncounter.combatants,
                       data.isDm,
-                    ).targets.map((c) => ({
-                      value: c.id,
-                      label:
+                    ).targets.map((c) => {
+                      const baseLabel =
                         !data.isDm && c.kind === "monster"
                           ? `${c.name} (${formatEnemyHealthForPlayer(c.hp_current, c.hp_max).label})`
-                          : `${c.name} (AC ${c.armor_class} · HP ${c.hp_current}/${c.hp_max})`,
-                    }))}
-                  />
+                          : `${c.name} (AC ${c.armor_class} · HP ${c.hp_current}/${c.hp_max})`;
+                      const rangeEval = evaluateTargetOptionRange({
+                        attackerX: attackAttacker.token_x,
+                        attackerY: attackAttacker.token_y,
+                        targetX: c.token_x,
+                        targetY: c.token_y,
+                        isDm: data.isDm,
+                        spec: weaponSpec,
+                      });
+                      return {
+                        value: c.id,
+                        label: `${baseLabel}${rangeEval.suffixLabel}`,
+                        disabled: rangeEval.disabled,
+                      };
+                    });
+                    const selectedOpt = targetOptions.find(
+                      (o) => o.value === attackTargetId,
+                    );
+                    return (
+                      <>
+                        <FantasySelect
+                          value={attackTargetId}
+                          onValueChange={setAttackTargetId}
+                          options={targetOptions}
+                        />
+                        {!data.isDm && selectedOpt?.disabled && (
+                          <p className="text-[10.5px] font-medium text-crimson-soft">
+                            🔴 Target di luar jangkauan senjata ({weaponSpec.rangeSummary}). Dekati musuh atau ganti senjata jarak jauh.
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
 
                 <div className="space-y-1">
@@ -4568,10 +4710,42 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                     const blockedByAmmo = Boolean(
                       reqAmmo && pcAmmo && pcAmmo[reqAmmo.kind] <= 0,
                     );
+                    const chosenTarget = activeEncounter.combatants.find(
+                      (c) => c.id === attackTargetId,
+                    );
+                    const weaponNameForRange = data.isDm
+                      ? attackWeaponName.trim() || "Serangan"
+                      : chosenW?.name ??
+                        pc?.unarmedAttack.weaponName ??
+                        "Serangan Tangan Kosong";
+                    const blockedByRange = Boolean(
+                      !data.isDm &&
+                        chosenTarget &&
+                        evaluateTargetOptionRange({
+                          attackerX: attackAttacker.token_x,
+                          attackerY: attackAttacker.token_y,
+                          targetX: chosenTarget.token_x,
+                          targetY: chosenTarget.token_y,
+                          isDm: false,
+                          spec: inspectWeaponForDmRequest({
+                            weaponName: weaponNameForRange,
+                            isRanged: chosenW?.ranged,
+                          }),
+                        }).disabled,
+                    );
+                    const blockedByFriendlyFire = Boolean(
+                      !data.isDm && chosenTarget && chosenTarget.kind !== "monster",
+                    );
                     return (
                       <Button
                         type="submit"
-                        disabled={isPending || !attackTargetId || blockedByAmmo}
+                        disabled={
+                          isPending ||
+                          !attackTargetId ||
+                          blockedByAmmo ||
+                          blockedByRange ||
+                          blockedByFriendlyFire
+                        }
                         className="bg-gold text-abyss font-semibold hover:bg-gold-bright disabled:opacity-50"
                       >
                         {isPending ? (
@@ -4951,9 +5125,51 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   ? activeEncounter.combatants.filter(
                       (c) => c.kind === "pc" || c.kind === "npc",
                     )
-                  : activeEncounter.combatants.filter(
-                      (c) => c.id !== spellCaster.id && (data.isDm || !c.is_hidden),
-                    );
+                  : activeEncounter.combatants.filter((c) => {
+                      if (c.id === spellCaster.id) return false;
+                      if (!data.isDm && c.is_hidden) return false;
+                      // Anti Friendly-Fire: Players cannot target fellow PCs or allied NPCs with offensive spells
+                      if (!data.isDm && c.kind !== "monster") return false;
+                      return true;
+                    });
+              const spellRangeSpec = getSpellRangeSquares(chosenSpell?.rangeText);
+              const spellTargetOptions = targetList.map((c) => {
+                const baseLabel =
+                  c.kind === "pc"
+                    ? `${c.name} (HP ${c.hp_current}/${c.hp_max})`
+                    : !data.isDm && c.kind === "monster"
+                      ? `${c.name} (${formatEnemyHealthForPlayer(c.hp_current, c.hp_max).label})`
+                      : `${c.name} (AC ${c.armor_class})`;
+                const rangeEval =
+                  spellRangeSpec.normalSq > 0 && c.id !== spellCaster.id
+                    ? evaluateTargetOptionRange({
+                        attackerX: spellCaster.token_x,
+                        attackerY: spellCaster.token_y,
+                        targetX: c.token_x,
+                        targetY: c.token_y,
+                        isDm: data.isDm,
+                        spec: {
+                          normalSq: spellRangeSpec.normalSq,
+                          maxSq: spellRangeSpec.maxSq,
+                          isThrown: false,
+                        },
+                      })
+                    : { disabled: false, suffixLabel: "" };
+                return {
+                  value: c.id,
+                  label: `${baseLabel}${rangeEval.suffixLabel}`,
+                  disabled: rangeEval.disabled,
+                };
+              });
+              const selectedSpellTargetOpt = spellTargetOptions.find(
+                (o) => o.value === spellTargetId,
+              );
+              const blockedSpellTarget = Boolean(
+                !data.isDm &&
+                  profile &&
+                  profile.category !== "utility" &&
+                  selectedSpellTargetOpt?.disabled,
+              );
 
               return (
                 <>
@@ -5044,11 +5260,13 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                             aria-label="Target mantra"
                             value={spellTargetId}
                             onValueChange={setSpellTargetId}
-                            options={targetList.map((c) => ({
-                              value: c.id,
-                              label: `${c.name}${c.kind === "pc" ? ` (HP ${c.hp_current}/${c.hp_max})` : ` (AC ${c.armor_class})`}`,
-                            }))}
+                            options={spellTargetOptions}
                           />
+                          {blockedSpellTarget && (
+                            <p className="text-[10.5px] font-medium text-crimson-soft">
+                              🔴 Target di luar jangkauan mantra ({spellRangeSpec.label}).
+                            </p>
+                          )}
                         </div>
                       )}
 
@@ -5090,8 +5308,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                         </Button>
                         <Button
                           type="submit"
-                          disabled={isPending || !chosenSpell}
-                          className="bg-sky-500 text-abyss font-bold hover:bg-sky-400"
+                          disabled={isPending || !chosenSpell || blockedSpellTarget}
+                          className="bg-sky-500 text-abyss font-bold hover:bg-sky-400 disabled:opacity-50"
                         >
                           {isPending && <Loader2 className="size-3.5 animate-spin" />}
                           <Sparkles className="size-3.5" />

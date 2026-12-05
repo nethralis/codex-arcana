@@ -30,6 +30,7 @@ import {
 } from "@/app/(app)/combat/actions";
 import { removeInventoryItemAction } from "@/app/(app)/characters/actions";
 import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
+import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -95,6 +96,9 @@ export function BossVictoryDialog({
     inventoryItems: OverweightInventoryItem[];
   } | null>(null);
   const [droppingId, setDroppingId] = useState<string | null>(null);
+  const isLandscapeFullscreen = Boolean(
+    useLandscapePortalStore((s) => s.container),
+  );
 
   if (!victory) return null;
 
@@ -205,11 +209,33 @@ export function BossVictoryDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="w-[95vw] max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden border-2 border-gold/65 bg-obsidian p-0 text-parchment shadow-[0_24px_80px_rgba(0,0,0,0.94)]">
+        <DialogContent
+          className={cn(
+            "flex flex-col !overflow-hidden border-2 border-gold/65 bg-obsidian !p-0 !gap-0 text-parchment shadow-[0_24px_80px_rgba(0,0,0,0.94)]",
+            isLandscapeFullscreen
+              ? "w-[94%] !max-w-2xl h-[90%] !max-h-[90%]"
+              : "w-[95vw] max-w-2xl max-h-[90dvh]",
+          )}
+        >
           {/* Boss Header */}
-          <DialogHeader className="shrink-0 border-b border-gold/30 bg-gradient-to-r from-[#2c1f0e] via-obsidian to-[#221218] px-4 py-3.5 text-left">
-            <div className="flex items-center gap-3.5 pr-7">
-              <div className="relative size-16 shrink-0 overflow-hidden rounded-lg border-2 border-gold/70 bg-abyss shadow-lg">
+          <DialogHeader
+            className={cn(
+              "shrink-0 border-b border-gold/30 bg-gradient-to-r from-[#2c1f0e] via-obsidian to-[#221218] text-left",
+              isLandscapeFullscreen ? "px-3 py-2" : "px-4 py-3.5",
+            )}
+          >
+            <div
+              className={cn(
+                "flex items-center pr-7",
+                isLandscapeFullscreen ? "gap-2.5" : "gap-3.5",
+              )}
+            >
+              <div
+                className={cn(
+                  "relative shrink-0 overflow-hidden rounded-lg border-2 border-gold/70 bg-abyss shadow-lg",
+                  isLandscapeFullscreen ? "size-11" : "size-16",
+                )}
+              >
                 {victory.bossPortraitUrl ? (
                   /* eslint-disable-next-line @next/next/no-img-element */
                   <img
@@ -224,7 +250,7 @@ export function BossVictoryDialog({
                   />
                 ) : (
                   <div className="flex size-full items-center justify-center text-gold">
-                    <Trophy className="size-8" />
+                    <Trophy className={isLandscapeFullscreen ? "size-5" : "size-8"} />
                   </div>
                 )}
                 <span className="absolute -bottom-0.5 inset-x-0 bg-crimson-rpg/90 text-center text-[8px] font-bold uppercase tracking-wider text-parchment py-0.5">
@@ -232,7 +258,7 @@ export function BossVictoryDialog({
                 </span>
               </div>
 
-              <div className="min-w-0 flex-1 space-y-1">
+              <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge className="bg-gold text-abyss font-bold text-[10px] uppercase tracking-wider">
                     <Swords className="mr-1 size-3" /> Boss Dikalahkan!
@@ -250,7 +276,12 @@ export function BossVictoryDialog({
                     {victory.roundsCount} Ronde
                   </Badge>
                 </div>
-                <DialogTitle className="font-display text-xl font-bold text-gold-bright truncate">
+                <DialogTitle
+                  className={cn(
+                    "font-display font-bold text-gold-bright truncate",
+                    isLandscapeFullscreen ? "text-base" : "text-xl",
+                  )}
+                >
                   {victory.bossName}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-ink-secondary truncate">
@@ -260,12 +291,18 @@ export function BossVictoryDialog({
             </div>
 
             {/* 2 Tabs: Ringkasan & Statistik | Loot & Klaim */}
-            <div className="mt-3 grid grid-cols-2 gap-1 rounded-md bg-abyss/90 p-1 text-xs">
+            <div
+              className={cn(
+                "grid grid-cols-2 gap-1 rounded-md bg-abyss/90 p-1 text-xs",
+                isLandscapeFullscreen ? "mt-2" : "mt-3",
+              )}
+            >
               <button
                 type="button"
                 onClick={() => setTab("summary")}
                 className={cn(
-                  "flex items-center justify-center gap-1.5 rounded py-1.5 font-semibold transition-colors",
+                  "flex items-center justify-center gap-1.5 rounded font-semibold transition-colors",
+                  isLandscapeFullscreen ? "py-1 text-[11px]" : "py-1.5",
                   tab === "summary"
                     ? "bg-gold text-abyss"
                     : "text-ink-secondary hover:text-parchment",
@@ -277,7 +314,8 @@ export function BossVictoryDialog({
                 type="button"
                 onClick={() => setTab("loot")}
                 className={cn(
-                  "flex items-center justify-center gap-1.5 rounded py-1.5 font-semibold transition-colors",
+                  "flex items-center justify-center gap-1.5 rounded font-semibold transition-colors",
+                  isLandscapeFullscreen ? "py-1 text-[11px]" : "py-1.5",
                   tab === "loot"
                     ? "bg-gold text-abyss"
                     : "text-ink-secondary hover:text-parchment",
@@ -289,8 +327,13 @@ export function BossVictoryDialog({
             </div>
           </DialogHeader>
 
-          {/* Scrollable Body */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 text-xs">
+          {/* Scrollable Body (Touch-friendly in Landscape Fullscreen & Portrait) */}
+          <div
+            className={cn(
+              "flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] text-xs",
+              isLandscapeFullscreen ? "p-3 space-y-2.5" : "p-4 space-y-4",
+            )}
+          >
             {tab === "summary" ? (
               <>
                 {/* XP & Gold per Player */}
@@ -682,7 +725,14 @@ export function BossVictoryDialog({
           if (!o) setOverweightState(null);
         }}
       >
-        <DialogContent className="w-[95vw] max-w-md max-h-[85dvh] flex flex-col overflow-hidden border-2 border-amber-400/70 bg-obsidian text-parchment">
+        <DialogContent
+          className={cn(
+            "flex flex-col !overflow-hidden border-2 border-amber-400/70 bg-obsidian text-parchment",
+            isLandscapeFullscreen
+              ? "w-[92%] !max-w-md h-[88%] !max-h-[88%] p-3 gap-2"
+              : "w-[95vw] max-w-md max-h-[85dvh]",
+          )}
+        >
           {overweightState &&
             (() => {
               const projected = Number(

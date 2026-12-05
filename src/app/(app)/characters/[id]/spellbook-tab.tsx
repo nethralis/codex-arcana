@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   BookOpen,
   Dices,
+  Lock,
   Plus,
   Sparkles,
   Star,
@@ -24,12 +25,16 @@ import {
   updateCharacterSpellSlotAction,
 } from "../actions";
 import { ABILITY_NAMES, type Ability } from "@/game/rulesets";
-import { formatModifier } from "@/game/rules/core";
+import { abilityModifier, formatModifier } from "@/game/rules/core";
 import {
   spellAttackBonus,
   spellSaveDc,
   type SpellSlotsMap,
 } from "@/game/character/calculations";
+import {
+  computeOfficialSpellLimits,
+  evaluateSpellLearnEligibility,
+} from "@/game/character/spell-limits";
 import { useUiStore } from "@/stores/ui-store";
 import { useI18n } from "@/lib/i18n/use-i18n";
 import {
@@ -58,12 +63,16 @@ import { cn } from "@/lib/utils";
 export function SpellbookTab({
   character,
   isOwner,
+  isCampaignDm = false,
+  hasActiveCombat = false,
   abilities,
   characterSpells,
   compendiumSpells,
 }: {
   character: CharacterRow;
   isOwner: boolean;
+  isCampaignDm?: boolean;
+  hasActiveCombat?: boolean;
   abilities: CharacterAbilitiesRow;
   characterSpells: CharacterSpellWithDetail[];
   compendiumSpells: SpellRow[];
@@ -93,11 +102,44 @@ export function SpellbookTab({
 
   const castingAbility = (character.spellcasting_ability ?? "int") as Ability;
   const castingScore = abilities[castingAbility] ?? 10;
+  const castingMod = abilityModifier(castingScore);
   const saveDc = spellSaveDc(castingScore, character.level);
   const atkBonus = spellAttackBonus(castingScore, character.level);
 
-  const slots = (character.spell_slots ?? {}) as unknown as SpellSlotsMap;
+  const slots = useMemo(
+    () => (character.spell_slots ?? {}) as unknown as SpellSlotsMap,
+    [character.spell_slots],
+  );
   const slotLevels = Object.keys(slots).sort((a, b) => Number(a) - Number(b));
+
+  const spellLimits = useMemo(
+    () =>
+      computeOfficialSpellLimits({
+        classSlug: character.class_slug,
+        level: character.level,
+        castingAbilityMod: castingMod,
+        spellSlots: slots,
+        spellcasterProgression: character.spellcaster_progression,
+      }),
+    [
+      character.class_slug,
+      character.level,
+      castingMod,
+      slots,
+      character.spellcaster_progression,
+    ],
+  );
+
+  const currentCantripCount = useMemo(
+    () => characterSpells.filter((cs) => cs.spell.level === 0).length,
+    [characterSpells],
+  );
+  const currentLeveledCount = useMemo(
+    () => characterSpells.filter((cs) => cs.spell.level > 0).length,
+    [characterSpells],
+  );
+  const isLockedByCombat =
+    hasActiveCombat && !isCampaignDm && !showAllHomebrewSpells;
 
   const learnedIds = useMemo(
     () => new Set(characterSpells.map((cs) => cs.spell_id)),
@@ -148,6 +190,10 @@ export function SpellbookTab({
   }
 
   function handleTogglePrepared(entry: CharacterSpellWithDetail) {
+    if (isLockedByCombat) {
+      toast.error("Tidak bisa mengganti mantra saat Pertarungan Aktif!");
+      return;
+    }
     startTransition(async () => {
       const res = await toggleCharacterSpellStateAction(character.id, entry.id, {
         is_prepared: !entry.is_prepared,
@@ -168,25 +214,42 @@ export function SpellbookTab({
   }
 
   function handleLearnSpell(spell: SpellRow) {
+    const elig = evaluateSpellLearnEligibility({
+      spellLevel: spell.level,
+      currentCantrips: currentCantripCount,
+      currentLeveledSpells: currentLeveledCount,
+      limits: spellLimits,
+      hasActiveCombat,
+      isDm: isCampaignDm,
+      allowHomebrew: showAllHomebrewSpells,
+    });
+    if (!elig.allowed) {
+      toast.error(elig.reasonLabel ?? "Mantra belum bisa dipelajari.");
+      return;
+    }
     startTransition(async () => {
       const res = await addSpellToCharacterAction(character.id, spell.id);
       if (res.ok) {
-        toast.success(`Added ${spell.name} to spellbook`);
+        toast.success(`Mantra ${spell.name} ditambahkan ke Spellbook`);
         router.refresh();
       } else {
-        toast.error(res.error ?? "Could not add spell");
+        toast.error(res.error ?? "Gagal menambahkan mantra");
       }
     });
   }
 
   function handleRemoveSpell(entry: CharacterSpellWithDetail) {
+    if (isLockedByCombat) {
+      toast.error("Tidak bisa menghapus/mengganti mantra saat Pertarungan Aktif!");
+      return;
+    }
     startTransition(async () => {
       const res = await removeSpellFromCharacterAction(character.id, entry.id);
       if (res.ok) {
-        toast.success(`Removed ${entry.spell.name}`);
+        toast.success(`Mantra ${entry.spell.name} dihapus`);
         router.refresh();
       } else {
-        toast.error(res.error ?? "Could not remove spell");
+        toast.error(res.error ?? "Gagal menghapus mantra");
       }
     });
   }
@@ -313,20 +376,78 @@ export function SpellbookTab({
         </div>
       )}
 
-      {/* Learned Spells Toolbar */}
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="font-display text-base font-semibold text-parchment flex items-center gap-2">
-          <Sparkles className="size-4 text-gold" /> Character Spells (
-          {characterSpells.length})
-        </h3>
+      {/* Active Combat Lock Notice */}
+      {isLockedByCombat && (
+        <div className="flex items-start gap-2.5 rounded-md border border-crimson-soft/50 bg-crimson-rpg/15 px-3.5 py-2.5 text-xs text-red-100">
+          <Lock className="mt-0.5 size-4 shrink-0 text-crimson-soft" />
+          <div>
+            <p className="font-semibold text-parchment">
+              Spellbook Terkunci Selama Pertarungan Aktif
+            </p>
+            <p className="text-[11px] text-ink-secondary">
+              Kamu hanya bisa menambah, mengganti, atau mengubah persiapan mantra di luar Pertarungan (Combat).
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Learned Spells Toolbar + Official 5e Quota Counter */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-1">
+          <h3 className="font-display text-base font-semibold text-parchment flex items-center gap-2">
+            <Sparkles className="size-4 text-gold" /> Mantra Karakter (
+            {characterSpells.length})
+          </h3>
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+            <Badge
+              variant="outline"
+              className={cn(
+                "px-2 py-0.5 text-[10.5px]",
+                currentCantripCount >= spellLimits.maxCantrips && spellLimits.maxCantrips > 0
+                  ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                  : "border-emerald-rpg/40 bg-emerald-rpg/10 text-emerald-soft",
+              )}
+            >
+              Cantrip: {currentCantripCount}/{spellLimits.maxCantrips}
+            </Badge>
+            <Badge
+              variant="outline"
+              className={cn(
+                "px-2 py-0.5 text-[10.5px]",
+                currentLeveledCount >= spellLimits.maxLeveledSpells && spellLimits.maxLeveledSpells > 0
+                  ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                  : "border-gold/40 bg-gold/10 text-gold-bright",
+              )}
+            >
+              Mantra: {currentLeveledCount}/{spellLimits.maxLeveledSpells}
+            </Badge>
+            <Badge
+              variant="outline"
+              className="border-sky-400/40 bg-sky-500/10 px-2 py-0.5 text-[10.5px] text-sky-200"
+            >
+              Maks Lv {spellLimits.maxSpellSlotLevel}
+            </Badge>
+          </div>
+        </div>
         {isOwner && (
           <Button
             type="button"
             size="sm"
+            disabled={isLockedByCombat}
             onClick={() => setLearnOpen(true)}
-            className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+            title={
+              isLockedByCombat
+                ? "Terkunci selama Pertarungan Aktif"
+                : "Tambah mantra dari SRD Spellbook"
+            }
+            className="bg-gold text-abyss font-semibold hover:bg-gold-bright disabled:opacity-50"
           >
-            <Plus className="size-4" /> Add Spells
+            {isLockedByCombat ? (
+              <Lock className="size-3.5" />
+            ) : (
+              <Plus className="size-4" />
+            )}{" "}
+            {isLockedByCombat ? "Terkunci (Combat)" : "Tambah Mantra"}
           </Button>
         )}
       </div>
@@ -435,12 +556,13 @@ export function SpellbookTab({
                         <Button
                           type="button"
                           size="xs"
+                          disabled={isLockedByCombat || isPending}
                           variant={entry.is_prepared ? "default" : "outline"}
                           onClick={() => handleTogglePrepared(entry)}
                           className={
                             entry.is_prepared
-                              ? "bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90"
-                              : "border-border bg-surface text-ink-secondary"
+                              ? "bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90 disabled:opacity-50"
+                              : "border-border bg-surface text-ink-secondary disabled:opacity-50"
                           }
                         >
                           {entry.is_prepared ? "Prepared" : "Unprepared"}
@@ -449,9 +571,10 @@ export function SpellbookTab({
 
                       <button
                         type="button"
+                        disabled={isLockedByCombat || isPending}
                         onClick={() => handleRemoveSpell(entry)}
                         aria-label={`Remove ${sp.name}`}
-                        className="rounded p-1.5 text-ink-muted hover:text-crimson-soft"
+                        className="rounded p-1.5 text-ink-muted hover:text-crimson-soft disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
@@ -557,10 +680,17 @@ export function SpellbookTab({
             <DialogTitle className="font-display text-xl text-parchment">
               Tambah Mantra dari SRD Spellbook
             </DialogTitle>
-            <DialogDescription className="text-ink-secondary">
-              {hasClassSpellsInCompendium && !showAllHomebrewSpells
-                ? `Menampilkan mantra khusus class ${character.class_name ?? character.class_slug} (Cantrip gratis · Lv 1+ pakai Spell Slot).`
-                : `Menampilkan semua mantra SRD (Mode Homebrew) untuk ${character.name}.`}
+            <DialogDescription className="text-ink-secondary space-y-1">
+              <span className="block">
+                {hasClassSpellsInCompendium && !showAllHomebrewSpells
+                  ? `Menampilkan mantra khusus class ${character.class_name ?? character.class_slug} (Cantrip gratis · Lv 1+ pakai Spell Slot).`
+                  : `Menampilkan semua mantra SRD (Mode Homebrew) untuk ${character.name}.`}
+              </span>
+              <span className="block font-mono text-[11px] text-gold-bright">
+                Cantrip: {currentCantripCount}/{spellLimits.maxCantrips} · Mantra:{" "}
+                {currentLeveledCount}/{spellLimits.maxLeveledSpells} · Maks Lv{" "}
+                {spellLimits.maxSpellSlotLevel}
+              </span>
             </DialogDescription>
           </DialogHeader>
 
@@ -619,10 +749,23 @@ export function SpellbookTab({
           <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
             {filteredCompendium.map((sp) => {
               const known = learnedIds.has(sp.id);
+              const elig = evaluateSpellLearnEligibility({
+                spellLevel: sp.level,
+                currentCantrips: currentCantripCount,
+                currentLeveledSpells: currentLeveledCount,
+                limits: spellLimits,
+                hasActiveCombat,
+                isDm: isCampaignDm,
+                allowHomebrew: showAllHomebrewSpells,
+              });
+              const disabledBtn = known || !elig.allowed || isPending;
               return (
                 <div
                   key={sp.id}
-                  className="flex items-center justify-between rounded border border-border bg-abyss/70 px-3 py-2 text-xs"
+                  className={cn(
+                    "flex items-center justify-between gap-2 rounded border border-border bg-abyss/70 px-3 py-2 text-xs",
+                    !known && !elig.allowed && "opacity-55",
+                  )}
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -646,15 +789,21 @@ export function SpellbookTab({
                   <Button
                     type="button"
                     size="xs"
-                    disabled={known || isPending}
+                    disabled={disabledBtn}
                     onClick={() => handleLearnSpell(sp)}
                     className={
                       known
-                        ? "bg-surface text-ink-muted"
-                        : "bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                        ? "bg-surface text-ink-muted shrink-0"
+                        : !elig.allowed
+                          ? "bg-surface/80 border border-border text-ink-muted shrink-0 cursor-not-allowed"
+                          : "bg-gold text-abyss font-semibold hover:bg-gold-bright shrink-0"
                     }
                   >
-                    {known ? "Sudah Ada" : "Pelajari"}
+                    {known
+                      ? "Sudah Ada"
+                      : !elig.allowed
+                        ? elig.reasonLabel ?? "Terkunci"
+                        : "Pelajari"}
                   </Button>
                 </div>
               );

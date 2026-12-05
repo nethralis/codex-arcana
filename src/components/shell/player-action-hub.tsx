@@ -29,12 +29,18 @@ import type {
 import type { VillageShopCatalog } from "@/game/adventures/shops";
 import { formatCheckWithModifier } from "@/game/skills/check-engine";
 import { resolveSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions";
+import { resolveAttackAction } from "@/app/(app)/combat/actions";
+import { roll, type RollMode } from "@/game/dice";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { usePlayerHubStore } from "@/stores/player-hub-store";
 import { useSkillCheckPermissionStore } from "@/stores/skill-check-permission-store";
+import {
+  useCombatAttackApprovalStore,
+  type ApprovedRollPrompt,
+} from "@/stores/combat-attack-approval-store";
 import { useBossVictoryStore } from "@/stores/boss-victory-store";
 import type { BossVictoryPayload } from "@/game/combat/boss-victory";
 import { BossVictoryDialog } from "@/components/combat/boss-victory-dialog";
@@ -102,6 +108,42 @@ export function PlayerActionHub({
   initialExtras,
 }: PlayerActionHubProps) {
   const requestOpenHandout = usePlayerHubStore((s) => s.requestOpenHandout);
+  const approvedPrompts = useCombatAttackApprovalStore(
+    (s) => s.approvedPrompts,
+  );
+  const activeApprovedPromptId = useCombatAttackApprovalStore(
+    (s) => s.activePromptId,
+  );
+  const hydrateApprovedPrompts = useCombatAttackApprovalStore(
+    (s) => s.hydrateApprovedPrompts,
+  );
+  const addApprovedPrompt = useCombatAttackApprovalStore(
+    (s) => s.addApprovedPrompt,
+  );
+  const openApprovedPrompt = useCombatAttackApprovalStore(
+    (s) => s.openApprovedPrompt,
+  );
+  const removeApprovedPrompt = useCombatAttackApprovalStore(
+    (s) => s.removeApprovedPrompt,
+  );
+  const [executingApprovedRoll, setExecutingApprovedRoll] = useState(false);
+
+  // Hydrate persisted DM-approved attack/spell prompts across page refresh (anti-macet!)
+  useEffect(() => {
+    hydrateApprovedPrompts();
+  }, [hydrateApprovedPrompts]);
+
+  const myApprovedPrompts = useMemo(
+    () => approvedPrompts.filter((p) => p.campaignId === campaignId),
+    [approvedPrompts, campaignId],
+  );
+  const activeApprovedPrompt = useMemo(
+    () =>
+      myApprovedPrompts.find((p) => p.requestId === activeApprovedPromptId) ??
+      myApprovedPrompts[0] ??
+      null,
+    [myApprovedPrompts, activeApprovedPromptId],
+  );
 
   const [hubOpen, setHubOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -263,7 +305,7 @@ export function PlayerActionHub({
     ],
     debounceMs: 150,
     onUpdate: (eventType, source, meta) => {
-      // Live feedback when DM approves/rejects a player's Quest proposal
+      // Live feedback when DM approves/rejects a player's Quest/Spell proposal
       if (eventType === "proposal" && meta) {
         const targetUid =
           typeof meta.targetUserId === "string" ? meta.targetUserId : null;
@@ -275,10 +317,75 @@ export function PlayerActionHub({
                 ? "DM menyetujui ajuan aksimu!"
                 : "DM menolak ajuan aksimu.";
           if (source === "approved") {
-            toast.success(summary, { id: "player-proposal-decision" });
+            const pKind = typeof meta.kind === "string" ? meta.kind : "";
+            const pLabel = typeof meta.label === "string" ? meta.label : "Mantra";
+            const pId =
+              typeof meta.id === "string" ? meta.id : `spell-ok-${Date.now()}`;
+            if (pKind === "spell" || pKind === "cantrip") {
+              addApprovedPrompt({
+                requestId: pId,
+                campaignId,
+                kind: "spell",
+                encounterId: null,
+                attackerId: null,
+                targetId: null,
+                targetName: "Target Mantra",
+                actionLabel: pLabel,
+                inventoryItemId: null,
+                rollMode: "normal",
+                createdAt: new Date().toISOString(),
+              });
+            } else {
+              toast.success(summary, { id: "player-proposal-decision" });
+            }
             void fetchLive({ force: true });
           } else if (source === "rejected") {
             toast.error(summary, { id: "player-proposal-decision" });
+          }
+        }
+        return;
+      }
+
+      // Live Combat Attack Approval from DM -> Open Golden "Siap Lempar Dadu!" Pop-Up (player clicks roll themselves!)
+      if (eventType === "combat" && source === "attack_approved" && meta) {
+        const targetUid =
+          typeof meta.targetUserId === "string" ? meta.targetUserId : null;
+        if (targetUid === currentUserId) {
+          const reqId =
+            typeof meta.requestId === "string"
+              ? meta.requestId
+              : `atk-ok-${Date.now()}`;
+          const encId =
+            typeof meta.encounterId === "string" ? meta.encounterId : null;
+          const attackerId =
+            typeof meta.attackerId === "string" ? meta.attackerId : null;
+          const targetId =
+            typeof meta.targetId === "string" ? meta.targetId : null;
+          const rollMode: RollMode =
+            meta.rollMode === "advantage" || meta.rollMode === "disadvantage"
+              ? meta.rollMode
+              : "normal";
+          if (encId && attackerId && targetId) {
+            addApprovedPrompt({
+              requestId: reqId,
+              campaignId,
+              kind: "attack",
+              encounterId: encId,
+              attackerId,
+              targetId,
+              targetName:
+                typeof meta.targetName === "string" ? meta.targetName : "Target",
+              actionLabel:
+                typeof meta.weaponName === "string"
+                  ? meta.weaponName
+                  : "Serangan",
+              inventoryItemId:
+                typeof meta.inventoryItemId === "string"
+                  ? meta.inventoryItemId
+                  : null,
+              rollMode,
+              createdAt: new Date().toISOString(),
+            });
           }
         }
         return;
@@ -552,9 +659,95 @@ export function PlayerActionHub({
   );
   const hasOpenShop = Boolean(effectiveShopOpen && effectiveShopCatalog);
 
+  async function handleExecuteApprovedRoll(prompt: ApprovedRollPrompt) {
+    if (executingApprovedRoll) return;
+    setExecutingApprovedRoll(true);
+    try {
+      if (
+        prompt.kind === "attack" &&
+        prompt.encounterId &&
+        prompt.attackerId &&
+        prompt.targetId
+      ) {
+        const res = await resolveAttackAction({
+          encounterId: prompt.encounterId,
+          attackerCombatantId: prompt.attackerId,
+          targetCombatantId: prompt.targetId,
+          mode: prompt.rollMode,
+          inventoryItemId: prompt.inventoryItemId,
+        });
+        if (!res.ok || !res.data) {
+          toast.error(res.error ?? "Serangan gagal diproses.");
+          return;
+        }
+        removeApprovedPrompt(prompt.requestId);
+        const r = res.data.resolution;
+        useDiceOverlayStore.getState().triggerRoll({
+          title: `Serangan · ${res.data.weaponName ?? prompt.actionLabel}`,
+          subtitle: `${res.data.attackerName} → ${res.data.targetName} (AC ${r.targetAc})`,
+          naturalD20: r.naturalD20,
+          d20Rolls: r.d20Rolls,
+          mode: r.mode,
+          modifier: r.attackBonus,
+          total: r.attackTotal,
+          outcomeLabel:
+            r.outcome === "critical_hit"
+              ? "CRITICAL HIT!"
+              : r.outcome === "hit"
+                ? "HIT!"
+                : r.outcome === "critical_miss"
+                  ? "CRITICAL MISS!"
+                  : "MISS / DIHINDARI",
+          outcomeTone:
+            r.outcome === "critical_hit"
+              ? "crit"
+              : r.outcome === "hit"
+                ? "success"
+                : r.outcome === "critical_miss"
+                  ? "fumble"
+                  : "fail",
+          breakdown:
+            r.isHit && r.damageBreakdown
+              ? `Damage: ${r.damageTotal} (${r.damageBreakdown})`
+              : undefined,
+        });
+        await fetchLive({ force: true });
+      } else {
+        // Approved Spell / Cantrip proposal -> player triggers their own d20 spell roll!
+        const r1 = roll("1d20").total;
+        const r2 = prompt.rollMode !== "normal" ? roll("1d20").total : r1;
+        const picked =
+          prompt.rollMode === "advantage"
+            ? Math.max(r1, r2)
+            : prompt.rollMode === "disadvantage"
+              ? Math.min(r1, r2)
+              : r1;
+        removeApprovedPrompt(prompt.requestId);
+        useDiceOverlayStore.getState().triggerRoll({
+          title: `✨ ${prompt.actionLabel}`,
+          subtitle: `${effectiveCharacter?.name ?? "Pemain"} · Diizinkan DM`,
+          naturalD20: picked,
+          d20Rolls: prompt.rollMode !== "normal" ? [r1, r2] : [r1],
+          mode: prompt.rollMode,
+          modifier: 0,
+          total: picked,
+          outcomeLabel: picked === 20 ? "NAT 20!" : picked === 1 ? "NAT 1!" : "MANTRA DIRAPAL!",
+          outcomeTone: picked === 20 ? "crit" : picked === 1 ? "fumble" : "success",
+        });
+        toast.success(`✨ ${prompt.actionLabel} berhasil dilempar (${picked})!`);
+        await fetchLive({ force: true });
+      }
+    } finally {
+      setExecutingApprovedRoll(false);
+    }
+  }
+
   // Build clear human-readable notification summary for the Aksi button & tooltip
   const activeNotifLabels = useMemo(() => {
     const items: string[] = [];
+    if (myApprovedPrompts.length > 0) {
+      items.push(`${myApprovedPrompts.length} Siap Lempar`);
+    }
     if (pendingForMe.length > 0) {
       items.push(`${pendingForMe.length} Cek Skill`);
     }
@@ -568,9 +761,16 @@ export function PlayerActionHub({
       items.push("Combat Aktif");
     }
     return items;
-  }, [pendingForMe.length, hasActiveHandout, hasOpenShop, effectiveHasCombat]);
+  }, [
+    myApprovedPrompts.length,
+    pendingForMe.length,
+    hasActiveHandout,
+    hasOpenShop,
+    effectiveHasCombat,
+  ]);
 
   const badgeCount =
+    myApprovedPrompts.length +
     pendingForMe.length +
     (hasActiveHandout ? 1 : 0) +
     (hasOpenShop ? 1 : 0) +
@@ -841,6 +1041,39 @@ export function PlayerActionHub({
 
             {/* Categorized Expandable Sections */}
             <div className="flex-1 overflow-y-auto divide-y divide-border/70 text-xs">
+              {/* Category 0: DM-Approved Attack / Spell Ready to Roll (Persisted across refresh!) */}
+              {myApprovedPrompts.length > 0 && (
+                <div className="bg-gold/10 px-3.5 py-2.5 space-y-1.5">
+                  <p className="inline-flex items-center gap-1.5 text-[11px] font-bold text-gold-bright">
+                    <Swords className="size-3.5 animate-pulse" />
+                    Diizinkan DM · Siap Lempar Dadu ({myApprovedPrompts.length})
+                  </p>
+                  {myApprovedPrompts.map((prompt) => (
+                    <button
+                      key={prompt.requestId}
+                      type="button"
+                      onClick={() => {
+                        setHubOpen(false);
+                        openApprovedPrompt(prompt.requestId);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-md border border-gold/60 bg-obsidian/90 px-2.5 py-2 text-left hover:bg-gold/15"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-gold-bright">
+                          {prompt.actionLabel} → {prompt.targetName}
+                        </p>
+                        <p className="text-[10px] text-ink-secondary capitalize">
+                          Mode: {prompt.rollMode}
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded bg-gold px-2 py-0.5 text-[10px] font-bold text-abyss">
+                        🎲 Lempar
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {/* Category 1: Cek Skill Aktif */}
               <div>
                 <button
@@ -1166,6 +1399,97 @@ export function PlayerActionHub({
           onRefreshLive={() => fetchLive({ force: true })}
         />
       )}
+      {/* 4. GOLDEN CENTER POP-UP: DM Approved Attack/Spell -> Player Clicks "🎲 Lempar Dadu!" (Anti-Macet: No Backdrop Dismiss!) */}
+      <Dialog
+        open={Boolean(activeApprovedPrompt)}
+        onOpenChange={() => {
+          // Intentionally ignore backdrop/Escape close — player MUST click "🎲 Lempar Dadu!" or "Batal"!
+        }}
+      >
+        {activeApprovedPrompt && (
+          <DialogContent
+            showCloseButton={false}
+            onInteractOutside={(e) => e.preventDefault()}
+            onEscapeKeyDown={(e) => e.preventDefault()}
+            className="max-w-[92vw] sm:max-w-md border-2 border-gold bg-gradient-to-b from-[#33240d] via-obsidian to-[#11151d] p-4 sm:p-5 text-parchment shadow-[0_24px_80px_rgba(217,175,78,0.35)]"
+          >
+            <DialogHeader className="text-left space-y-1.5">
+              <Badge className="w-fit bg-gold text-abyss font-bold text-[10px] uppercase tracking-wider">
+                <Swords className="mr-1 size-3" /> Izin DM Diterima
+              </Badge>
+              <DialogTitle className="font-display text-lg sm:text-xl text-gold-bright">
+                ⚔️ DM Mengizinkan! Siap Lempar Dadu
+              </DialogTitle>
+              <DialogDescription className="text-xs text-ink-secondary">
+                Tekan tombol di bawah untuk melempar dadu sekarang, atau Batal jika ingin membatalkan.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="rounded-lg border border-gold/45 bg-abyss/85 p-3 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-muted">
+                  {activeApprovedPrompt.kind === "spell" ? "Mantra" : "Senjata"}
+                </span>
+                <span className="font-bold text-gold-bright truncate">
+                  {activeApprovedPrompt.actionLabel}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-muted">Target</span>
+                <span className="font-semibold text-crimson-soft truncate">
+                  {activeApprovedPrompt.targetName}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-muted">Mode Dadu</span>
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    "font-mono text-[10px] font-bold uppercase",
+                    activeApprovedPrompt.rollMode === "advantage"
+                      ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                      : activeApprovedPrompt.rollMode === "disadvantage"
+                        ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                        : "border-gold/50 bg-gold/10 text-gold-bright",
+                  )}
+                >
+                  {activeApprovedPrompt.rollMode === "advantage"
+                    ? "Advantage (2d20 Tertinggi)"
+                    : activeApprovedPrompt.rollMode === "disadvantage"
+                      ? "Disadvantage (2d20 Terendah)"
+                      : "Normal (1d20)"}
+                </Badge>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={executingApprovedRoll}
+                onClick={() => removeApprovedPrompt(activeApprovedPrompt.requestId)}
+                className="border-border bg-surface text-ink-secondary hover:text-parchment"
+              >
+                Batal
+              </Button>
+              <Button
+                type="button"
+                disabled={executingApprovedRoll}
+                onClick={() => void handleExecuteApprovedRoll(activeApprovedPrompt)}
+                className="flex-1 bg-gold text-abyss font-bold hover:bg-gold-bright shadow-lg"
+              >
+                {executingApprovedRoll ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <Dices className="size-4" />
+                )}
+                🎲 Lempar Dadu!
+              </Button>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
+
       {/* Global Boss Victory & Fair Loot Claim Pop-Up for Players */}
       <BossVictoryDialog
         isDm={false}

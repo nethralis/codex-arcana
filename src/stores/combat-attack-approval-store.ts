@@ -25,30 +25,70 @@ export interface PendingAttackApproval {
   createdAt: string;
 }
 
-export interface ApprovedAttackCommand {
+export interface ApprovedRollPrompt {
   requestId: string;
-  encounterId: string;
-  attackerId: string;
-  targetId: string;
-  weaponName: string;
+  campaignId: string;
+  kind: "attack" | "spell";
+  encounterId: string | null;
+  attackerId: string | null;
+  targetId: string | null;
+  targetName: string;
+  actionLabel: string;
   inventoryItemId: string | null;
+  spellId?: string | null;
   rollMode: RollMode;
+  createdAt: string;
+}
+
+const APPROVED_PROMPTS_STORAGE_KEY = "codex_arcana_approved_roll_prompts_v1";
+
+function loadStoredApprovedPrompts(): ApprovedRollPrompt[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(APPROVED_PROMPTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ApprovedRollPrompt[]).slice(0, 10) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistApprovedPrompts(prompts: ApprovedRollPrompt[]) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      APPROVED_PROMPTS_STORAGE_KEY,
+      JSON.stringify(prompts.slice(0, 10)),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 interface CombatAttackApprovalState {
   /** Default ON (`true`): DM must 1-click approve player attack requests before dice roll. */
   requireDmApprovalByCampaign: Record<string, boolean>;
   pendingRequests: PendingAttackApproval[];
+  /** Approved attack/spell actions awaiting the player's own "🎲 Lempar Dadu!" click (persisted across refresh). */
+  approvedPrompts: ApprovedRollPrompt[];
+  activePromptId: string | null;
   setRequireDmApproval: (campaignId: string, required: boolean) => void;
   addPendingRequest: (req: PendingAttackApproval) => void;
   removePendingRequest: (requestId: string) => void;
   clearEncounterRequests: (encounterId: string) => void;
+  hydrateApprovedPrompts: () => void;
+  addApprovedPrompt: (prompt: ApprovedRollPrompt) => void;
+  openApprovedPrompt: (requestId: string) => void;
+  removeApprovedPrompt: (requestId: string) => void;
 }
 
 export const useCombatAttackApprovalStore = create<CombatAttackApprovalState>(
   (set) => ({
     requireDmApprovalByCampaign: {},
     pendingRequests: [],
+    approvedPrompts: [],
+    activePromptId: null,
     setRequireDmApproval: (campaignId, required) =>
       set((state) => ({
         requireDmApprovalByCampaign: {
@@ -77,5 +117,53 @@ export const useCombatAttackApprovalStore = create<CombatAttackApprovalState>(
           (r) => r.encounterId !== encounterId,
         ),
       })),
+    hydrateApprovedPrompts: () => {
+      const stored = loadStoredApprovedPrompts();
+      if (stored.length === 0) return;
+      set((state) => {
+        const merged = [...state.approvedPrompts];
+        for (const item of stored) {
+          if (!merged.some((m) => m.requestId === item.requestId)) {
+            merged.push(item);
+          }
+        }
+        return {
+          approvedPrompts: merged.slice(0, 10),
+          activePromptId: state.activePromptId ?? merged[0]?.requestId ?? null,
+        };
+      });
+    },
+    addApprovedPrompt: (prompt) =>
+      set((state) => {
+        const filtered = state.approvedPrompts.filter(
+          (p) => p.requestId !== prompt.requestId,
+        );
+        const next = [prompt, ...filtered].slice(0, 10);
+        persistApprovedPrompts(next);
+        return {
+          approvedPrompts: next,
+          activePromptId: prompt.requestId,
+        };
+      }),
+    openApprovedPrompt: (requestId) =>
+      set((state) =>
+        state.approvedPrompts.some((p) => p.requestId === requestId)
+          ? { activePromptId: requestId }
+          : state,
+      ),
+    removeApprovedPrompt: (requestId) =>
+      set((state) => {
+        const next = state.approvedPrompts.filter(
+          (p) => p.requestId !== requestId,
+        );
+        persistApprovedPrompts(next);
+        return {
+          approvedPrompts: next,
+          activePromptId:
+            state.activePromptId === requestId
+              ? (next[0]?.requestId ?? null)
+              : state.activePromptId,
+        };
+      }),
   }),
 );

@@ -1769,6 +1769,13 @@ export async function resolveAttackAction(
     if (target.is_hidden) {
       return { ok: false, error: "Target tidak terlihat." };
     }
+    if (target.kind !== "monster") {
+      return {
+        ok: false,
+        error:
+          "Anti Friendly-Fire: pemain tidak dapat menyerang sesama anggota party atau sekutu.",
+      };
+    }
 
     // Server-authoritative weapon & stat calculation (anti-cheat: ignores client-forged bonus/dice!)
     const weapons = (invRes.data ?? []).filter(
@@ -3503,6 +3510,28 @@ export async function castCombatSpellAction(input: {
     }
   }
 
+  const profile = classifyCombatSpell({
+    name: sp.name,
+    slug: sp.slug,
+    level: sp.level,
+    rangeText: sp.range_text,
+    description: sp.description,
+    casterLevel: charRes.data.level,
+  });
+
+  // Anti Friendly-Fire: Players cannot target fellow PCs or allied NPCs with offensive spells
+  if (
+    !isDm &&
+    (profile.category === "attack" || profile.category === "save") &&
+    target &&
+    target.kind !== "monster"
+  ) {
+    return {
+      ok: false,
+      error: "Anti Friendly-Fire: Mantra ofensif hanya dapat ditujukan ke musuh (monster).",
+    };
+  }
+
   // Spend 1 Spell Slot if level > 0
   if (sp.level > 0) {
     const slots = {
@@ -3545,15 +3574,6 @@ export async function castCombatSpellAction(input: {
   const castMod = abilityModifier(castScore);
   const atkBonus = spellAttackBonus(castScore, charRes.data.level);
   const saveDc = spellSaveDc(castScore, charRes.data.level);
-
-  const profile = classifyCombatSpell({
-    name: sp.name,
-    slug: sp.slug,
-    level: sp.level,
-    rangeText: sp.range_text,
-    description: sp.description,
-    casterLevel: charRes.data.level,
-  });
 
   // Mark caster action economy
   const actionPatch: Database["public"]["Tables"]["encounter_combatants"]["Update"] =

@@ -10,8 +10,11 @@ import {
   Dices,
   EyeOff,
   Flag,
+  Loader2,
   Lock,
   MapPin,
+  MapPinOff,
+  Pencil,
   Plus,
   ScrollText,
   Search,
@@ -45,14 +48,27 @@ import {
   saveNpcSecretsAction,
   toggleQuestObjectiveAction,
   updateCampaignWorldMapAction,
+  updateFactionAction,
+  updateLocationAction,
+  updateNpcAction,
+  updateQuestAction,
   updateQuestStatusAction,
 } from "./actions";
 import { DmAssistantPanel } from "./dm-assistant-panel";
 import { InteractiveAtlasMap } from "@/components/world/interactive-atlas-map";
+import { StoryAssetPicker } from "@/components/campaigns/story-asset-picker";
 import { ActionTooltip } from "@/components/ui/help-tooltip";
 import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -162,6 +178,9 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
 
   // Interactive Atlas Pin Placement + Custom Map Upload state
   const [pinningLocationId, setPinningLocationId] = useState<string | null>(null);
+  const [localPinOverrides, setLocalPinOverrides] = useState<
+    Record<string, { map_x: number | null; map_y: number | null }>
+  >({});
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(
     data.locations[0]?.id ?? null,
   );
@@ -238,9 +257,72 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
   const [sparkNpc, setSparkNpc] = useState(RANDOM_NPCS[0]!);
   const [sparkHook, setSparkHook] = useState(RANDOM_HOOKS[0]!);
 
+  // Full CRUD Edit Modals (Location, Faction, NPC, Quest)
+  const [editingLocation, setEditingLocation] = useState<WorldLocation | null>(null);
+  const [eLocName, setELocName] = useState("");
+  const [eLocType, setELocType] = useState<(typeof LOCATION_TYPES)[number]["value"]>("city");
+  const [eLocParent, setELocParent] = useState("none");
+  const [eLocSummary, setELocSummary] = useState("");
+  const [eLocLore, setELocLore] = useState("");
+  const [eLocVisible, setELocVisible] = useState(true);
+
+  const [editingFaction, setEditingFaction] = useState<WorldFaction | null>(null);
+  const [eFacName, setEFacName] = useState("");
+  const [eFacAlignment, setEFacAlignment] = useState("");
+  const [eFacStanding, setEFacStanding] = useState<
+    "allied" | "friendly" | "neutral" | "wary" | "hostile"
+  >("neutral");
+  const [eFacHqId, setEFacHqId] = useState("none");
+  const [eFacGoals, setEFacGoals] = useState("");
+  const [eFacDesc, setEFacDesc] = useState("");
+  const [eFacVisible, setEFacVisible] = useState(true);
+
+  const [editingNpc, setEditingNpc] = useState<WorldNpc | null>(null);
+  const [eNpcName, setENpcName] = useState("");
+  const [eNpcRole, setENpcRole] = useState("");
+  const [eNpcSpecies, setENpcSpecies] = useState("");
+  const [eNpcAlignment, setENpcAlignment] = useState("");
+  const [eNpcDisposition, setENpcDisposition] = useState<
+    "ally" | "friendly" | "neutral" | "suspicious" | "hostile" | "deceased"
+  >("neutral");
+  const [eNpcLocationId, setENpcLocationId] = useState("none");
+  const [eNpcFactionId, setENpcFactionId] = useState("none");
+  const [eNpcPortrait, setENpcPortrait] = useState("");
+  const [eNpcAppearance, setENpcAppearance] = useState("");
+  const [eNpcPersonality, setENpcPersonality] = useState("");
+  const [eNpcMotivation, setENpcMotivation] = useState("");
+  const [eNpcVisible, setENpcVisible] = useState(true);
+  const [eNpcSecrets, setENpcSecrets] = useState("");
+  const [eNpcPlotHooks, setENpcPlotHooks] = useState("");
+  const [eNpcStatblock, setENpcStatblock] = useState("");
+
+  const [editingQuest, setEditingQuest] = useState<WorldQuest | null>(null);
+  const [eQuestTitle, setEQuestTitle] = useState("");
+  const [eQuestSummary, setEQuestSummary] = useState("");
+  const [eQuestStatus, setEQuestStatus] = useState<
+    "available" | "active" | "completed" | "failed"
+  >("active");
+  const [eQuestPriority, setEQuestPriority] = useState<
+    "main" | "side" | "personal" | "urgent"
+  >("main");
+  const [eQuestReward, setEQuestReward] = useState("");
+  const [eQuestGiverId, setEQuestGiverId] = useState("none");
+  const [eQuestLocationId, setEQuestLocationId] = useState("none");
+  const [eQuestVisible, setEQuestVisible] = useState(true);
+
+  // Merge optimistic pin overrides onto server locations for 0ms drag/place/unpin feel
+  const effectiveLocations = useMemo(
+    () =>
+      data.locations.map((loc) => {
+        const ov = localPinOverrides[loc.id];
+        return ov ? { ...loc, map_x: ov.map_x, map_y: ov.map_y } : loc;
+      }),
+    [data.locations, localPinOverrides],
+  );
+
   const locationMap = useMemo(
-    () => new Map(data.locations.map((l) => [l.id, l])),
-    [data.locations],
+    () => new Map(effectiveLocations.map((l) => [l.id, l])),
+    [effectiveLocations],
   );
   const factionMap = useMemo(
     () => new Map(data.factions.map((f) => [f.id, f])),
@@ -254,14 +336,14 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
   const q = search.trim().toLowerCase();
   const filteredLocations = useMemo(
     () =>
-      data.locations.filter(
+      effectiveLocations.filter(
         (l) =>
           !q ||
           l.name.toLowerCase().includes(q) ||
           l.location_type.toLowerCase().includes(q) ||
           l.summary.toLowerCase().includes(q),
       ),
-    [data.locations, q],
+    [effectiveLocations, q],
   );
   const filteredNpcs = useMemo(
     () =>
@@ -301,8 +383,8 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
   );
 
   const selectedLocation: WorldLocation | null =
-    data.locations.find((l) => l.id === selectedLocationId) ??
-    data.locations[0] ??
+    effectiveLocations.find((l) => l.id === selectedLocationId) ??
+    effectiveLocations[0] ??
     null;
 
   if (!data.campaignId) {
@@ -331,25 +413,271 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
 
   const campaignId = data.campaignId;
 
-  function handleAtlasClick(e: React.MouseEvent<HTMLDivElement>) {
-    if (!data.isDm || !pinningLocationId) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const mapX = Number(
-      Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100)).toFixed(2),
-    );
-    const mapY = Number(
-      Math.min(100, Math.max(0, ((e.clientY - rect.top) / rect.height) * 100)).toFixed(2),
-    );
-    const targetId = pinningLocationId;
+  function startPinningLocation(loc: WorldLocation) {
+    if (!data.isDm) return;
+    if (pinningLocationId === loc.id) {
+      setPinningLocationId(null);
+      toast.info("Mode pasang pin dibatalkan.");
+      return;
+    }
+    setSelectedLocationId(loc.id);
+    setPinningLocationId(loc.id);
+    toast.info(`📍 Klik titik di peta untuk menaruh pin "${loc.name}"`, {
+      id: "world-pin-mode",
+      duration: 5000,
+    });
+  }
+
+  function handleSavePinCoordinates(
+    targetId: string,
+    mapX: number,
+    mapY: number,
+    isDragMove = false,
+  ) {
+    if (!data.isDm) return;
+    const locName = locationMap.get(targetId)?.name ?? "Lokasi";
     setPinningLocationId(null);
+    setSelectedLocationId(targetId);
+    setLocalPinOverrides((prev) => ({
+      ...prev,
+      [targetId]: { map_x: mapX, map_y: mapY },
+    }));
 
     startTransition(async () => {
       const res = await pinLocationAction({ locationId: targetId, mapX, mapY });
       if (res.error) {
         toast.error(res.error);
+        setLocalPinOverrides((prev) => {
+          const next = { ...prev };
+          delete next[targetId];
+          return next;
+        });
       } else {
-        toast.success(`Pin lokasi dipasang di (${mapX}%, ${mapY}%)`);
-        setSelectedLocationId(targetId);
+        toast.success(
+          isDragMove
+            ? `📍 Pin "${locName}" dipindahkan ke (${mapX}%, ${mapY}%)`
+            : `📍 Pin "${locName}" tersimpan di (${mapX}%, ${mapY}%)`,
+          { id: "world-pin-saved", duration: 4000 },
+        );
+        router.refresh();
+      }
+    });
+  }
+
+  function handleUnpinLocation(loc: WorldLocation) {
+    if (!data.isDm) return;
+    if (pinningLocationId === loc.id) setPinningLocationId(null);
+    setLocalPinOverrides((prev) => ({
+      ...prev,
+      [loc.id]: { map_x: null, map_y: null },
+    }));
+    startTransition(async () => {
+      const res = await pinLocationAction({
+        locationId: loc.id,
+        mapX: null,
+        mapY: null,
+      });
+      if (res.error) {
+        toast.error(res.error);
+        setLocalPinOverrides((prev) => {
+          const next = { ...prev };
+          delete next[loc.id];
+          return next;
+        });
+      } else {
+        toast.success(`Pin "${loc.name}" dilepas dari peta.`, {
+          id: "world-pin-removed",
+          duration: 4000,
+        });
+        router.refresh();
+      }
+    });
+  }
+
+  function openEditLocationModal(loc: WorldLocation) {
+    setEditingLocation(loc);
+    setELocName(loc.name);
+    const validType = LOCATION_TYPES.some((lt) => lt.value === loc.location_type)
+      ? (loc.location_type as (typeof LOCATION_TYPES)[number]["value"])
+      : "city";
+    setELocType(validType);
+    setELocParent(loc.parent_location_id ?? "none");
+    setELocSummary(loc.summary ?? "");
+    setELocLore(loc.lore ?? "");
+    setELocVisible(!loc.is_dm_only);
+  }
+
+  function handleSaveLocationEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingLocation) return;
+    startTransition(async () => {
+      const res = await updateLocationAction({
+        locationId: editingLocation.id,
+        campaignId,
+        name: eLocName,
+        locationType: eLocType,
+        parentLocationId: eLocParent === "none" ? null : eLocParent,
+        summary: eLocSummary,
+        lore: eLocLore,
+        isVisibleToPlayers: eLocVisible,
+      });
+      if (res.error) {
+        toast.error(res.error);
+      } else {
+        toast.success(`Lokasi "${eLocName.trim()}" berhasil diperbarui!`);
+        setEditingLocation(null);
+        router.refresh();
+      }
+    });
+  }
+
+  function openEditFactionModal(fac: WorldFaction) {
+    setEditingFaction(fac);
+    setEFacName(fac.name);
+    setEFacAlignment(fac.alignment ?? "");
+    const validStanding = (
+      ["allied", "friendly", "neutral", "wary", "hostile"] as const
+    ).includes(fac.standing as "neutral")
+      ? (fac.standing as "allied" | "friendly" | "neutral" | "wary" | "hostile")
+      : "neutral";
+    setEFacStanding(validStanding);
+    setEFacHqId(fac.headquarters_location_id ?? "none");
+    setEFacGoals(fac.goals ?? "");
+    setEFacDesc(fac.description ?? "");
+    setEFacVisible(!fac.is_dm_only);
+  }
+
+  function handleSaveFactionEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingFaction) return;
+    startTransition(async () => {
+      const res = await updateFactionAction({
+        factionId: editingFaction.id,
+        campaignId,
+        name: eFacName,
+        headquartersLocationId: eFacHqId === "none" ? null : eFacHqId,
+        alignment: eFacAlignment,
+        standing: eFacStanding,
+        goals: eFacGoals,
+        description: eFacDesc,
+        isVisibleToPlayers: eFacVisible,
+      });
+      if (res.error) {
+        toast.error(res.error);
+      } else {
+        toast.success(`Fraksi "${eFacName.trim()}" berhasil diperbarui!`);
+        setEditingFaction(null);
+        router.refresh();
+      }
+    });
+  }
+
+  function openEditNpcModal(npc: WorldNpc) {
+    setEditingNpc(npc);
+    setENpcName(npc.name);
+    setENpcRole(npc.title_role ?? "");
+    setENpcSpecies(npc.species ?? "");
+    setENpcAlignment(npc.alignment ?? "");
+    const validDisp = (
+      ["ally", "friendly", "neutral", "suspicious", "hostile", "deceased"] as const
+    ).includes(npc.disposition as "neutral")
+      ? (npc.disposition as
+          | "ally"
+          | "friendly"
+          | "neutral"
+          | "suspicious"
+          | "hostile"
+          | "deceased")
+      : "neutral";
+    setENpcDisposition(validDisp);
+    setENpcLocationId(npc.location_id ?? "none");
+    setENpcFactionId(npc.faction_id ?? "none");
+    setENpcPortrait(npc.portrait_url ?? "");
+    setENpcAppearance(npc.appearance ?? "");
+    setENpcPersonality(npc.personality ?? "");
+    setENpcMotivation(npc.motivation ?? "");
+    setENpcVisible(!npc.is_dm_only);
+    setENpcSecrets(npc.dm_secrets?.secrets ?? "");
+    setENpcPlotHooks(npc.dm_secrets?.plot_hooks ?? "");
+    setENpcStatblock(npc.dm_secrets?.statblock_notes ?? "");
+  }
+
+  function handleSaveNpcEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingNpc) return;
+    startTransition(async () => {
+      const res = await updateNpcAction({
+        npcId: editingNpc.id,
+        campaignId,
+        name: eNpcName,
+        titleRole: eNpcRole,
+        species: eNpcSpecies,
+        alignment: eNpcAlignment,
+        disposition: eNpcDisposition,
+        locationId: eNpcLocationId === "none" ? null : eNpcLocationId,
+        factionId: eNpcFactionId === "none" ? null : eNpcFactionId,
+        portraitUrl: eNpcPortrait.trim() || null,
+        appearance: eNpcAppearance,
+        personality: eNpcPersonality,
+        motivation: eNpcMotivation,
+        isVisibleToPlayers: eNpcVisible,
+        dmSecrets: eNpcSecrets,
+        dmPlotHooks: eNpcPlotHooks,
+        dmStatblockNotes: eNpcStatblock,
+      });
+      if (res.error) {
+        toast.error(res.error);
+      } else {
+        toast.success(`NPC "${eNpcName.trim()}" berhasil diperbarui!`);
+        setEditingNpc(null);
+        router.refresh();
+      }
+    });
+  }
+
+  function openEditQuestModal(quest: WorldQuest) {
+    setEditingQuest(quest);
+    setEQuestTitle(quest.title);
+    setEQuestSummary(quest.summary ?? "");
+    const validStatus = (
+      ["available", "active", "completed", "failed"] as const
+    ).includes(quest.status as "active")
+      ? (quest.status as "available" | "active" | "completed" | "failed")
+      : "active";
+    setEQuestStatus(validStatus);
+    const validPrio = (
+      ["main", "side", "personal", "urgent"] as const
+    ).includes(quest.priority as "main")
+      ? (quest.priority as "main" | "side" | "personal" | "urgent")
+      : "main";
+    setEQuestPriority(validPrio);
+    setEQuestReward(quest.reward_summary ?? "");
+    setEQuestGiverId(quest.quest_giver_npc_id ?? "none");
+    setEQuestLocationId(quest.location_id ?? "none");
+    setEQuestVisible(!quest.is_dm_only);
+  }
+
+  function handleSaveQuestEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingQuest) return;
+    startTransition(async () => {
+      const res = await updateQuestAction({
+        questId: editingQuest.id,
+        campaignId,
+        title: eQuestTitle,
+        summary: eQuestSummary,
+        status: eQuestStatus,
+        priority: eQuestPriority,
+        rewardSummary: eQuestReward,
+        questGiverNpcId: eQuestGiverId === "none" ? null : eQuestGiverId,
+        locationId: eQuestLocationId === "none" ? null : eQuestLocationId,
+        isVisibleToPlayers: eQuestVisible,
+      });
+      if (res.error) {
+        toast.error(res.error);
+      } else {
+        toast.success(`Quest "${eQuestTitle.trim()}" berhasil diperbarui!`);
+        setEditingQuest(null);
         router.refresh();
       }
     });
@@ -843,11 +1171,25 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                 hasCustomMap={Boolean(worldMapUrl)}
                 mapViewMode={mapViewMode}
                 onMapViewModeChange={setMapViewMode}
-                locations={data.locations}
+                locations={effectiveLocations}
                 selectedLocationId={selectedLocation?.id ?? null}
                 onSelectLocation={setSelectedLocationId}
                 pinningLocationId={pinningLocationId}
-                onAtlasClick={handleAtlasClick}
+                pinningLocationName={
+                  pinningLocationId
+                    ? (locationMap.get(pinningLocationId)?.name ?? null)
+                    : null
+                }
+                onCancelPinning={() => {
+                  setPinningLocationId(null);
+                  toast.info("Mode pasang pin dibatalkan.");
+                }}
+                onPlacePin={(locId, mapX, mapY) =>
+                  handleSavePinCoordinates(locId, mapX, mapY, false)
+                }
+                onMovePin={(locId, mapX, mapY) =>
+                  handleSavePinCoordinates(locId, mapX, mapY, true)
+                }
                 isDm={data.isDm}
                 isUploadingMap={isUploadingMap}
                 onWorldMapUpload={handleWorldMapUpload}
@@ -881,27 +1223,48 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                       )}
                     </div>
                     {data.isDm && (
-                      <div className="flex shrink-0 items-center gap-1">
+                      <div className="flex flex-wrap shrink-0 items-center justify-end gap-1">
                         <ActionTooltip
-                          title="Pasang Pin Lokasi"
-                          content="Klik tombol ini lalu ketuk titik mana saja pada peta untuk menandai posisi lokasi ini."
+                          title="Pin di Peta"
+                          content="Klik tombol ini lalu klik titik mana saja pada World Map untuk menaruh pin lokasi ini."
                         >
                           <Button
                             size="xs"
                             variant="outline"
-                            onClick={() =>
-                              setPinningLocationId(
-                                pinningLocationId === selectedLocation.id
-                                  ? null
-                                  : selectedLocation.id,
-                              )
-                            }
-                            className="border-gold/40 text-gold-bright"
+                            onClick={() => startPinningLocation(selectedLocation)}
+                            className={cn(
+                              "border-gold/40 text-gold-bright",
+                              pinningLocationId === selectedLocation.id &&
+                                "bg-gold text-abyss font-semibold",
+                            )}
                           >
                             <MapPin className="size-3" />
                             {pinningLocationId === selectedLocation.id
-                              ? "Batal"
-                              : "Pasang Pin"}
+                              ? "Batal Pin"
+                              : "📍 Pin di Peta"}
+                          </Button>
+                        </ActionTooltip>
+                        {selectedLocation.map_x !== null && (
+                          <ActionTooltip content="Lepas pin lokasi ini dari peta">
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={isPending}
+                              onClick={() => handleUnpinLocation(selectedLocation)}
+                              className="border-border text-ink-secondary hover:text-amber-300"
+                            >
+                              <MapPinOff className="size-3" /> Unpin
+                            </Button>
+                          </ActionTooltip>
+                        )}
+                        <ActionTooltip content="Edit detail lokasi ini">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => openEditLocationModal(selectedLocation)}
+                            className="border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15"
+                          >
+                            <Pencil className="size-3" /> Edit
                           </Button>
                         </ActionTooltip>
                         <ActionTooltip content="Hapus lokasi ini dari atlas campaign">
@@ -910,20 +1273,20 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                             variant="ghost"
                             onClick={() =>
                               startTransition(async () => {
-                              const r = await deleteLocationAction(selectedLocation.id);
-                              if (r.error) toast.error(r.error);
-                              else {
-                                toast.success("Lokasi dihapus");
-                                setSelectedLocationId(null);
-                                router.refresh();
-                              }
-                            })
-                          }
-                          className="text-ink-muted hover:text-red-400"
-                          title="Hapus lokasi"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
+                                const r = await deleteLocationAction(selectedLocation.id);
+                                if (r.error) toast.error(r.error);
+                                else {
+                                  toast.success("Lokasi dihapus");
+                                  setSelectedLocationId(null);
+                                  router.refresh();
+                                }
+                              })
+                            }
+                            className="text-ink-muted hover:text-red-400"
+                            title="Hapus lokasi"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
                         </ActionTooltip>
                       </div>
                     )}
@@ -938,7 +1301,7 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                   )}
                   <div className="text-[11px] text-ink-muted">
                     {selectedLocation.map_x !== null
-                      ? `Koordinat Atlas: (${selectedLocation.map_x}%, ${selectedLocation.map_y}%)`
+                      ? `Koordinat Atlas: (${selectedLocation.map_x}%, ${selectedLocation.map_y}%) — DM bisa seret pin langsung di peta`
                       : "Belum dipasang pin di atlas"}
                   </div>
                 </div>
@@ -954,26 +1317,60 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                   </p>
                 ) : (
                   filteredLocations.map((loc) => (
-                    <button
+                    <div
                       key={loc.id}
-                      type="button"
-                      onClick={() => setSelectedLocationId(loc.id)}
                       className={cn(
-                        "flex w-full items-center justify-between rounded px-2.5 py-2 text-left text-xs transition-colors",
+                        "flex items-center justify-between gap-2 rounded px-2 py-1.5 text-xs transition-colors",
                         selectedLocation?.id === loc.id
                           ? "bg-gold/15 text-gold-bright"
                           : "hover:bg-surface text-parchment",
                       )}
                     >
-                      <span className="truncate font-medium">
-                        {loc.parent_location_id ? "↳ " : ""}
-                        {loc.name}
-                      </span>
-                      <span className="flex items-center gap-1.5 text-[10px] text-ink-muted">
-                        {loc.is_dm_only && <Lock className="size-3 text-amber-400" />}
-                        {LOCATION_TYPES.find((lt) => lt.value === loc.location_type)?.label ?? loc.location_type}
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedLocationId(loc.id)}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                      >
+                        <span className="truncate font-medium">
+                          {loc.parent_location_id ? "↳ " : ""}
+                          {loc.name}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1 text-[10px] text-ink-muted">
+                          {loc.map_x !== null && (
+                            <MapPin className="size-3 text-gold" />
+                          )}
+                          {loc.is_dm_only && <Lock className="size-3 text-amber-400" />}
+                          {LOCATION_TYPES.find((lt) => lt.value === loc.location_type)?.label ?? loc.location_type}
+                        </span>
+                      </button>
+                      {data.isDm && (
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="ghost"
+                            title={`Pin "${loc.name}" di peta`}
+                            onClick={() => startPinningLocation(loc)}
+                            className={cn(
+                              "text-gold hover:bg-gold/15",
+                              pinningLocationId === loc.id && "bg-gold text-abyss",
+                            )}
+                          >
+                            <MapPin className="size-3" />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="ghost"
+                            title={`Edit "${loc.name}"`}
+                            onClick={() => openEditLocationModal(loc)}
+                            className="text-ink-muted hover:text-gold-bright"
+                          >
+                            <Pencil className="size-3" />
+                          </Button>
+                        </div>
+                      )}
+                    </div>
                   ))
                 )}
               </div>
@@ -1194,50 +1591,71 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
               {filteredNpcs.map((npc) => (
                 <div key={npc.id} className="panel-stone rounded-md p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <h3 className="font-display text-base font-semibold text-parchment">
-                          {npc.name}
-                        </h3>
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "text-[10px]",
-                            DISPOSITION_COLORS[npc.disposition] ?? "",
-                          )}
-                        >
-                          {DISPOSITION_LABELS[npc.disposition] ?? npc.disposition}
-                        </Badge>
-                        {npc.is_dm_only && (
-                          <Badge variant="outline" className="border-amber-500/40 text-[10px] text-amber-300">
-                            <Lock className="mr-1 size-2.5" /> Rahasia
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      {npc.portrait_url && (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={npc.portrait_url}
+                          alt={npc.name}
+                          className="size-10 shrink-0 rounded-full border border-gold/40 object-cover bg-abyss"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h3 className="font-display text-base font-semibold text-parchment">
+                            {npc.name}
+                          </h3>
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "text-[10px]",
+                              DISPOSITION_COLORS[npc.disposition] ?? "",
+                            )}
+                          >
+                            {DISPOSITION_LABELS[npc.disposition] ?? npc.disposition}
                           </Badge>
-                        )}
+                          {npc.is_dm_only && (
+                            <Badge variant="outline" className="border-amber-500/40 text-[10px] text-amber-300">
+                              <Lock className="mr-1 size-2.5" /> Rahasia
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-xs text-gold">
+                          {[npc.title_role, npc.species, npc.alignment]
+                            .filter(Boolean)
+                            .join(" · ") || "Karakter Campaign"}
+                        </p>
                       </div>
-                      <p className="text-xs text-gold">
-                        {[npc.title_role, npc.species, npc.alignment]
-                          .filter(Boolean)
-                          .join(" · ") || "Karakter Campaign"}
-                      </p>
                     </div>
                     {data.isDm && (
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        onClick={() =>
-                          startTransition(async () => {
-                            const r = await deleteNpcAction(npc.id);
-                            if (r.error) toast.error(r.error);
-                            else {
-                              toast.success("NPC dihapus");
-                              router.refresh();
-                            }
-                          })
-                        }
-                        className="text-ink-muted hover:text-red-400"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => openEditNpcModal(npc)}
+                          className="border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15"
+                        >
+                          <Pencil className="size-3" /> Edit
+                        </Button>
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          onClick={() =>
+                            startTransition(async () => {
+                              const r = await deleteNpcAction(npc.id);
+                              if (r.error) toast.error(r.error);
+                              else {
+                                toast.success("NPC dihapus");
+                                router.refresh();
+                              }
+                            })
+                          }
+                          className="text-ink-muted hover:text-red-400"
+                          title="Hapus NPC"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </div>
                     )}
                   </div>
 
@@ -1592,9 +2010,10 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                       </div>
 
                       {data.isDm && (
-                        <div className="flex items-center gap-2">
-                          <div className="w-36">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="w-32">
                             <FantasySelect
+                              size="sm"
                               value={quest.status}
                               onValueChange={(v) =>
                                 startTransition(async () => {
@@ -1615,6 +2034,14 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                             />
                           </div>
                           <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => openEditQuestModal(quest)}
+                            className="border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15"
+                          >
+                            <Pencil className="size-3" /> Edit
+                          </Button>
+                          <Button
                             size="icon-xs"
                             variant="ghost"
                             onClick={() =>
@@ -1628,6 +2055,7 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                               })
                             }
                             className="text-ink-muted hover:text-red-400"
+                            title="Hapus quest"
                           >
                             <Trash2 className="size-3.5" />
                           </Button>
@@ -1904,23 +2332,34 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                       </p>
                     </div>
                     {data.isDm && (
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        onClick={() =>
-                          startTransition(async () => {
-                            const r = await deleteFactionAction(fac.id);
-                            if (r.error) toast.error(r.error);
-                            else {
-                              toast.success("Faksi dihapus");
-                              router.refresh();
-                            }
-                          })
-                        }
-                        className="text-ink-muted hover:text-red-400"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => openEditFactionModal(fac)}
+                          className="border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15"
+                        >
+                          <Pencil className="size-3" /> Edit
+                        </Button>
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          onClick={() =>
+                            startTransition(async () => {
+                              const r = await deleteFactionAction(fac.id);
+                              if (r.error) toast.error(r.error);
+                              else {
+                                toast.success("Faksi dihapus");
+                                router.refresh();
+                              }
+                            })
+                          }
+                          className="text-ink-muted hover:text-red-400"
+                          title="Hapus fraksi"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </div>
                     )}
                   </div>
                   {fac.goals && (
@@ -2052,6 +2491,578 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
           </TabsContent>
         )}
       </Tabs>
+
+      {/* ── EDIT LOCATION DIALOG ──────────────────────────────────────────── */}
+      <Dialog
+        open={Boolean(editingLocation)}
+        onOpenChange={(open) => !open && setEditingLocation(null)}
+      >
+        <DialogContent className="max-h-[90dvh] overflow-y-auto border-gold/40 bg-obsidian text-parchment sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg text-gold-bright flex items-center gap-2">
+              <Pencil className="size-4 text-gold" /> Edit Lokasi
+            </DialogTitle>
+            <DialogDescription className="text-xs text-ink-secondary">
+              Perbarui nama, kategori, deskripsi, catatan lore, dan visibilitas pemain untuk lokasi ini.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveLocationEdit} className="space-y-3 text-xs">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="eloc-name" className="text-xs">Nama Lokasi *</Label>
+                <Input
+                  id="eloc-name"
+                  required
+                  value={eLocName}
+                  onChange={(e) => setELocName(e.target.value)}
+                  className="bg-surface border-border"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Tipe / Kategori</Label>
+                <FantasySelect
+                  size="sm"
+                  value={eLocType}
+                  onValueChange={(v) =>
+                    setELocType(v as (typeof LOCATION_TYPES)[number]["value"])
+                  }
+                  options={LOCATION_TYPES.map((lt) => ({
+                    value: lt.value,
+                    label: lt.label,
+                  }))}
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Lokasi Induk (Opsional)</Label>
+              <FantasySelect
+                size="sm"
+                value={eLocParent}
+                onValueChange={setELocParent}
+                options={[
+                  { value: "none", label: "— Tidak ada induk —" },
+                  ...effectiveLocations
+                    .filter((l) => l.id !== editingLocation?.id)
+                    .map((l) => ({ value: l.id, label: l.name })),
+                ]}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="eloc-summary" className="text-xs">Ringkasan / Deskripsi Publik</Label>
+              <Textarea
+                id="eloc-summary"
+                rows={2}
+                value={eLocSummary}
+                onChange={(e) => setELocSummary(e.target.value)}
+                className="bg-surface border-border text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="eloc-lore" className="text-xs">Catatan / Lore Lengkap</Label>
+              <Textarea
+                id="eloc-lore"
+                rows={4}
+                value={eLocLore}
+                onChange={(e) => setELocLore(e.target.value)}
+                className="bg-surface border-border text-xs"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-parchment cursor-pointer">
+              <input
+                type="checkbox"
+                checked={eLocVisible}
+                onChange={(e) => setELocVisible(e.target.checked)}
+                className="accent-gold"
+              />
+              <span>Terlihat oleh Pemain (hapus centang untuk Khusus DM)</span>
+            </label>
+            <DialogFooter className="gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditingLocation(null)}
+                className="border-border bg-surface"
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                disabled={isPending}
+                className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+              >
+                {isPending && <Loader2 className="size-3.5 animate-spin" />}
+                Simpan Lokasi
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── EDIT FACTION DIALOG ───────────────────────────────────────────── */}
+      <Dialog
+        open={Boolean(editingFaction)}
+        onOpenChange={(open) => !open && setEditingFaction(null)}
+      >
+        <DialogContent className="max-h-[90dvh] overflow-y-auto border-gold/40 bg-obsidian text-parchment sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg text-gold-bright flex items-center gap-2">
+              <Pencil className="size-4 text-gold" /> Edit Fraksi
+            </DialogTitle>
+            <DialogDescription className="text-xs text-ink-secondary">
+              Perbarui nama, sikap/reputasi, markas, agenda, deskripsi, dan visibilitas pemain.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveFactionEdit} className="space-y-3 text-xs">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="efac-name" className="text-xs">Nama Fraksi *</Label>
+                <Input
+                  id="efac-name"
+                  required
+                  value={eFacName}
+                  onChange={(e) => setEFacName(e.target.value)}
+                  className="bg-surface border-border"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Sikap / Reputasi</Label>
+                <FantasySelect
+                  size="sm"
+                  value={eFacStanding}
+                  onValueChange={(v) =>
+                    setEFacStanding(
+                      v as "allied" | "friendly" | "neutral" | "wary" | "hostile",
+                    )
+                  }
+                  options={[
+                    { value: "allied", label: "Bersekutu" },
+                    { value: "friendly", label: "Ramah" },
+                    { value: "neutral", label: "Netral" },
+                    { value: "wary", label: "Waspada" },
+                    { value: "hostile", label: "Bermusuhan" },
+                  ]}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="efac-align" className="text-xs">Alignment</Label>
+                <Input
+                  id="efac-align"
+                  value={eFacAlignment}
+                  onChange={(e) => setEFacAlignment(e.target.value)}
+                  className="bg-surface border-border"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Markas Lokasi</Label>
+                <FantasySelect
+                  size="sm"
+                  value={eFacHqId}
+                  onValueChange={setEFacHqId}
+                  options={[
+                    { value: "none", label: "— Tanpa Markas —" },
+                    ...effectiveLocations.map((l) => ({ value: l.id, label: l.name })),
+                  ]}
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="efac-goals" className="text-xs">Tujuan / Agenda</Label>
+              <Textarea
+                id="efac-goals"
+                rows={2}
+                value={eFacGoals}
+                onChange={(e) => setEFacGoals(e.target.value)}
+                className="bg-surface border-border text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="efac-desc" className="text-xs">Deskripsi Fraksi</Label>
+              <Textarea
+                id="efac-desc"
+                rows={3}
+                value={eFacDesc}
+                onChange={(e) => setEFacDesc(e.target.value)}
+                className="bg-surface border-border text-xs"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-parchment cursor-pointer">
+              <input
+                type="checkbox"
+                checked={eFacVisible}
+                onChange={(e) => setEFacVisible(e.target.checked)}
+                className="accent-gold"
+              />
+              <span>Terlihat oleh Pemain (hapus centang untuk Khusus DM)</span>
+            </label>
+            <DialogFooter className="gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditingFaction(null)}
+                className="border-border bg-surface"
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                disabled={isPending}
+                className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+              >
+                {isPending && <Loader2 className="size-3.5 animate-spin" />}
+                Simpan Fraksi
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── EDIT NPC DIALOG ───────────────────────────────────────────────── */}
+      <Dialog
+        open={Boolean(editingNpc)}
+        onOpenChange={(open) => !open && setEditingNpc(null)}
+      >
+        <DialogContent className="max-h-[90dvh] overflow-y-auto border-gold/40 bg-obsidian text-parchment sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg text-gold-bright flex items-center gap-2">
+              <Pencil className="size-4 text-gold" /> Edit NPC
+            </DialogTitle>
+            <DialogDescription className="text-xs text-ink-secondary">
+              Perbarui profil publik, avatar, relasi lokasi/fraksi, visibilitas pemain, serta rahasia DM NPC ini.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveNpcEdit} className="space-y-3 text-xs">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="enpc-name" className="text-xs">Nama NPC *</Label>
+                <Input
+                  id="enpc-name"
+                  required
+                  value={eNpcName}
+                  onChange={(e) => setENpcName(e.target.value)}
+                  className="bg-surface border-border"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="enpc-role" className="text-xs">Gelar / Peran</Label>
+                <Input
+                  id="enpc-role"
+                  value={eNpcRole}
+                  onChange={(e) => setENpcRole(e.target.value)}
+                  className="bg-surface border-border"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <div className="space-y-1">
+                <Label htmlFor="enpc-species" className="text-xs">Ras / Spesies</Label>
+                <Input
+                  id="enpc-species"
+                  value={eNpcSpecies}
+                  onChange={(e) => setENpcSpecies(e.target.value)}
+                  className="bg-surface border-border"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="enpc-align" className="text-xs">Alignment</Label>
+                <Input
+                  id="enpc-align"
+                  value={eNpcAlignment}
+                  onChange={(e) => setENpcAlignment(e.target.value)}
+                  className="bg-surface border-border"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Sikap</Label>
+                <FantasySelect
+                  size="sm"
+                  value={eNpcDisposition}
+                  onValueChange={(v) =>
+                    setENpcDisposition(
+                      v as
+                        | "ally"
+                        | "friendly"
+                        | "neutral"
+                        | "suspicious"
+                        | "hostile"
+                        | "deceased",
+                    )
+                  }
+                  options={[
+                    { value: "ally", label: "Sekutu" },
+                    { value: "friendly", label: "Ramah" },
+                    { value: "neutral", label: "Netral" },
+                    { value: "suspicious", label: "Mencurigakan" },
+                    { value: "hostile", label: "Musuh" },
+                    { value: "deceased", label: "Gugur" },
+                  ]}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label className="text-xs">Lokasi</Label>
+                <FantasySelect
+                  size="sm"
+                  value={eNpcLocationId}
+                  onValueChange={setENpcLocationId}
+                  options={[
+                    { value: "none", label: "— Tanpa Lokasi —" },
+                    ...effectiveLocations.map((l) => ({ value: l.id, label: l.name })),
+                  ]}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Fraksi</Label>
+                <FantasySelect
+                  size="sm"
+                  value={eNpcFactionId}
+                  onValueChange={setENpcFactionId}
+                  options={[
+                    { value: "none", label: "— Tanpa Fraksi —" },
+                    ...data.factions.map((f) => ({ value: f.id, label: f.name })),
+                  ]}
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Gambar / Avatar NPC</Label>
+              <StoryAssetPicker
+                kind="portrait"
+                value={eNpcPortrait}
+                onChange={setENpcPortrait}
+                userId={data.userId}
+                compact
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <div className="space-y-1">
+                <Label htmlFor="enpc-app" className="text-xs">Penampilan</Label>
+                <Textarea
+                  id="enpc-app"
+                  rows={2}
+                  value={eNpcAppearance}
+                  onChange={(e) => setENpcAppearance(e.target.value)}
+                  className="bg-surface border-border text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="enpc-pers" className="text-xs">Kepribadian</Label>
+                <Textarea
+                  id="enpc-pers"
+                  rows={2}
+                  value={eNpcPersonality}
+                  onChange={(e) => setENpcPersonality(e.target.value)}
+                  className="bg-surface border-border text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="enpc-mot" className="text-xs">Motivasi</Label>
+                <Textarea
+                  id="enpc-mot"
+                  rows={2}
+                  value={eNpcMotivation}
+                  onChange={(e) => setENpcMotivation(e.target.value)}
+                  className="bg-surface border-border text-xs"
+                />
+              </div>
+            </div>
+            <div className="rounded border border-amber-500/35 bg-amber-500/5 p-2.5 space-y-2">
+              <p className="text-[11px] font-semibold text-amber-300 flex items-center gap-1">
+                <Lock className="size-3" /> Catatan Rahasia DM (Sinkron dengan Rahasia NPC)
+              </p>
+              <Textarea
+                rows={2}
+                placeholder="Rahasia tersembunyi NPC…"
+                value={eNpcSecrets}
+                onChange={(e) => setENpcSecrets(e.target.value)}
+                className="bg-surface border-border text-xs"
+              />
+              <Textarea
+                rows={2}
+                placeholder="Plot hooks / pemicu cerita…"
+                value={eNpcPlotHooks}
+                onChange={(e) => setENpcPlotHooks(e.target.value)}
+                className="bg-surface border-border text-xs"
+              />
+              <Input
+                placeholder="Catatan statblock (mis. Noble, AC 15, HP 9)…"
+                value={eNpcStatblock}
+                onChange={(e) => setENpcStatblock(e.target.value)}
+                className="bg-surface border-border text-xs"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-parchment cursor-pointer">
+              <input
+                type="checkbox"
+                checked={eNpcVisible}
+                onChange={(e) => setENpcVisible(e.target.checked)}
+                className="accent-gold"
+              />
+              <span>Terlihat oleh Pemain (hapus centang untuk NPC Rahasia DM)</span>
+            </label>
+            <DialogFooter className="gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditingNpc(null)}
+                className="border-border bg-surface"
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                disabled={isPending}
+                className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+              >
+                {isPending && <Loader2 className="size-3.5 animate-spin" />}
+                Simpan NPC
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── EDIT QUEST DIALOG ─────────────────────────────────────────────── */}
+      <Dialog
+        open={Boolean(editingQuest)}
+        onOpenChange={(open) => !open && setEditingQuest(null)}
+      >
+        <DialogContent className="max-h-[90dvh] overflow-y-auto border-gold/40 bg-obsidian text-parchment sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg text-gold-bright flex items-center gap-2">
+              <Pencil className="size-4 text-gold" /> Edit Quest
+            </DialogTitle>
+            <DialogDescription className="text-xs text-ink-secondary">
+              Perbarui judul, deskripsi, pemberi quest, lokasi, hadiah, status, dan visibilitas pemain.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveQuestEdit} className="space-y-3 text-xs">
+            <div className="space-y-1">
+              <Label htmlFor="equest-title" className="text-xs">Judul Quest *</Label>
+              <Input
+                id="equest-title"
+                required
+                value={eQuestTitle}
+                onChange={(e) => setEQuestTitle(e.target.value)}
+                className="bg-surface border-border"
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label className="text-xs">Status</Label>
+                <FantasySelect
+                  size="sm"
+                  value={eQuestStatus}
+                  onValueChange={(v) =>
+                    setEQuestStatus(
+                      v as "available" | "active" | "completed" | "failed",
+                    )
+                  }
+                  options={[
+                    { value: "available", label: "Tersedia" },
+                    { value: "active", label: "Aktif" },
+                    { value: "completed", label: "Selesai" },
+                    { value: "failed", label: "Gagal" },
+                  ]}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Prioritas</Label>
+                <FantasySelect
+                  size="sm"
+                  value={eQuestPriority}
+                  onValueChange={(v) =>
+                    setEQuestPriority(
+                      v as "main" | "side" | "personal" | "urgent",
+                    )
+                  }
+                  options={[
+                    { value: "main", label: "Utama (Main)" },
+                    { value: "side", label: "Sampingan (Side)" },
+                    { value: "personal", label: "Personal" },
+                    { value: "urgent", label: "Mendesak (Urgent)" },
+                  ]}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label className="text-xs">Pemberi Quest (NPC)</Label>
+                <FantasySelect
+                  size="sm"
+                  value={eQuestGiverId}
+                  onValueChange={setEQuestGiverId}
+                  options={[
+                    { value: "none", label: "— Tanpa Pemberi —" },
+                    ...data.npcs.map((n) => ({ value: n.id, label: n.name })),
+                  ]}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Lokasi</Label>
+                <FantasySelect
+                  size="sm"
+                  value={eQuestLocationId}
+                  onValueChange={setEQuestLocationId}
+                  options={[
+                    { value: "none", label: "— Tanpa Lokasi —" },
+                    ...effectiveLocations.map((l) => ({ value: l.id, label: l.name })),
+                  ]}
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="equest-reward" className="text-xs">Hadiah</Label>
+              <Input
+                id="equest-reward"
+                value={eQuestReward}
+                onChange={(e) => setEQuestReward(e.target.value)}
+                placeholder="Mis. 300 GP + Potion of Healing"
+                className="bg-surface border-border"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="equest-summary" className="text-xs">Deskripsi Quest</Label>
+              <Textarea
+                id="equest-summary"
+                rows={3}
+                value={eQuestSummary}
+                onChange={(e) => setEQuestSummary(e.target.value)}
+                className="bg-surface border-border text-xs"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-parchment cursor-pointer">
+              <input
+                type="checkbox"
+                checked={eQuestVisible}
+                onChange={(e) => setEQuestVisible(e.target.checked)}
+                className="accent-gold"
+              />
+              <span>Terlihat oleh Pemain (hapus centang untuk Khusus DM)</span>
+            </label>
+            <DialogFooter className="gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditingQuest(null)}
+                className="border-border bg-surface"
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                disabled={isPending}
+                className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+              >
+                {isPending && <Loader2 className="size-3.5 animate-spin" />}
+                Simpan Quest
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -15,6 +15,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import type { WorldLocation } from "@/lib/data/world-data";
+import { computeRelativeMapPercent } from "@/lib/validation/world-schemas";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -45,7 +46,10 @@ interface InteractiveAtlasMapProps {
   selectedLocationId: string | null;
   onSelectLocation: (id: string) => void;
   pinningLocationId: string | null;
-  onAtlasClick: (e: React.MouseEvent<HTMLDivElement>) => void;
+  pinningLocationName?: string | null;
+  onCancelPinning?: () => void;
+  onPlacePin: (locationId: string, mapX: number, mapY: number) => void;
+  onMovePin?: (locationId: string, mapX: number, mapY: number) => void;
   isDm: boolean;
   isUploadingMap: boolean;
   onWorldMapUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
@@ -66,7 +70,10 @@ function AtlasCanvas({
   selectedLocationId,
   onSelectLocation,
   pinningLocationId,
-  onAtlasClick,
+  pinningLocationName,
+  onCancelPinning,
+  onPlacePin,
+  onMovePin,
   isDm,
   zoom,
   pan,
@@ -84,7 +91,10 @@ function AtlasCanvas({
   selectedLocationId: string | null;
   onSelectLocation: (id: string) => void;
   pinningLocationId: string | null;
-  onAtlasClick: (e: React.MouseEvent<HTMLDivElement>) => void;
+  pinningLocationName?: string | null;
+  onCancelPinning?: () => void;
+  onPlacePin: (locationId: string, mapX: number, mapY: number) => void;
+  onMovePin?: (locationId: string, mapX: number, mapY: number) => void;
   isDm: boolean;
   zoom: number;
   pan: { x: number; y: number };
@@ -94,6 +104,7 @@ function AtlasCanvas({
   fullscreen?: boolean;
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const mapSurfaceRef = useRef<HTMLDivElement | null>(null);
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStartRef = useRef<{
     distance: number;
@@ -110,9 +121,22 @@ function AtlasCanvas({
     panY: number;
     moved: boolean;
   } | null>(null);
-  const suppressClickRef = useRef(false);
+  const pinDragRef = useRef<{
+    locationId: string;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    moved: boolean;
+    lastX: number;
+    lastY: number;
+  } | null>(null);
   const lastTapRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [draggingPinPos, setDraggingPinPos] = useState<{
+    locationId: string;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const clampPan = useCallback(
     (nextX: number, nextY: number, currentZoom: number) => {
@@ -161,8 +185,12 @@ function AtlasCanvas({
   }, [zoom, pan.x, pan.y, clampPan, onZoomChange, onPanChange]);
 
   function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    // Allow clicking buttons inside without hijacking unless dragging
-    if ((e.target as HTMLElement).closest("button[data-map-pin='true']")) {
+    // Allow clicking/dragging map pins or cancel buttons without hijacking viewport pan
+    if (
+      (e.target as HTMLElement).closest(
+        "button[data-map-pin='true'], button[data-cancel-pin='true']",
+      )
+    ) {
       return;
     }
 
@@ -183,13 +211,12 @@ function AtlasCanvas({
       };
       dragStartRef.current = null;
       setIsDragging(true);
-      suppressClickRef.current = true;
       return;
     }
 
     if (pointersRef.current.size === 1) {
       // Double-tap / double-click quick zoom toggle (when not pinning)
-      const now = Date.now();
+      const now = e.timeStamp;
       if (!pinningLocationId && now - lastTapRef.current < 280) {
         lastTapRef.current = 0;
         if (zoom > 1.25) {
@@ -197,7 +224,6 @@ function AtlasCanvas({
         } else {
           onZoomChange(2.0);
         }
-        suppressClickRef.current = true;
         return;
       }
       lastTapRef.current = now;
@@ -247,7 +273,6 @@ function AtlasCanvas({
     const deltaY = e.clientY - drag.y;
     if (!drag.moved && Math.hypot(deltaX, deltaY) > 6) {
       drag.moved = true;
-      suppressClickRef.current = true;
       setIsDragging(true);
     }
 
@@ -257,19 +282,104 @@ function AtlasCanvas({
   }
 
   function handlePointerEnd(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragStartRef.current;
+    const wasCleanTap = Boolean(
+      drag &&
+        drag.pointerId === e.pointerId &&
+        !drag.moved &&
+        e.type === "pointerup",
+    );
+
     pointersRef.current.delete(e.pointerId);
     if (pointersRef.current.size < 2) {
       pinchStartRef.current = null;
     }
-    if (dragStartRef.current?.pointerId === e.pointerId) {
+    if (drag?.pointerId === e.pointerId) {
       dragStartRef.current = null;
     }
     if (pointersRef.current.size === 0) {
       setIsDragging(false);
-      // Reset click suppression on next tick so onClick doesn't fire right after drag
-      window.setTimeout(() => {
-        suppressClickRef.current = false;
-      }, 40);
+    }
+
+    // Reliable click/tap-to-place pin (works even when viewportRef captures pointer!)
+    if (wasCleanTap && isDm && pinningLocationId && mapSurfaceRef.current) {
+      const rect = mapSurfaceRef.current.getBoundingClientRect();
+      const { mapX, mapY } = computeRelativeMapPercent(
+        e.clientX,
+        e.clientY,
+        rect,
+      );
+      onPlacePin(pinningLocationId, mapX, mapY);
+    }
+  }
+
+  function handlePinPointerDown(
+    e: React.PointerEvent<HTMLButtonElement>,
+    loc: WorldLocation,
+  ) {
+    // When placing a pin for another location, let clicking on top of an existing pin place it cleanly too
+    if (isDm && pinningLocationId && mapSurfaceRef.current) {
+      e.stopPropagation();
+      const rect = mapSurfaceRef.current.getBoundingClientRect();
+      const { mapX, mapY } = computeRelativeMapPercent(
+        e.clientX,
+        e.clientY,
+        rect,
+      );
+      onPlacePin(pinningLocationId, mapX, mapY);
+      return;
+    }
+
+    e.stopPropagation();
+    if (!isDm) {
+      onSelectLocation(loc.id);
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pinDragRef.current = {
+      locationId: loc.id,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      moved: false,
+      lastX: loc.map_x ?? 50,
+      lastY: loc.map_y ?? 50,
+    };
+  }
+
+  function handlePinPointerMove(e: React.PointerEvent<HTMLButtonElement>) {
+    const pDrag = pinDragRef.current;
+    if (!pDrag || pDrag.pointerId !== e.pointerId || !mapSurfaceRef.current) return;
+    e.stopPropagation();
+    const dist = Math.hypot(
+      e.clientX - pDrag.startClientX,
+      e.clientY - pDrag.startClientY,
+    );
+    if (!pDrag.moved && dist > 4) {
+      pDrag.moved = true;
+    }
+    if (!pDrag.moved) return;
+    const rect = mapSurfaceRef.current.getBoundingClientRect();
+    const { mapX, mapY } = computeRelativeMapPercent(e.clientX, e.clientY, rect);
+    pDrag.lastX = mapX;
+    pDrag.lastY = mapY;
+    setDraggingPinPos({ locationId: pDrag.locationId, x: mapX, y: mapY });
+  }
+
+  function handlePinPointerUp(
+    e: React.PointerEvent<HTMLButtonElement>,
+    loc: WorldLocation,
+  ) {
+    const pDrag = pinDragRef.current;
+    if (!pDrag || pDrag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    pinDragRef.current = null;
+    setDraggingPinPos(null);
+
+    if (pDrag.moved) {
+      onMovePin?.(loc.id, pDrag.lastX, pDrag.lastY);
+    } else {
+      onSelectLocation(loc.id);
     }
   }
 
@@ -294,10 +404,7 @@ function AtlasCanvas({
     >
       {/* Transformed Map Surface */}
       <div
-        onClick={(e) => {
-          if (suppressClickRef.current) return;
-          onAtlasClick(e);
-        }}
+        ref={mapSurfaceRef}
         style={{
           transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
           transformOrigin: "center center",
@@ -326,36 +433,52 @@ function AtlasCanvas({
           />
         )}
 
-        {/* Plotted Location Pins (inverse-scaled so pins stay crisp at 300–400% zoom) */}
+        {/* Plotted Location Pins (inverse-scaled so pins stay crisp at 300–400% zoom; DM can drag to move!) */}
         {locations
           .filter((l) => l.map_x !== null && l.map_y !== null)
           .map((loc) => {
             const isSelected = selectedLocationId === loc.id;
+            const isBeingDragged = draggingPinPos?.locationId === loc.id;
+            const posX = isBeingDragged ? draggingPinPos.x : loc.map_x!;
+            const posY = isBeingDragged ? draggingPinPos.y : loc.map_y!;
             return (
               <button
                 key={loc.id}
                 type="button"
                 data-map-pin="true"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectLocation(loc.id);
-                }}
+                onPointerDown={(e) => handlePinPointerDown(e, loc)}
+                onPointerMove={handlePinPointerMove}
+                onPointerUp={(e) => handlePinPointerUp(e, loc)}
+                onPointerCancel={(e) => handlePinPointerUp(e, loc)}
                 style={{
-                  left: `${loc.map_x}%`,
-                  top: `${loc.map_y}%`,
+                  left: `${posX}%`,
+                  top: `${posY}%`,
                   transform: `translate(-50%, -50%) scale(${pinScale})`,
                 }}
-                className="group absolute focus:outline-none"
-                title={`${loc.name} — klik untuk lihat detail`}
+                className={cn(
+                  "group absolute focus:outline-none touch-none",
+                  isDm && !pinningLocationId
+                    ? isBeingDragged
+                      ? "cursor-grabbing z-30"
+                      : "cursor-grab hover:z-20"
+                    : "cursor-pointer",
+                )}
+                title={
+                  isDm
+                    ? `${loc.name} — klik untuk detail atau seret untuk memindahkan pin`
+                    : `${loc.name} — klik untuk lihat detail`
+                }
               >
                 <span
                   className={cn(
                     "mx-auto flex size-7 items-center justify-center rounded-full border-2 shadow-lg transition-transform group-hover:scale-110",
-                    isSelected
-                      ? "border-gold-bright bg-gold text-abyss scale-110"
-                      : loc.is_dm_only
-                        ? "border-amber-400 bg-obsidian text-amber-300"
-                        : "border-gold/70 bg-obsidian text-gold-bright",
+                    isBeingDragged
+                      ? "border-gold-bright bg-gold text-abyss scale-125 ring-4 ring-gold/40"
+                      : isSelected
+                        ? "border-gold-bright bg-gold text-abyss scale-110"
+                        : loc.is_dm_only
+                          ? "border-amber-400 bg-obsidian text-amber-300"
+                          : "border-gold/70 bg-obsidian text-gold-bright",
                   )}
                 >
                   <MapPin className="size-3.5" />
@@ -380,8 +503,24 @@ function AtlasCanvas({
 
       {/* Pinning mode banner */}
       {pinningLocationId && (
-        <div className="pointer-events-none absolute top-2.5 right-2.5 rounded border border-gold bg-gold/25 px-2.5 py-1 text-[11px] font-semibold text-gold-bright shadow backdrop-blur-xs">
-          Ketuk peta untuk pasang pin
+        <div className="absolute top-2.5 right-2.5 flex items-center gap-2 rounded border border-gold bg-obsidian/92 px-2.5 py-1 text-[11px] font-semibold text-gold-bright shadow-lg backdrop-blur-xs">
+          <span className="pointer-events-none">
+            📍 Klik titik di peta untuk pin{" "}
+            {pinningLocationName ? `"${pinningLocationName}"` : "lokasi"}
+          </span>
+          {onCancelPinning && (
+            <button
+              type="button"
+              data-cancel-pin="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCancelPinning();
+              }}
+              className="rounded border border-gold/40 bg-abyss px-1.5 py-0.5 text-[10px] text-parchment hover:bg-gold/20"
+            >
+              Batal
+            </button>
+          )}
         </div>
       )}
 
@@ -653,7 +792,10 @@ export function InteractiveAtlasMap(props: InteractiveAtlasMapProps) {
         selectedLocationId={props.selectedLocationId}
         onSelectLocation={props.onSelectLocation}
         pinningLocationId={props.pinningLocationId}
-        onAtlasClick={props.onAtlasClick}
+        pinningLocationName={props.pinningLocationName}
+        onCancelPinning={props.onCancelPinning}
+        onPlacePin={props.onPlacePin}
+        onMovePin={props.onMovePin}
         isDm={props.isDm}
         zoom={zoom}
         pan={pan}
@@ -715,7 +857,10 @@ export function InteractiveAtlasMap(props: InteractiveAtlasMapProps) {
             selectedLocationId={props.selectedLocationId}
             onSelectLocation={props.onSelectLocation}
             pinningLocationId={props.pinningLocationId}
-            onAtlasClick={props.onAtlasClick}
+            pinningLocationName={props.pinningLocationName}
+            onCancelPinning={props.onCancelPinning}
+            onPlacePin={props.onPlacePin}
+            onMovePin={props.onMovePin}
             isDm={props.isDm}
             zoom={zoom}
             pan={pan}

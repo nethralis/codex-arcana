@@ -3,6 +3,35 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  pinLocationSchema,
+  resolveIsDmOnly,
+  updateFactionSchema,
+  updateLocationSchema,
+  updateNpcSchema,
+  updateQuestSchema,
+} from "@/lib/validation/world-schemas";
+
+async function requireWorldDmAccess(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  campaignId: string,
+): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const { data: isDm, error } = await supabase.rpc("is_campaign_dm", {
+    p_campaign_id: campaignId,
+  });
+  if (error || !isDm) {
+    return {
+      ok: false,
+      error: "Hanya DM campaign yang memiliki izin mengubah data dunia.",
+    };
+  }
+  return { ok: true, userId: user.id };
+}
 
 const locationSchema = z.object({
   campaignId: z.string().uuid(),
@@ -62,28 +91,80 @@ export async function createLocationAction(input: z.infer<typeof locationSchema>
   return { id: data.id };
 }
 
+export async function updateLocationAction(
+  input: z.input<typeof updateLocationSchema>,
+) {
+  const parsed = updateLocationSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      error: parsed.error.issues[0]?.message ?? "Data lokasi tidak valid.",
+    };
+  }
+  const d = parsed.data;
+  const supabase = await createServerSupabaseClient();
+  const auth = await requireWorldDmAccess(supabase, d.campaignId);
+  if (!auth.ok) return { error: auth.error };
+
+  const parentId =
+    d.parentLocationId && d.parentLocationId !== d.locationId
+      ? d.parentLocationId
+      : null;
+
+  const { error } = await supabase
+    .from("locations")
+    .update({
+      name: d.name,
+      location_type: d.locationType,
+      parent_location_id: parentId,
+      summary: d.summary,
+      lore: d.lore,
+      is_dm_only: resolveIsDmOnly(d),
+    })
+    .eq("id", d.locationId)
+    .eq("campaign_id", d.campaignId);
+
+  if (error) return { error: error.message };
+  revalidatePath("/world");
+  return { ok: true };
+}
+
 export async function pinLocationAction(input: {
   locationId: string;
   mapX: number | null;
   mapY: number | null;
 }) {
-  const schema = z.object({
-    locationId: z.string().uuid(),
-    mapX: z.number().min(0).max(100).nullable(),
-    mapY: z.number().min(0).max(100).nullable(),
-  });
-  const parsed = schema.safeParse(input);
-  if (!parsed.success) return { error: "Invalid pin coordinates" };
+  const parsed = pinLocationSchema.safeParse(input);
+  if (!parsed.success) return { error: "Koordinat pin lokasi tidak valid." };
 
   const supabase = await createServerSupabaseClient();
+  const { data: loc } = await supabase
+    .from("locations")
+    .select("id, campaign_id")
+    .eq("id", parsed.data.locationId)
+    .maybeSingle();
+  if (!loc) return { error: "Lokasi tidak ditemukan." };
+
+  const auth = await requireWorldDmAccess(supabase, loc.campaign_id);
+  if (!auth.ok) return { error: auth.error };
+
+  const nextX =
+    parsed.data.mapX === null
+      ? null
+      : Number(Math.min(100, Math.max(0, parsed.data.mapX)).toFixed(2));
+  const nextY =
+    parsed.data.mapY === null
+      ? null
+      : Number(Math.min(100, Math.max(0, parsed.data.mapY)).toFixed(2));
+
   const { error } = await supabase
     .from("locations")
-    .update({ map_x: parsed.data.mapX, map_y: parsed.data.mapY })
-    .eq("id", parsed.data.locationId);
+    .update({ map_x: nextX, map_y: nextY })
+    .eq("id", loc.id)
+    .eq("campaign_id", loc.campaign_id);
 
   if (error) return { error: error.message };
   revalidatePath("/world");
-  return { ok: true };
+  return { ok: true, mapX: nextX, mapY: nextY };
 }
 
 export async function deleteLocationAction(locationId: string) {
@@ -139,6 +220,39 @@ export async function createFactionAction(input: z.infer<typeof factionSchema>) 
   if (error) return { error: error.message };
   revalidatePath("/world");
   return { id: data.id };
+}
+
+export async function updateFactionAction(
+  input: z.input<typeof updateFactionSchema>,
+) {
+  const parsed = updateFactionSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      error: parsed.error.issues[0]?.message ?? "Data fraksi tidak valid.",
+    };
+  }
+  const d = parsed.data;
+  const supabase = await createServerSupabaseClient();
+  const auth = await requireWorldDmAccess(supabase, d.campaignId);
+  if (!auth.ok) return { error: auth.error };
+
+  const { error } = await supabase
+    .from("factions")
+    .update({
+      name: d.name,
+      headquarters_location_id: d.headquartersLocationId ?? null,
+      alignment: d.alignment,
+      standing: d.standing,
+      goals: d.goals,
+      description: d.description,
+      is_dm_only: resolveIsDmOnly(d),
+    })
+    .eq("id", d.factionId)
+    .eq("campaign_id", d.campaignId);
+
+  if (error) return { error: error.message };
+  revalidatePath("/world");
+  return { ok: true };
 }
 
 export async function deleteFactionAction(factionId: string) {
@@ -219,6 +333,56 @@ export async function createNpcAction(input: z.infer<typeof npcSchema>) {
 
   revalidatePath("/world");
   return { id: npc.id };
+}
+
+export async function updateNpcAction(input: z.input<typeof updateNpcSchema>) {
+  const parsed = updateNpcSchema.safeParse(input);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Data NPC tidak valid." };
+  }
+  const d = parsed.data;
+  const supabase = await createServerSupabaseClient();
+  const auth = await requireWorldDmAccess(supabase, d.campaignId);
+  if (!auth.ok) return { error: auth.error };
+
+  const { error } = await supabase
+    .from("npcs")
+    .update({
+      name: d.name,
+      title_role: d.titleRole,
+      species: d.species,
+      alignment: d.alignment,
+      disposition: d.disposition,
+      location_id: d.locationId ?? null,
+      faction_id: d.factionId ?? null,
+      appearance: d.appearance,
+      personality: d.personality,
+      motivation: d.motivation,
+      portrait_url: d.portraitUrl?.trim() || null,
+      is_dm_only: resolveIsDmOnly(d),
+    })
+    .eq("id", d.npcId)
+    .eq("campaign_id", d.campaignId);
+
+  if (error) return { error: error.message };
+
+  if (
+    d.dmSecrets !== undefined ||
+    d.dmPlotHooks !== undefined ||
+    d.dmStatblockNotes !== undefined
+  ) {
+    const { error: secErr } = await supabase.from("npc_dm_secrets").upsert({
+      npc_id: d.npcId,
+      campaign_id: d.campaignId,
+      secrets: d.dmSecrets ?? "",
+      plot_hooks: d.dmPlotHooks ?? "",
+      statblock_notes: d.dmStatblockNotes ?? "",
+    });
+    if (secErr) return { error: secErr.message };
+  }
+
+  revalidatePath("/world");
+  return { ok: true };
 }
 
 export async function saveNpcSecretsAction(input: {
@@ -320,6 +484,40 @@ export async function createQuestAction(input: z.infer<typeof questSchema>) {
 
   revalidatePath("/world");
   return { id: quest.id };
+}
+
+export async function updateQuestAction(
+  input: z.input<typeof updateQuestSchema>,
+) {
+  const parsed = updateQuestSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      error: parsed.error.issues[0]?.message ?? "Data quest tidak valid.",
+    };
+  }
+  const d = parsed.data;
+  const supabase = await createServerSupabaseClient();
+  const auth = await requireWorldDmAccess(supabase, d.campaignId);
+  if (!auth.ok) return { error: auth.error };
+
+  const { error } = await supabase
+    .from("quests")
+    .update({
+      title: d.title,
+      summary: d.summary,
+      status: d.status,
+      priority: d.priority,
+      reward_summary: d.rewardSummary,
+      quest_giver_npc_id: d.questGiverNpcId ?? null,
+      location_id: d.locationId ?? null,
+      is_dm_only: resolveIsDmOnly(d),
+    })
+    .eq("id", d.questId)
+    .eq("campaign_id", d.campaignId);
+
+  if (error) return { error: error.message };
+  revalidatePath("/world");
+  return { ok: true };
 }
 
 export async function updateQuestStatusAction(input: {

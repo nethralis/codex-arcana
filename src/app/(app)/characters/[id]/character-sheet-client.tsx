@@ -46,6 +46,7 @@ import {
   sortSkillItems,
   type SkillSortMode,
 } from "@/game/skills/skill-sort";
+import { formatSquaresLabel } from "@/game/rules/grid-units";
 import {
   abilityModifier,
   formatModifier,
@@ -965,7 +966,9 @@ export function CharacterSheetClient({
                 <GlossaryTerm term="speed">Kecepatan</GlossaryTerm>
               </p>
               <p className="font-mono text-xl font-bold text-parchment">
-                {character.speed} ft
+                <GlossaryTerm term="sq">
+                  {formatSquaresLabel(character.speed)}
+                </GlossaryTerm>
               </p>
             </div>
 

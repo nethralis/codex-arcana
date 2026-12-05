@@ -35,6 +35,7 @@ import {
   toggleCampaignShopAction,
 } from "@/app/(app)/campaigns/story-actions";
 import { resolvePlayerActionProposalAction } from "@/app/(app)/campaigns/live-action-actions";
+import { respondPlayerAttackApprovalAction } from "@/app/(app)/combat/actions";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import {
@@ -47,6 +48,14 @@ import {
   useDmGalleryStore,
   type StoryGalleryTab,
 } from "@/stores/dm-gallery-store";
+import {
+  useCombatAttackApprovalStore,
+  type PendingAttackApproval,
+} from "@/stores/combat-attack-approval-store";
+import { useBossVictoryStore } from "@/stores/boss-victory-store";
+import type { BossVictoryPayload } from "@/game/combat/boss-victory";
+import type { RollMode } from "@/game/dice";
+import { BossVictoryDialog } from "@/components/combat/boss-victory-dialog";
 import { DmSkillCheckDialog } from "@/components/skill-checks/dm-skill-check-dialog";
 import { SoftRefreshButton } from "@/components/shell/soft-refresh-button";
 import { Badge } from "@/components/ui/badge";
@@ -123,6 +132,17 @@ export function DmActionHub({
   const removeProposal = useDmLiveFeedStore((s) => s.removeProposal);
   const pushLog = useDmLiveFeedStore((s) => s.pushLog);
   const seedLogs = useDmLiveFeedStore((s) => s.seedLogs);
+  const attackRequests = useCombatAttackApprovalStore((s) => s.pendingRequests);
+  const addAttackRequest = useCombatAttackApprovalStore(
+    (s) => s.addPendingRequest,
+  );
+  const removeAttackRequest = useCombatAttackApprovalStore(
+    (s) => s.removePendingRequest,
+  );
+  const showBossVictory = useBossVictoryStore((s) => s.showBossVictory);
+  const [resolvingAttackId, setResolvingAttackId] = useState<string | null>(
+    null,
+  );
 
   // Seed initial Riwayat Live from server-side activity_log (zero extra fetch!)
   useEffect(() => {
@@ -185,6 +205,11 @@ export function DmActionHub({
         (p) => p.campaignId === campaignId && p.status === "pending",
       ),
     [proposals, campaignId],
+  );
+
+  const campaignAttackRequests = useMemo(
+    () => attackRequests.filter((r) => r.campaignId === campaignId),
+    [attackRequests, campaignId],
   );
 
   const campaignLogs = useMemo(
@@ -387,6 +412,66 @@ export function DmActionHub({
           createdAt: new Date().toISOString(),
         });
         toast.info(summary, { id: "combat-spell-live", duration: 4500 });
+        return;
+      }
+
+      // 3b. Boss Victory Pop-Up broadcast
+      if (eventType === "combat" && source === "boss_victory" && meta) {
+        if (meta.victory && typeof meta.victory === "object") {
+          showBossVictory(meta.victory as BossVictoryPayload);
+        }
+        return;
+      }
+
+      // 3c. Player Attack Approval Request ("Pemain ingin serang Target pakai Senjata")
+      if (eventType === "combat" && source === "attack_requested" && meta) {
+        const reqId = typeof meta.requestId === "string" ? meta.requestId : null;
+        const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
+        const attackerId = typeof meta.attackerId === "string" ? meta.attackerId : null;
+        const targetId = typeof meta.targetId === "string" ? meta.targetId : null;
+        const requesterUserId =
+          typeof meta.requesterUserId === "string" ? meta.requesterUserId : null;
+        if (reqId && encId && attackerId && targetId && requesterUserId) {
+          const attackerName =
+            typeof meta.attackerName === "string" ? meta.attackerName : "Pemain";
+          const targetName =
+            typeof meta.targetName === "string" ? meta.targetName : "Target";
+          const weaponName =
+            typeof meta.weaponName === "string" ? meta.weaponName : "Serangan";
+          addAttackRequest({
+            requestId: reqId,
+            campaignId,
+            encounterId: encId,
+            requesterUserId,
+            attackerId,
+            attackerName,
+            targetId,
+            targetName,
+            weaponName,
+            inventoryItemId:
+              typeof meta.inventoryItemId === "string"
+                ? meta.inventoryItemId
+                : null,
+            createdAt:
+              typeof meta.createdAt === "string"
+                ? meta.createdAt
+                : new Date().toISOString(),
+          });
+          toast.info(
+            `⚔️ ${attackerName} ingin serang ${targetName} pakai ${weaponName}!`,
+            { id: `atkreq-${reqId}`, duration: 4500 },
+          );
+        }
+        return;
+      }
+
+      if (
+        eventType === "combat" &&
+        (source === "attack_approved" || source === "attack_rejected") &&
+        meta &&
+        typeof meta.requestId === "string"
+      ) {
+        removeAttackRequest(meta.requestId);
         return;
       }
 
@@ -652,9 +737,46 @@ export function DmActionHub({
     router.push(`${campaignPath}?tab=story&gallery=${tab}`);
   }
 
+  async function handleAttackDecision(
+    req: PendingAttackApproval,
+    decision: "approve" | "reject",
+    rollMode: RollMode = "normal",
+  ) {
+    setResolvingAttackId(req.requestId);
+    try {
+      const res = await respondPlayerAttackApprovalAction({
+        campaignId,
+        encounterId: req.encounterId,
+        requestId: req.requestId,
+        decision,
+        rollMode,
+        requesterUserId: req.requesterUserId,
+        attackerId: req.attackerId,
+        attackerName: req.attackerName,
+        targetId: req.targetId,
+        targetName: req.targetName,
+        weaponName: req.weaponName,
+        inventoryItemId: req.inventoryItemId,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal memproses izin serang.");
+        return;
+      }
+      removeAttackRequest(req.requestId);
+      toast.success(
+        decision === "approve"
+          ? `✅ Izin serang ${req.attackerName} (${rollMode}) dikirim!`
+          : `❌ Ajuan serang ${req.attackerName} ditolak.`,
+      );
+    } finally {
+      setResolvingAttackId(null);
+    }
+  }
+
   const hasActiveHandout = Boolean(effectiveHandout && effectiveHandout.is_active);
   const badgeCount =
     campaignProposals.length +
+    campaignAttackRequests.length +
     pendingSkillChecks.length +
     (hasActiveHandout ? 1 : 0);
 
@@ -719,6 +841,89 @@ export function DmActionHub({
 
             {activeTab === "controls" ? (
               <div className="max-h-[62dvh] overflow-y-auto divide-y divide-border/70 text-xs">
+                {/* 0. Incoming Player Combat Attack Approval Requests */}
+                {campaignAttackRequests.length > 0 && (
+                  <div className="p-3 space-y-2 bg-crimson-rpg/10">
+                    <p className="flex items-center justify-between text-[11px] font-semibold text-gold-bright">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Swords className="size-3.5 text-crimson-soft" /> Izin Serang Combat ({campaignAttackRequests.length})
+                      </span>
+                      <span className="text-[10px] font-normal text-ink-muted">
+                        1-klik Izinkan
+                      </span>
+                    </p>
+                    <div className="space-y-1.5">
+                      {campaignAttackRequests.map((req) => {
+                        const busy = resolvingAttackId === req.requestId;
+                        return (
+                          <div
+                            key={req.requestId}
+                            className="rounded-md border border-crimson-soft/50 bg-abyss/90 p-2 space-y-1.5"
+                          >
+                            <p className="text-[11px] text-parchment leading-snug">
+                              <strong className="text-gold-bright">
+                                {req.attackerName}
+                              </strong>{" "}
+                              ingin serang{" "}
+                              <strong className="text-crimson-soft">
+                                {req.targetName}
+                              </strong>{" "}
+                              pakai <strong>{req.weaponName}</strong>
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <Button
+                                type="button"
+                                size="xs"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleAttackDecision(req, "approve", "normal")
+                                }
+                                className="flex-1 bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90 text-[10px]"
+                              >
+                                ✅ Normal
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleAttackDecision(req, "approve", "advantage")
+                                }
+                                className="bg-gold text-abyss font-semibold hover:bg-gold-bright text-[10px]"
+                              >
+                                Adv
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleAttackDecision(req, "approve", "disadvantage")
+                                }
+                                className="bg-amber-600 text-parchment font-semibold hover:bg-amber-500 text-[10px]"
+                              >
+                                Dis
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleAttackDecision(req, "reject")
+                                }
+                                className="border-crimson-rpg/50 bg-crimson-rpg/10 text-crimson-soft text-[10px]"
+                              >
+                                ❌
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* 1. Incoming Player Proposals (Ajuan Skill / Cantrip / Spell) */}
                 {campaignProposals.length > 0 && (
                   <div className="p-3 space-y-2 bg-gold/5">
@@ -1156,6 +1361,12 @@ export function DmActionHub({
           </DialogContent>
         </Dialog>
       )}
+      {/* Boss Victory Pop-Up for DM */}
+      <BossVictoryDialog
+        isDm={true}
+        currentUserId=""
+        activeCharacterId={null}
+      />
     </>
   );
 }

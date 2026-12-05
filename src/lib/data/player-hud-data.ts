@@ -19,6 +19,7 @@ export interface PlayerHudSkillItem {
 export interface PlayerHudSpellItem {
   id: string;
   spellId: string;
+  slug: string;
   name: string;
   level: number;
   school: string;
@@ -26,7 +27,9 @@ export interface PlayerHudSpellItem {
   rangeText: string;
   duration: string;
   concentration: boolean;
+  ritual: boolean;
   description: string;
+  higherLevel: string | null;
   isPrepared: boolean;
 }
 
@@ -184,6 +187,7 @@ export async function getPlayerCharacterHudSnapshot(
     spells.push({
       id: cs.id,
       spellId: cs.spell_id,
+      slug: sp.slug,
       name: sp.name,
       level: sp.level,
       school: String(sp.school),
@@ -191,7 +195,9 @@ export async function getPlayerCharacterHudSnapshot(
       rangeText: sp.range_text,
       duration: sp.duration,
       concentration: sp.concentration,
+      ritual: sp.ritual,
       description: sp.description,
+      higherLevel: sp.higher_level,
       isPrepared: cs.is_prepared,
     });
   }

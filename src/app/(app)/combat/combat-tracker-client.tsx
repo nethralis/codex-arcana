@@ -51,8 +51,11 @@ import {
   duplicateCombatantAction,
   duplicateEncounterAction,
   removeCombatantAction,
+  requestPlayerAttackApprovalAction,
   rerollMonsterInitiativesAction,
   resolveAttackAction,
+  respondPlayerAttackApprovalAction,
+  setCombatAttackApprovalModeAction,
   stepEncounterTurnAction,
   updateCombatantFieldsAction,
   updateCombatantPositionAction,
@@ -72,7 +75,9 @@ import {
   type AttackConditionOption,
 } from "@/game/combat/engine";
 import { getConditionSummary } from "@/game/rules/glossary";
+import { feetToSquares } from "@/game/rules/grid-units";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
+import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { resolveCombatantVisual } from "@/components/monsters/monster-sprites";
 import { BattleMapPanel } from "@/components/combat/battle-map-panel";
@@ -85,7 +90,13 @@ import {
 } from "@/components/skill-checks/dm-skill-check-dialog";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
+import {
+  useCombatAttackApprovalStore,
+  type PendingAttackApproval,
+} from "@/stores/combat-attack-approval-store";
+import { useBossVictoryStore } from "@/stores/boss-victory-store";
 import { useI18n } from "@/lib/i18n/use-i18n";
+import { Switch } from "@/components/ui/switch";
 import { FantasySelect } from "@/components/ui/fantasy-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -208,10 +219,190 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         }
       }
 
+      if (eventType === "combat" && source === "attack_policy" && meta) {
+        if (data.activeCampaignId && typeof meta.requireApproval === "boolean") {
+          useCombatAttackApprovalStore
+            .getState()
+            .setRequireDmApproval(data.activeCampaignId, meta.requireApproval);
+          toast.info(
+            meta.requireApproval
+              ? "🛡️ Mode Wajib Izin Serang DM diaktifkan."
+              : "⚡ Mode Serang Bebas diaktifkan oleh DM (tanpa tunggu izin).",
+            { id: "attack-policy-live", duration: 4500 },
+          );
+        }
+        return;
+      }
+
+      if (eventType === "combat" && source === "attack_requested" && meta) {
+        if (data.isDm && data.activeCampaignId) {
+          const reqId = typeof meta.requestId === "string" ? meta.requestId : null;
+          const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
+          const attackerId = typeof meta.attackerId === "string" ? meta.attackerId : null;
+          const targetId = typeof meta.targetId === "string" ? meta.targetId : null;
+          const requesterUserId =
+            typeof meta.requesterUserId === "string" ? meta.requesterUserId : null;
+          if (reqId && encId && attackerId && targetId && requesterUserId) {
+            useCombatAttackApprovalStore.getState().addPendingRequest({
+              requestId: reqId,
+              campaignId: data.activeCampaignId,
+              encounterId: encId,
+              requesterUserId,
+              attackerId,
+              attackerName:
+                typeof meta.attackerName === "string" ? meta.attackerName : "Pemain",
+              targetId,
+              targetName:
+                typeof meta.targetName === "string" ? meta.targetName : "Target",
+              weaponName:
+                typeof meta.weaponName === "string" ? meta.weaponName : "Serangan",
+              inventoryItemId:
+                typeof meta.inventoryItemId === "string"
+                  ? meta.inventoryItemId
+                  : null,
+              createdAt:
+                typeof meta.createdAt === "string"
+                  ? meta.createdAt
+                  : new Date().toISOString(),
+            });
+          }
+        }
+        return;
+      }
+
+      if (eventType === "combat" && source === "attack_approved" && meta) {
+        const reqId = typeof meta.requestId === "string" ? meta.requestId : null;
+        if (reqId) {
+          useCombatAttackApprovalStore.getState().removePendingRequest(reqId);
+        }
+        const targetUid =
+          typeof meta.targetUserId === "string" ? meta.targetUserId : null;
+        if (!data.isDm && targetUid === data.userId) {
+          const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
+          const attackerId = typeof meta.attackerId === "string" ? meta.attackerId : null;
+          const targetId = typeof meta.targetId === "string" ? meta.targetId : null;
+          const rollMode: RollMode =
+            meta.rollMode === "advantage" || meta.rollMode === "disadvantage"
+              ? meta.rollMode
+              : "normal";
+          const inventoryItemId =
+            typeof meta.inventoryItemId === "string" ? meta.inventoryItemId : null;
+          if (encId && attackerId && targetId) {
+            toast.success("✅ DM mengizinkan seranganmu — melempar dadu!", {
+              id: "atk-approved-roll",
+              duration: 4500,
+            });
+            void runAuthoritativeAttack({
+              encounterId: encId,
+              attackerId,
+              targetId,
+              mode: rollMode,
+              inventoryItemId,
+            });
+          }
+        }
+        return;
+      }
+
+      if (eventType === "combat" && source === "attack_rejected" && meta) {
+        const reqId = typeof meta.requestId === "string" ? meta.requestId : null;
+        if (reqId) {
+          useCombatAttackApprovalStore.getState().removePendingRequest(reqId);
+        }
+        const targetUid =
+          typeof meta.targetUserId === "string" ? meta.targetUserId : null;
+        if (!data.isDm && targetUid === data.userId) {
+          toast.error(
+            typeof meta.summary === "string"
+              ? meta.summary
+              : "❌ DM menolak ajuan seranganmu.",
+            { id: "atk-rejected-live", duration: 4500 },
+          );
+        }
+        return;
+      }
+
+      if (eventType === "combat" && source === "spell_cast" && meta) {
+        const encId =
+          typeof meta.encounterId === "string"
+            ? meta.encounterId
+            : (data.encounters[0]?.id ?? null);
+        const charId = typeof meta.characterId === "string" ? meta.characterId : null;
+        if (encId && charId) {
+          const pc = data.partyCharacters.find((p) => p.id === charId);
+          if (pc) {
+            useBossVictoryStore.getState().recordCombatStatDelta(
+              encId,
+              {
+                characterId: pc.id,
+                userId: pc.owner_id,
+                characterName: pc.name,
+                className: pc.class_name,
+                portraitPath: pc.portrait_path,
+              },
+              { utilitySuccesses: 1 },
+            );
+          }
+        }
+        return;
+      }
+
       if (eventType === "combat" && source === "attack_resolved" && meta) {
+        const encId =
+          typeof meta.encounterId === "string"
+            ? meta.encounterId
+            : (data.encounters[0]?.id ?? null);
         const targetId = typeof meta.targetId === "string" ? meta.targetId : null;
         const attackerId =
           typeof meta.attackerId === "string" ? meta.attackerId : null;
+        const dmg = typeof meta.damageTotal === "number" ? meta.damageTotal : 0;
+        const isHit = meta.isHit === true;
+        const isCrit = meta.isCrit === true;
+
+        // Track live Boss Victory stats for attacker PC & tanked target PC
+        if (encId) {
+          const attackerCharId =
+            typeof meta.attackerCharId === "string" ? meta.attackerCharId : null;
+          if (attackerCharId && isHit) {
+            const pc = data.partyCharacters.find((p) => p.id === attackerCharId);
+            if (pc) {
+              useBossVictoryStore.getState().recordCombatStatDelta(
+                encId,
+                {
+                  characterId: pc.id,
+                  userId: pc.owner_id,
+                  characterName: pc.name,
+                  className: pc.class_name,
+                  portraitPath: pc.portrait_path,
+                },
+                {
+                  damageDealt: dmg,
+                  hits: 1,
+                  criticalHits: isCrit ? 1 : 0,
+                },
+              );
+            }
+          }
+          const targetCharId =
+            typeof meta.targetCharId === "string" ? meta.targetCharId : null;
+          if (targetCharId && dmg > 0) {
+            const pc = data.partyCharacters.find((p) => p.id === targetCharId);
+            if (pc) {
+              useBossVictoryStore.getState().recordCombatStatDelta(
+                encId,
+                {
+                  characterId: pc.id,
+                  userId: pc.owner_id,
+                  characterName: pc.name,
+                  className: pc.class_name,
+                  portraitPath: pc.portrait_path,
+                },
+                { damageTaken: dmg },
+              );
+            }
+          }
+        }
+
         if (targetId || attackerId) {
           setLiveCombatantPatches((prev) => {
             const next = { ...prev };
@@ -442,6 +633,34 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const [skillCheckTarget, setSkillCheckTarget] =
     useState<DmSkillCheckTarget | null>(null);
   const [rewardsDialogOpen, setRewardsDialogOpen] = useState(false);
+
+  // DM Attack Approval Toggle (Default ON) & Pending Requests
+  const requireDmApproval = useCombatAttackApprovalStore((s) =>
+    data.activeCampaignId
+      ? (s.requireDmApprovalByCampaign[data.activeCampaignId] ?? true)
+      : true,
+  );
+  const setRequireDmApproval = useCombatAttackApprovalStore(
+    (s) => s.setRequireDmApproval,
+  );
+  const allPendingAttackRequests = useCombatAttackApprovalStore(
+    (s) => s.pendingRequests,
+  );
+  const removePendingAttackRequest = useCombatAttackApprovalStore(
+    (s) => s.removePendingRequest,
+  );
+  const activeAttackRequests = useMemo(
+    () =>
+      activeEncounter
+        ? allPendingAttackRequests.filter(
+            (r) => r.encounterId === activeEncounter.id,
+          )
+        : [],
+    [allPendingAttackRequests, activeEncounter],
+  );
+  const [resolvingAttackReqId, setResolvingAttackReqId] = useState<string | null>(
+    null,
+  );
 
   const allMonstersDefeated = useMemo(() => {
     if (!activeEncounter) return false;
@@ -1007,33 +1226,36 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     setAttackInventoryItemId(defaultWeapon?.id ?? "");
   }
 
-  function handleResolveAttack(e: React.FormEvent) {
-    e.preventDefault();
-    if (!activeEncounter || !attackAttacker || !attackTargetId) {
-      toast.error("Pilih target serangan terlebih dahulu.");
-      return;
-    }
+  function runAuthoritativeAttack(opts: {
+    encounterId: string;
+    attackerId: string;
+    targetId: string;
+    mode: RollMode;
+    inventoryItemId?: string | null;
+    dmAttackBonus?: number;
+    dmDamageDice?: string;
+    dmWeaponName?: string;
+    dmOnHitCondition?: AttackConditionOption | null;
+  }) {
     startTransition(async () => {
       const res = await resolveAttackAction({
-        encounterId: activeEncounter.id,
-        attackerCombatantId: attackAttacker.id,
-        targetCombatantId: attackTargetId,
-        attackBonus: data.isDm ? Number(attackBonus) || 0 : undefined,
-        damageDice: data.isDm ? attackDamageDice.trim() || "1d8+3" : undefined,
-        mode: attackMode,
-        weaponName: data.isDm ? attackWeaponName.trim() || undefined : undefined,
-        inventoryItemId:
-          !data.isDm && attackInventoryItemId ? attackInventoryItemId : null,
-        onHitCondition:
-          data.isDm && attackOnHitCondition ? attackOnHitCondition : null,
+        encounterId: opts.encounterId,
+        attackerCombatantId: opts.attackerId,
+        targetCombatantId: opts.targetId,
+        attackBonus: data.isDm ? opts.dmAttackBonus : undefined,
+        damageDice: data.isDm ? opts.dmDamageDice : undefined,
+        mode: opts.mode,
+        weaponName: data.isDm ? opts.dmWeaponName : undefined,
+        inventoryItemId: !data.isDm ? (opts.inventoryItemId ?? null) : null,
+        onHitCondition: data.isDm ? (opts.dmOnHitCondition ?? null) : null,
       });
       if (!res.ok || !res.data) {
         toast.error(res.error ?? "Serangan gagal diproses.");
         return;
       }
       setLastAttackResult(res.data);
-      const attackerId = attackAttacker.id;
-      const targetId = attackTargetId;
+      const attackerId = opts.attackerId;
+      const targetId = opts.targetId;
       setAttackAttacker(null);
 
       // 0ms Optimistic HP, Conditions & Action Used update (zero router.refresh()!)
@@ -1112,6 +1334,113 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         );
       }
     });
+  }
+
+  function handleResolveAttack(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeEncounter || !attackAttacker || !attackTargetId) {
+      toast.error("Pilih target serangan terlebih dahulu.");
+      return;
+    }
+
+    // Player Attack Approval Gate (when DM toggle "Wajib Izin Serang DM" is ON)
+    if (!data.isDm && requireDmApproval && data.activeCampaignId) {
+      const pc = attackAttacker.character_id
+        ? partyCharMap.get(attackAttacker.character_id)
+        : null;
+      const chosenWeapon =
+        pc?.weapons.find((w) => w.id === attackInventoryItemId) ?? null;
+      const weaponLabel =
+        chosenWeapon?.name ??
+        pc?.unarmedAttack.weaponName ??
+        "Serangan Tangan Kosong";
+
+      startTransition(async () => {
+        const res = await requestPlayerAttackApprovalAction({
+          campaignId: data.activeCampaignId!,
+          encounterId: activeEncounter.id,
+          attackerCombatantId: attackAttacker.id,
+          targetCombatantId: attackTargetId,
+          weaponName: weaponLabel,
+          inventoryItemId: attackInventoryItemId || null,
+        });
+        if (!res.ok) {
+          toast.error(res.error ?? "Gagal mengajukan serangan ke DM.");
+          return;
+        }
+        setAttackAttacker(null);
+        toast.info(
+          `⚔️ Ajuan serang (${weaponLabel}) terkirim ke DM — tunggu 1-klik izin DM untuk lempar dadu!`,
+          { id: "atk-req-sent", duration: 4500 },
+        );
+      });
+      return;
+    }
+
+    runAuthoritativeAttack({
+      encounterId: activeEncounter.id,
+      attackerId: attackAttacker.id,
+      targetId: attackTargetId,
+      mode: attackMode,
+      inventoryItemId: attackInventoryItemId || null,
+      dmAttackBonus: Number(attackBonus) || 0,
+      dmDamageDice: attackDamageDice.trim() || "1d8+3",
+      dmWeaponName: attackWeaponName.trim() || undefined,
+      dmOnHitCondition: attackOnHitCondition || null,
+    });
+  }
+
+  function handleToggleRequireDmApproval(nextVal: boolean) {
+    if (!data.activeCampaignId || !activeEncounter) return;
+    setRequireDmApproval(data.activeCampaignId, nextVal);
+    startTransition(async () => {
+      const res = await setCombatAttackApprovalModeAction({
+        campaignId: data.activeCampaignId!,
+        encounterId: activeEncounter.id,
+        requireApproval: nextVal,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal mengubah mode izin serang.");
+        setRequireDmApproval(data.activeCampaignId!, !nextVal);
+      }
+    });
+  }
+
+  async function handleRespondAttackRequest(
+    req: PendingAttackApproval,
+    decision: "approve" | "reject",
+    rollMode: RollMode = "normal",
+  ) {
+    if (!data.activeCampaignId) return;
+    setResolvingAttackReqId(req.requestId);
+    try {
+      const res = await respondPlayerAttackApprovalAction({
+        campaignId: data.activeCampaignId,
+        encounterId: req.encounterId,
+        requestId: req.requestId,
+        decision,
+        rollMode,
+        requesterUserId: req.requesterUserId,
+        attackerId: req.attackerId,
+        attackerName: req.attackerName,
+        targetId: req.targetId,
+        targetName: req.targetName,
+        weaponName: req.weaponName,
+        inventoryItemId: req.inventoryItemId,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal memproses izin serang.");
+        return;
+      }
+      removePendingAttackRequest(req.requestId);
+      toast.success(
+        decision === "approve"
+          ? `✅ Izin serang ${req.attackerName} (${rollMode}) diberikan!`
+          : `❌ Ajuan serang ${req.attackerName} ditolak.`,
+      );
+    } finally {
+      setResolvingAttackReqId(null);
+    }
   }
 
   const activeEncounterLogs = useMemo(() => {
@@ -1630,6 +1959,14 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           <Trophy className="size-3.5" /> Selesaikan &amp; Bagi Hadiah
                         </Button>
                       </ActionTooltip>
+                      <label className="inline-flex items-center gap-1.5 rounded-md border border-border bg-abyss px-2.5 py-1.5 text-[11px] text-parchment cursor-pointer">
+                        <ShieldCheck className="size-3.5 text-gold" />
+                        <span>Wajib Izin Serang DM</span>
+                        <Switch
+                          checked={requireDmApproval}
+                          onCheckedChange={handleToggleRequireDmApproval}
+                        />
+                      </label>
                     </div>
                   </>
                 )}
@@ -1784,7 +2121,98 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 </div>
               )}
 
-              {/* Interactive Visual Battle Map (Free-form Drag Tokens + Optional Square Grid + Live Sync) */}
+              {/* DM Live Player Attack Approval Queue (1-Click Normal / Adv / Dis / Reject) */}
+              {data.isDm && activeAttackRequests.length > 0 && (
+                <div className="rounded-md border-2 border-gold/70 bg-gradient-to-r from-[#2e200e] via-obsidian to-[#231216] p-3 space-y-2 shadow-lg">
+                  <p className="text-xs font-bold uppercase tracking-wider text-gold-bright flex items-center gap-1.5">
+                    <Swords className="size-4 text-crimson-soft animate-pulse" />
+                    Permintaan Izin Serang Pemain ({activeAttackRequests.length})
+                  </p>
+                  <div className="space-y-2">
+                    {activeAttackRequests.map((req) => {
+                      const busy = resolvingAttackReqId === req.requestId;
+                      return (
+                        <div
+                          key={req.requestId}
+                          className="flex flex-col gap-2 rounded border border-gold/40 bg-abyss/90 px-3 py-2 sm:flex-row sm:items-center sm:justify-between text-xs"
+                        >
+                          <p className="text-parchment">
+                            <strong className="text-gold-bright">
+                              {req.attackerName}
+                            </strong>{" "}
+                            ingin serang{" "}
+                            <strong className="text-crimson-soft">
+                              {req.targetName}
+                            </strong>{" "}
+                            pakai <strong>{req.weaponName}</strong>
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <Button
+                              type="button"
+                              size="xs"
+                              disabled={busy}
+                              onClick={() =>
+                                void handleRespondAttackRequest(
+                                  req,
+                                  "approve",
+                                  "normal",
+                                )
+                              }
+                              className="bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90"
+                            >
+                              ✅ Izinkan (Normal)
+                            </Button>
+                            <Button
+                              type="button"
+                              size="xs"
+                              disabled={busy}
+                              onClick={() =>
+                                void handleRespondAttackRequest(
+                                  req,
+                                  "approve",
+                                  "advantage",
+                                )
+                              }
+                              className="bg-gold text-abyss font-bold hover:bg-gold-bright"
+                            >
+                              ✅ Adv
+                            </Button>
+                            <Button
+                              type="button"
+                              size="xs"
+                              disabled={busy}
+                              onClick={() =>
+                                void handleRespondAttackRequest(
+                                  req,
+                                  "approve",
+                                  "disadvantage",
+                                )
+                              }
+                              className="bg-amber-600 text-parchment font-bold hover:bg-amber-500"
+                            >
+                              ✅ Dis
+                            </Button>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() =>
+                                void handleRespondAttackRequest(req, "reject")
+                              }
+                              className="border-crimson-rpg/60 bg-crimson-rpg/15 text-crimson-soft hover:bg-crimson-rpg/30"
+                            >
+                              ❌ Tolak
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Interactive Visual Battle Map (Snap-to-Grid + Formation Phase + Live Sync) */}
               <BattleMapPanel
                 key={activeEncounter.id}
                 encounter={activeEncounter}
@@ -1804,6 +2232,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 }}
                 onOpenAddCombatant={() => setAddCombOpen(true)}
                 onQuickAttack={openAttackDialog}
+                onStartCombat={() => handleStatusToggle("active")}
               />
 
               {/* Initiative Order Combatant List */}
@@ -2204,7 +2633,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
                                 <span className="inline-flex items-center gap-1 rounded border border-border bg-obsidian px-2 py-0.5 font-mono text-ink-secondary">
                                   <Footprints className="size-3 text-gold" />
-                                  {comb.movement_used}/{comb.movement_max} ft
+                                  <GlossaryTerm term="sq">
+                                    {feetToSquares(comb.movement_used)}/
+                                    {feetToSquares(comb.movement_max)} sq
+                                  </GlossaryTerm>
                                   {data.isDm && (
                                     <button
                                       type="button"
@@ -2219,11 +2651,30 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                       }}
                                       className="ml-1 text-gold hover:underline"
                                     >
-                                      +5
+                                      +1 sq
                                     </button>
                                   )}
                                 </span>
                               </div>
+
+                              {/* PC Spell Quick Reference (Dotted-Underline Indonesian Details right inside Combat) */}
+                              {pc && pc.spells.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5 rounded border border-gold/25 bg-obsidian/70 px-2.5 py-1.5 text-[11px]">
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase text-gold shrink-0">
+                                    <Sparkles className="size-3" /> Mantra:
+                                  </span>
+                                  {pc.spells.slice(0, 8).map((sp) => (
+                                    <SpellDetailTooltip
+                                      key={sp.id}
+                                      spell={sp}
+                                      locale="id"
+                                      className="rounded border border-border/70 bg-abyss px-1.5 py-0.5 text-[10.5px] font-medium text-parchment hover:border-gold/50"
+                                    >
+                                      {sp.name}
+                                    </SpellDetailTooltip>
+                                  ))}
+                                </div>
+                              )}
 
                               {/* DM Condition Picker (strictly hidden from Players) */}
                               {data.isDm && (
@@ -2944,7 +3395,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                     ) : (
                       <Swords className="size-4" />
                     )}
-                    Lempar Serangan
+                    {!data.isDm && requireDmApproval
+                      ? "⚔️ Ajukan Serang (Izin DM)"
+                      : "⚔️ Lempar Serangan"}
                   </Button>
                 </DialogFooter>
               </form>

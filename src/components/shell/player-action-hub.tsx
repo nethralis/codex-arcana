@@ -34,6 +34,9 @@ import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { usePlayerHubStore } from "@/stores/player-hub-store";
 import { useSkillCheckPermissionStore } from "@/stores/skill-check-permission-store";
+import { useBossVictoryStore } from "@/stores/boss-victory-store";
+import type { BossVictoryPayload } from "@/game/combat/boss-victory";
+import { BossVictoryDialog } from "@/components/combat/boss-victory-dialog";
 import {
   VillageShopModal,
   type ShopBuyerCharacter,
@@ -270,6 +273,17 @@ export function PlayerActionHub({
             toast.error(summary, { id: "player-proposal-decision" });
           }
         }
+        return;
+      }
+
+      // Live Boss Victory Pop-Up broadcast from DM ("⚔️ Boss Dikalahkan")
+      if (eventType === "combat" && source === "boss_victory" && meta) {
+        if (meta.victory && typeof meta.victory === "object") {
+          useBossVictoryStore
+            .getState()
+            .showBossVictory(meta.victory as BossVictoryPayload);
+        }
+        void fetchLive({ force: true });
         return;
       }
 
@@ -1110,6 +1124,13 @@ export function PlayerActionHub({
           onRefreshLive={() => fetchLive({ force: true })}
         />
       )}
+      {/* Global Boss Victory & Fair Loot Claim Pop-Up for Players */}
+      <BossVictoryDialog
+        isDm={false}
+        currentUserId={currentUserId}
+        activeCharacterId={effectiveCharacter?.id ?? null}
+        onLootClaimed={() => void fetchLive({ force: true })}
+      />
     </>
   );
 }

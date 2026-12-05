@@ -32,6 +32,11 @@ import {
   resolveDefaultBattleMapUrl,
 } from "@/components/monsters/monster-sprites";
 import { formatEnemyHealthForPlayer } from "@/game/combat/engine";
+import {
+  BATTLE_MAP_GRID_COLS,
+  BATTLE_MAP_GRID_ROWS,
+  snapPercentToGridCenter,
+} from "@/game/rules/grid-units";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { StoryAssetPicker } from "@/components/campaigns/story-asset-picker";
 import { ActionTooltip } from "@/components/ui/help-tooltip";
@@ -58,6 +63,7 @@ interface BattleMapPanelProps {
     attacker: EncounterCombatantRow,
     preselectedTargetId?: string,
   ) => void;
+  onStartCombat?: () => void;
 }
 
 /** Formats a compact token label (max 12 chars by default) for mobile & fullscreen readability. */
@@ -135,7 +141,8 @@ function computeDefaultTokenPos(
   const x = isFriendly ? 18 + col * 11 : 78 - col * 12;
   const yStep = 66 / Math.max(1, rowsCount);
   const y = Math.max(15, Math.min(85, 18 + row * yStep + yStep * 0.45));
-  return { x, y };
+  const snapped = snapPercentToGridCenter(x, y);
+  return { x: snapped.x, y: snapped.y };
 }
 
 export function BattleMapPanel({
@@ -154,9 +161,10 @@ export function BattleMapPanel({
   onDeleteCombatant,
   onOpenAddCombatant,
   onQuickAttack,
+  onStartCombat,
 }: BattleMapPanelProps) {
   const [gridOverride, setGridOverride] = useState<boolean | null>(null);
-  const showGrid = gridOverride ?? Boolean(encounter.show_grid);
+  const showGrid = gridOverride ?? (encounter.show_grid ?? true);
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [isLandscape, setIsLandscape] = useState(false);
@@ -372,7 +380,13 @@ export function BattleMapPanel({
     }, 150);
 
     if (drag.moved) {
-      onMoveToken(drag.combatantId, drag.lastX, drag.lastY);
+      // Mandatory Snap-to-Grid: always lock token squarely into the center of the nearest grid cell
+      const snapped = snapPercentToGridCenter(drag.lastX, drag.lastY);
+      setLocalPositions((prev) => ({
+        ...prev,
+        [drag.combatantId]: { x: snapped.x, y: snapped.y },
+      }));
+      onMoveToken(drag.combatantId, snapped.x, snapped.y);
     }
   }
 
@@ -622,6 +636,33 @@ export function BattleMapPanel({
         </div>
       </div>
 
+      {/* Fase Atur Formasi Banner (Prep Phase before Round 1 starts) */}
+      {encounter.status === "prep" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/45 bg-gradient-to-r from-[#2c210e] via-obsidian to-[#141a24] px-3 py-2 text-xs">
+          <div className="min-w-0 space-y-0.5">
+            <p className="font-display font-bold text-amber-300 flex items-center gap-1.5">
+              🛡️ Fase Atur Formasi (Snap-to-Grid Aktif)
+            </p>
+            <p className="text-[11px] text-ink-secondary">
+              {isDm
+                ? "Geser seluruh token karakter & monster ke kotak grid awal yang diinginkan, lalu tekan Mulai Pertarungan untuk masuk Ronde 1."
+                : "Geser token karaktermu ke kotak grid posisi awal sebelum DM memulai Ronde 1."}
+            </p>
+          </div>
+          {isDm && onStartCombat && (
+            <Button
+              type="button"
+              size="xs"
+              disabled={isPending}
+              onClick={onStartCombat}
+              className="bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90 shrink-0"
+            >
+              ⚔️ Mulai Pertarungan
+            </Button>
+          )}
+        </div>
+      )}
+
       {/* Inline Battle Map Gallery & Upload Picker (DM Only) */}
       {isDm && mapPickerOpen && (
         <div className="border-b border-gold/25 bg-obsidian/95 px-3 py-2.5">
@@ -677,18 +718,38 @@ export function BattleMapPanel({
           {/* Subtle dark vignette for token readability */}
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-abyss/55 via-transparent to-abyss/25" />
 
-          {/* Optional Tactical Square Grid Overlay */}
-          {showGrid && (
+          {/* Tactical Square Grid Overlay (Always shown in Prep / Dragging or when Grid is ON) */}
+          {(showGrid || encounter.status === "prep" || Boolean(draggingId)) && (
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0"
               style={{
                 backgroundImage:
                   "linear-gradient(to right, rgba(232,228,220,0.22) 1px, transparent 1px), linear-gradient(to bottom, rgba(232,228,220,0.22) 1px, transparent 1px)",
-                backgroundSize: "6.25% 11.111%",
+                backgroundSize: `${100 / BATTLE_MAP_GRID_COLS}% ${100 / BATTLE_MAP_GRID_ROWS}%`,
               }}
             />
           )}
+
+          {/* Live Snap-to-Grid Target Cell Highlight while Dragging */}
+          {draggingId &&
+            (() => {
+              const cur = localPositions[draggingId];
+              if (!cur) return null;
+              const snap = snapPercentToGridCenter(cur.x, cur.y);
+              return (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute z-15 rounded-xs border-2 border-gold-bright bg-gold/25 shadow-[0_0_16px_rgba(212,175,55,0.65)] transition-all duration-75"
+                  style={{
+                    left: `${(snap.col / BATTLE_MAP_GRID_COLS) * 100}%`,
+                    top: `${(snap.row / BATTLE_MAP_GRID_ROWS) * 100}%`,
+                    width: `${100 / BATTLE_MAP_GRID_COLS}%`,
+                    height: `${100 / BATTLE_MAP_GRID_ROWS}%`,
+                  }}
+                />
+              );
+            })()}
 
           {/* Draggable Circular Combatant Tokens */}
           {visibleCombatants.map((comb) => {

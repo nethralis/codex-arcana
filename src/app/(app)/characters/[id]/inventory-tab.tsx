@@ -39,6 +39,10 @@ import {
   SRD_MODAL_CATEGORY_TABS,
   type SrdModalCategoryTab,
 } from "@/game/items/quest-tag";
+import {
+  OFFICIAL_RARE_LOOT_CATALOG,
+  resolveItemIconUrl,
+} from "@/game/items/rare-loot-catalog";
 import { calculateInventorySummary } from "@/game/character/calculations";
 import { isRulesetId } from "@/game/rulesets";
 import { Button } from "@/components/ui/button";
@@ -282,11 +286,36 @@ export function InventoryTab({
     });
   }
 
-  function handleAddSrd(itemId: string, itemName: string) {
+  function handleAddSrd(item: ItemRow) {
     startTransition(async () => {
-      const res = await addSrdItemToCharacterAction(character.id, itemId, 1);
+      if (item.id.startsWith("rare-catalog:")) {
+        const res = await addCustomInventoryItemAction(character.id, {
+          name: item.name,
+          category: item.category,
+          rarity: item.rarity,
+          quantity: 1,
+          weight: Number(item.weight) || 1,
+          damageDice: item.damage_dice ?? undefined,
+          damageType: item.damage_type ?? undefined,
+          weaponFinesse: false,
+          weaponRanged: item.name.toLowerCase().includes("bow"),
+          armorClassBase: item.armor_class_base,
+          dexCap: item.category === "armor" ? 2 : null,
+          magicBonus: item.magic_bonus ?? 0,
+          description: item.description ?? "",
+        });
+        if (res.ok) {
+          toast.success(`Added ${item.name}`);
+          scheduleGlobalRouterRefresh(() => router.refresh());
+        } else {
+          toast.error(res.error ?? "Could not add item");
+        }
+        return;
+      }
+
+      const res = await addSrdItemToCharacterAction(character.id, item.id, 1);
       if (res.ok) {
-        toast.success(`Added ${itemName}`);
+        toast.success(`Added ${item.name}`);
         scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
         toast.error(res.error ?? "Could not add item");
@@ -332,9 +361,40 @@ export function InventoryTab({
     Math.round((summary.carriedWeightLb / Math.max(1, summary.capacityLb)) * 100),
   );
 
+  const mergedCompendiumItems = useMemo(() => {
+    const existingNames = new Set(
+      compendiumItems.map((i) => i.name.trim().toLowerCase()),
+    );
+    const extras: ItemRow[] = OFFICIAL_RARE_LOOT_CATALOG.filter(
+      (r) => !existingNames.has(r.name.trim().toLowerCase()),
+    ).map((r) => ({
+      id: `rare-catalog:${r.slug}`,
+      ruleset_id: rulesetId,
+      source_id: "srd-5.2",
+      owner_id: null,
+      slug: r.slug,
+      name: r.name,
+      category: r.category,
+      rarity: r.rarity,
+      weight: r.weight,
+      cost_gp: r.costGp,
+      damage_dice: r.damageDice ?? null,
+      damage_type: r.damageType ?? null,
+      weapon_finesse: false,
+      weapon_ranged: r.name.toLowerCase().includes("bow"),
+      armor_class_base: r.armorClassBase ?? null,
+      dex_cap: r.category === "armor" ? 2 : null,
+      magic_bonus: r.magicBonus ?? 0,
+      properties: [],
+      description: locale === "en" ? r.descriptionEn : r.descriptionId,
+      created_at: "",
+    }));
+    return [...compendiumItems, ...extras];
+  }, [compendiumItems, rulesetId, locale]);
+
   const filteredSrd = useMemo(() => {
     const q = srdSearch.trim().toLowerCase();
-    return compendiumItems.filter((i) => {
+    return mergedCompendiumItems.filter((i) => {
       if (!matchesSrdModalCategory(i, srdCategoryTab)) return false;
       if (!q) return true;
       return (
@@ -343,7 +403,7 @@ export function InventoryTab({
         (i.description ?? "").toLowerCase().includes(q)
       );
     });
-  }, [compendiumItems, srdSearch, srdCategoryTab]);
+  }, [mergedCompendiumItems, srdSearch, srdCategoryTab]);
 
   return (
     <div className="space-y-5">
@@ -696,36 +756,52 @@ export function InventoryTab({
                 key={item.id}
                 className="flex items-center justify-between rounded border border-border bg-abyss/70 px-3 py-2 text-xs"
               >
-                <div className="min-w-0 pr-2">
-                  <div className="flex items-center gap-1.5">
-                    <ItemDetailTooltip
-                      locale={locale}
-                      item={{
-                        name: item.name,
-                        category: item.category,
-                        rarity: item.rarity,
-                        weight: Number(item.weight),
-                        description: item.description,
-                        damageDice: item.damage_dice,
-                        damageType: item.damage_type,
-                        armorClassBase: item.armor_class_base,
-                        dexCap: item.dex_cap,
-                      }}
-                      className="font-semibold text-parchment truncate"
-                    >
-                      {item.name}
-                    </ItemDetailTooltip>
+                <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={resolveItemIconUrl(item.name, item.category)}
+                    alt={item.name}
+                    className="size-8 shrink-0 rounded border border-border bg-obsidian object-contain p-0.5"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <ItemDetailTooltip
+                        locale={locale}
+                        item={{
+                          name: item.name,
+                          category: item.category,
+                          rarity: item.rarity,
+                          weight: Number(item.weight),
+                          description: item.description,
+                          damageDice: item.damage_dice,
+                          damageType: item.damage_type,
+                          armorClassBase: item.armor_class_base,
+                          dexCap: item.dex_cap,
+                        }}
+                        className="font-semibold text-parchment truncate"
+                      >
+                        {item.name}
+                      </ItemDetailTooltip>
+                      {item.rarity !== "common" && (
+                        <Badge
+                          variant="outline"
+                          className="border-gold/40 bg-gold/10 px-1 py-0 text-[9px] capitalize text-gold-bright"
+                        >
+                          {item.rarity.replace("_", " ")}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-ink-muted capitalize">
+                      {item.category} · {Number(item.weight)} lb · {Number(item.cost_gp)} GP
+                    </p>
                   </div>
-                  <p className="text-[11px] text-ink-muted capitalize">
-                    {item.category} · {Number(item.weight)} lb · {Number(item.cost_gp)} GP
-                  </p>
                 </div>
                 <Button
                   type="button"
                   size="xs"
                   disabled={isPending}
-                  onClick={() => handleAddSrd(item.id, item.name)}
-                  className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                  onClick={() => handleAddSrd(item)}
+                  className="bg-gold text-abyss font-semibold hover:bg-gold-bright shrink-0"
                 >
                   <Plus className="size-3" /> Add
                 </Button>

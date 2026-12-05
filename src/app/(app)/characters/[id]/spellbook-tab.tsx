@@ -44,6 +44,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { FantasySelect } from "@/components/ui/fantasy-select";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
+import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
 import {
   Dialog,
   DialogContent,
@@ -345,15 +346,34 @@ export function SpellbookTab({
                 key={entry.id}
                 className="flex flex-col gap-2 rounded-md border border-border bg-abyss/60 p-3 sm:flex-row sm:items-center sm:justify-between"
               >
-                <button
-                  type="button"
-                  onClick={() => setDetailSpell(sp)}
-                  className="min-w-0 text-left space-y-0.5"
-                >
+                <div className="min-w-0 text-left space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-parchment hover:text-gold">
+                    <SpellDetailTooltip
+                      locale={locale}
+                      spell={{
+                        slug: sp.slug,
+                        name: sp.name,
+                        level: sp.level,
+                        school: sp.school,
+                        castingTime: sp.casting_time,
+                        rangeText: sp.range_text,
+                        duration: sp.duration,
+                        concentration: sp.concentration,
+                        ritual: sp.ritual,
+                        description: sp.description,
+                        higherLevel: sp.higher_level,
+                      }}
+                      className="text-sm font-semibold text-parchment hover:text-gold"
+                    >
                       {sp.name}
-                    </span>
+                    </SpellDetailTooltip>
+                    <button
+                      type="button"
+                      onClick={() => setDetailSpell(sp)}
+                      className="text-[10px] text-gold/80 hover:text-gold-bright hover:underline"
+                    >
+                      (Detail)
+                    </button>
                     <Badge
                       variant="outline"
                       className="border-gold/30 text-[10px] text-gold"
@@ -388,7 +408,7 @@ export function SpellbookTab({
                     {sp.concentration ? t.spells.concentrationPrefix : ""}
                     {translateDuration(sp.duration, locale)}
                   </p>
-                </button>
+                </div>
 
                 <div className="flex items-center gap-2 shrink-0">
                   {isOwner && (

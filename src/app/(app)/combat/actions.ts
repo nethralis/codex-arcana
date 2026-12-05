@@ -17,6 +17,10 @@ import {
 } from "@/game/combat/engine";
 import { getConditionSummary } from "@/game/rules/glossary";
 import {
+  checkCarryCapacityForLoot,
+  type BossVictoryPayload,
+} from "@/game/combat/boss-victory";
+import {
   createAdminSupabaseClient,
   createServerSupabaseClient,
 } from "@/lib/supabase/server";
@@ -1470,9 +1474,17 @@ export async function resolveAttackAction(
     {
       encounterId: encounter.id,
       attackerId: attacker.id,
+      attackerCharId: attacker.character_id,
+      attackerKind: attacker.kind,
       attackerName: attacker.name,
       targetId: target.id,
+      targetCharId: target.character_id,
+      targetKind: target.kind,
+      targetName: target.name,
       outcome: resolution.outcome,
+      isHit: resolution.isHit,
+      isCrit: resolution.outcome === "critical_hit",
+      damageTotal: resolution.isHit ? resolution.damageTotal : 0,
       summary,
       hpCurrent: targetHpAfter,
       hpTemp: targetHpTempAfter,
@@ -1582,6 +1594,7 @@ const distributeRewardsSchema = z.object({
     )
     .max(30)
     .default([]),
+  bossVictory: z.custom<BossVictoryPayload>().optional(),
 });
 
 export interface CombatRewardsResultData {
@@ -1676,6 +1689,21 @@ export async function distributeCombatRewardsAction(
 
     await broadcastCampaignEventServer(raw.campaign_id, "combat", "rewards");
     await broadcastCampaignEventServer(raw.campaign_id, "character", "rewards");
+
+    if (d.bossVictory) {
+      const victoryPayload: BossVictoryPayload = {
+        ...d.bossVictory,
+        campaignId: raw.campaign_id,
+        xpEach,
+        copperEach,
+      };
+      await broadcastCampaignEventServer(
+        raw.campaign_id,
+        "combat",
+        "boss_victory",
+        { victory: victoryPayload },
+      );
+    }
   }
 
   return {
@@ -1685,6 +1713,400 @@ export async function distributeCombatRewardsAction(
       xpEach,
       copperEach,
       lootCount,
+    },
+  };
+}
+
+// =============================================================================
+// DM Attack Approval Workflow (Broadcast-Only, <50ms, Toggleable by DM)
+// =============================================================================
+
+const attackApprovalPolicySchema = z.object({
+  campaignId: z.string().uuid(),
+  encounterId: z.string().uuid(),
+  requireApproval: z.boolean(),
+});
+
+export async function setCombatAttackApprovalModeAction(
+  input: z.infer<typeof attackApprovalPolicySchema>,
+): Promise<CombatActionResult<{ requireApproval: boolean }>> {
+  const parsed = attackApprovalPolicySchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: "Pengaturan izin serang tidak valid." };
+  }
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const { data: membership } = await supabase
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", parsed.data.campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (membership?.role !== "dm") {
+    return { ok: false, error: "Hanya DM yang dapat mengubah mode izin serang." };
+  }
+
+  await broadcastCampaignEventServer(
+    parsed.data.campaignId,
+    "combat",
+    "attack_policy",
+    {
+      encounterId: parsed.data.encounterId,
+      requireApproval: parsed.data.requireApproval,
+    },
+  );
+  return { ok: true, data: { requireApproval: parsed.data.requireApproval } };
+}
+
+const requestPlayerAttackSchema = z.object({
+  campaignId: z.string().uuid(),
+  encounterId: z.string().uuid(),
+  attackerCombatantId: z.string().uuid(),
+  targetCombatantId: z.string().uuid(),
+  weaponName: z.string().trim().min(1).max(120),
+  inventoryItemId: z.string().uuid().nullable().optional(),
+});
+
+export async function requestPlayerAttackApprovalAction(
+  input: z.infer<typeof requestPlayerAttackSchema>,
+): Promise<CombatActionResult<{ requestId: string }>> {
+  const parsed = requestPlayerAttackSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: "Permintaan serangan tidak valid." };
+  }
+  const d = parsed.data;
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const [encRes, combatantsRes] = await Promise.all([
+    admin
+      .from("encounters")
+      .select("id, campaign_id, status, active_turn_index")
+      .eq("id", d.encounterId)
+      .maybeSingle(),
+    admin
+      .from("encounter_combatants")
+      .select("*")
+      .eq("encounter_id", d.encounterId),
+  ]);
+
+  const enc = encRes.data;
+  if (!enc || enc.status !== "active") {
+    return { ok: false, error: "Pertarungan belum dimulai oleh DM." };
+  }
+
+  const ordered = sortCombatantsByInitiative(
+    (combatantsRes.data ?? []).map((c) => ({
+      ...c,
+      dexTiebreaker: c.dex_tiebreaker,
+    })),
+  );
+  const activeTurn =
+    ordered[Math.min(enc.active_turn_index, Math.max(0, ordered.length - 1))];
+  const attacker = ordered.find((c) => c.id === d.attackerCombatantId);
+  const target = ordered.find((c) => c.id === d.targetCombatantId);
+
+  if (!attacker || !target) {
+    return { ok: false, error: "Penyerang atau target tidak ditemukan." };
+  }
+  if (!activeTurn || activeTurn.id !== attacker.id) {
+    return { ok: false, error: "Tunggu giliranmu sebelum mengajukan serangan." };
+  }
+  if (attacker.action_used) {
+    return { ok: false, error: "Action pada giliranmu sudah digunakan." };
+  }
+  if (!attacker.character_id) {
+    return { ok: false, error: "Hanya karakter milikmu yang bisa menyerang." };
+  }
+
+  const { data: charRow } = await admin
+    .from("characters")
+    .select("owner_id")
+    .eq("id", attacker.character_id)
+    .maybeSingle();
+  if (charRow?.owner_id !== user.id) {
+    return { ok: false, error: "Kamu tidak memiliki karakter ini." };
+  }
+
+  const requestId = `atkreq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  await broadcastCampaignEventServer(
+    d.campaignId,
+    "combat",
+    "attack_requested",
+    {
+      requestId,
+      campaignId: d.campaignId,
+      encounterId: d.encounterId,
+      requesterUserId: user.id,
+      attackerId: attacker.id,
+      attackerName: attacker.name,
+      targetId: target.id,
+      targetName: target.name,
+      weaponName: d.weaponName,
+      inventoryItemId: d.inventoryItemId ?? null,
+      createdAt: new Date().toISOString(),
+    },
+  );
+
+  return { ok: true, data: { requestId } };
+}
+
+const respondPlayerAttackSchema = z.object({
+  campaignId: z.string().uuid(),
+  encounterId: z.string().uuid(),
+  requestId: z.string().min(1).max(80),
+  decision: z.enum(["approve", "reject"]),
+  rollMode: z.enum(["normal", "advantage", "disadvantage"]).default("normal"),
+  requesterUserId: z.string().uuid(),
+  attackerId: z.string().uuid(),
+  attackerName: z.string().trim().min(1).max(120),
+  targetId: z.string().uuid(),
+  targetName: z.string().trim().min(1).max(120),
+  weaponName: z.string().trim().min(1).max(120),
+  inventoryItemId: z.string().uuid().nullable().optional(),
+});
+
+export async function respondPlayerAttackApprovalAction(
+  input: z.infer<typeof respondPlayerAttackSchema>,
+): Promise<CombatActionResult<{ decision: "approve" | "reject" }>> {
+  const parsed = respondPlayerAttackSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: "Keputusan izin serang tidak valid." };
+  }
+  const d = parsed.data;
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const { data: membership } = await supabase
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", d.campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (membership?.role !== "dm") {
+    return { ok: false, error: "Hanya DM yang dapat menyetujui serangan." };
+  }
+
+  await broadcastCampaignEventServer(
+    d.campaignId,
+    "combat",
+    d.decision === "approve" ? "attack_approved" : "attack_rejected",
+    {
+      requestId: d.requestId,
+      encounterId: d.encounterId,
+      targetUserId: d.requesterUserId,
+      attackerId: d.attackerId,
+      attackerName: d.attackerName,
+      targetId: d.targetId,
+      targetName: d.targetName,
+      weaponName: d.weaponName,
+      inventoryItemId: d.inventoryItemId ?? null,
+      rollMode: d.rollMode,
+      summary:
+        d.decision === "approve"
+          ? `DM mengizinkan ${d.attackerName} menyerang ${d.targetName} (${d.weaponName})!`
+          : `DM menolak ajuan serangan ${d.attackerName} ke ${d.targetName}.`,
+    },
+  );
+
+  return { ok: true, data: { decision: d.decision } };
+}
+
+// =============================================================================
+// Boss Victory Fair Loot Claim (MVP Rare Exclusive + Shared Loot + STR×15 lb Check)
+// =============================================================================
+
+const claimBossVictoryLootSchema = z.object({
+  campaignId: z.string().uuid(),
+  characterId: z.string().uuid(),
+  victoryId: z.string().min(1).max(80),
+  lootId: z.string().min(1).max(80),
+  mvpOnly: z.boolean().default(false),
+  mvpCharacterId: z.string().uuid().nullable().optional(),
+  item: z.object({
+    name: z.string().trim().min(1).max(140),
+    category: z.enum([
+      "weapon",
+      "armor",
+      "shield",
+      "gear",
+      "tool",
+      "consumable",
+      "magic",
+      "treasure",
+      "custom",
+    ]),
+    rarity: z.enum([
+      "common",
+      "uncommon",
+      "rare",
+      "very_rare",
+      "legendary",
+      "artifact",
+    ]),
+    weight: z.number().min(0).max(500).default(1),
+    quantity: z.number().int().min(1).max(99).default(1),
+    description: z.string().trim().max(1000).optional().default(""),
+    damageDice: z.string().trim().max(40).nullable().optional(),
+    damageType: z.string().trim().max(40).nullable().optional(),
+    armorClassBase: z.number().int().min(1).max(30).nullable().optional(),
+    magicBonus: z.number().int().min(0).max(5).optional().default(0),
+  }),
+});
+
+export interface OverweightInventoryItem {
+  id: string;
+  name: string;
+  category: string;
+  quantity: number;
+  weight: number;
+  equipped: boolean;
+}
+
+export interface ClaimBossLootResultData {
+  claimed: boolean;
+  overweight?: boolean;
+  capacityLb: number;
+  currentWeightLb: number;
+  incomingWeightLb: number;
+  overByLb: number;
+  inventoryItems?: OverweightInventoryItem[];
+}
+
+export async function claimBossVictoryLootAction(
+  input: z.infer<typeof claimBossVictoryLootSchema>,
+): Promise<CombatActionResult<ClaimBossLootResultData>> {
+  const parsed = claimBossVictoryLootSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: "Data klaim loot tidak valid." };
+  }
+  const d = parsed.data;
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const [charRes, abilRes, invRes] = await Promise.all([
+    admin
+      .from("characters")
+      .select("id, owner_id, name")
+      .eq("id", d.characterId)
+      .maybeSingle(),
+    admin
+      .from("character_abilities")
+      .select("str")
+      .eq("character_id", d.characterId)
+      .maybeSingle(),
+    admin
+      .from("character_inventory")
+      .select("id, name, category, quantity, weight, equipped")
+      .eq("character_id", d.characterId)
+      .order("weight", { ascending: false }),
+  ]);
+
+  if (!charRes.data || charRes.data.owner_id !== user.id) {
+    return { ok: false, error: "Karakter tidak ditemukan atau bukan milikmu." };
+  }
+
+  if (d.mvpOnly && d.mvpCharacterId && d.characterId !== d.mvpCharacterId) {
+    return {
+      ok: false,
+      error: "Item Rare eksklusif ini hanya bisa diklaim oleh MVP Pertarungan!",
+    };
+  }
+
+  const strengthScore = abilRes.data?.str ?? 10;
+  const currentInv = invRes.data ?? [];
+  const currentCarriedWeightLb = currentInv.reduce(
+    (sum, row) => sum + (Number(row.weight) || 0) * Math.max(1, row.quantity),
+    0,
+  );
+  const incomingWeightLb = (Number(d.item.weight) || 0) * d.item.quantity;
+
+  const cap = checkCarryCapacityForLoot({
+    strengthScore,
+    currentCarriedWeightLb,
+    incomingItemWeightLb: incomingWeightLb,
+  });
+
+  if (!cap.canCarry) {
+    return {
+      ok: true,
+      data: {
+        claimed: false,
+        overweight: true,
+        capacityLb: cap.capacityLb,
+        currentWeightLb: cap.currentWeightLb,
+        incomingWeightLb: cap.incomingWeightLb,
+        overByLb: cap.overByLb,
+        inventoryItems: currentInv.map((row) => ({
+          id: row.id,
+          name: row.name,
+          category: row.category,
+          quantity: row.quantity,
+          weight: Number(row.weight) || 0,
+          equipped: row.equipped,
+        })),
+      },
+    };
+  }
+
+  const { error: insErr } = await admin.from("character_inventory").insert({
+    character_id: d.characterId,
+    item_id: null,
+    name: d.item.name,
+    category: d.item.category,
+    rarity: d.item.rarity,
+    quantity: d.item.quantity,
+    weight: d.item.weight,
+    equipped: false,
+    damage_dice: d.item.damageDice ?? null,
+    damage_type: d.item.damageType ?? null,
+    armor_class_base: d.item.armorClassBase ?? null,
+    magic_bonus: d.item.magicBonus ?? 0,
+    description: d.item.description || "Loot hasil kemenangan melawan Boss.",
+    properties: d.mvpOnly ? ["MVP Loot"] : ["Boss Loot"],
+  });
+
+  if (insErr) {
+    return { ok: false, error: insErr.message };
+  }
+
+  await admin.from("activity_log").insert({
+    campaign_id: d.campaignId,
+    actor_id: user.id,
+    verb: "combat.loot_claimed",
+    entity_type: "character",
+    entity_id: d.characterId,
+    summary: `${charRes.data.name} mengklaim ${d.item.quantity}× ${d.item.name}${d.mvpOnly ? " (👑 MVP Exclusive)" : ""}!`.slice(
+      0,
+      300,
+    ),
+    visibility: "party",
+  });
+
+  return {
+    ok: true,
+    data: {
+      claimed: true,
+      overweight: false,
+      capacityLb: cap.capacityLb,
+      currentWeightLb: cap.projectedWeightLb,
+      incomingWeightLb: cap.incomingWeightLb,
+      overByLb: 0,
     },
   };
 }

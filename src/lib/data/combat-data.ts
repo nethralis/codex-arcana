@@ -1,6 +1,9 @@
 import "server-only";
 import { requireAppShellData } from "./app-data";
-import { getCachedSrdOfficialMonsters } from "./srd-cache";
+import {
+  getCachedSrdOfficialMonsters,
+  getCachedSrdSpells,
+} from "./srd-cache";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 function mergeAndSortMonsters(
@@ -41,6 +44,21 @@ export interface PartyCombatWeapon {
   damageType: string;
 }
 
+export interface PartyCombatSpell {
+  id: string;
+  slug: string;
+  name: string;
+  level: number;
+  school: string;
+  castingTime: string;
+  rangeText: string;
+  duration: string;
+  concentration: boolean;
+  ritual: boolean;
+  description: string;
+  higherLevel: string | null;
+}
+
 export interface PartyCombatCharacter {
   id: string;
   owner_id: string;
@@ -57,6 +75,7 @@ export interface PartyCombatCharacter {
   speed: number;
   dexScore: number;
   weapons: PartyCombatWeapon[];
+  spells: PartyCombatSpell[];
   unarmedAttack: {
     weaponName: string;
     attackBonus: number;
@@ -188,53 +207,90 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
   const rawEncounters = encRes.data ?? [];
   const rawParty = partyCharsRes.data ?? [];
 
-  const [combatantsRes, abilRes, weaponsRes] = await Promise.all([
-    rawEncounters.length > 0
-      ? supabase
-          .from("encounter_combatants")
-          .select("*")
-          .in(
-            "encounter_id",
-            rawEncounters.map((e) => e.id),
-          )
-      : Promise.resolve({ data: [] as EncounterCombatantRow[] }),
-    rawParty.length > 0
-      ? supabase
-          .from("character_abilities")
-          .select("character_id, str, dex")
-          .in(
-            "character_id",
-            rawParty.map((c) => c.id),
-          )
-      : Promise.resolve({
-          data: [] as { character_id: string; str: number; dex: number }[],
-        }),
-    rawParty.length > 0
-      ? supabase
-          .from("character_inventory")
-          .select(
-            "id, character_id, name, category, equipped, damage_dice, damage_type, weapon_finesse, weapon_ranged, magic_bonus",
-          )
-          .in(
-            "character_id",
-            rawParty.map((c) => c.id),
-          )
-          .eq("category", "weapon")
-      : Promise.resolve({
-          data: [] as {
-            id: string;
-            character_id: string;
-            name: string;
-            category: ItemCategory;
-            equipped: boolean;
-            damage_dice: string | null;
-            damage_type: string | null;
-            weapon_finesse: boolean;
-            weapon_ranged: boolean;
-            magic_bonus: number;
-          }[],
-        }),
-  ]);
+  const [combatantsRes, abilRes, weaponsRes, charSpellsRes, srdSpells] =
+    await Promise.all([
+      rawEncounters.length > 0
+        ? supabase
+            .from("encounter_combatants")
+            .select("*")
+            .in(
+              "encounter_id",
+              rawEncounters.map((e) => e.id),
+            )
+        : Promise.resolve({ data: [] as EncounterCombatantRow[] }),
+      rawParty.length > 0
+        ? supabase
+            .from("character_abilities")
+            .select("character_id, str, dex")
+            .in(
+              "character_id",
+              rawParty.map((c) => c.id),
+            )
+        : Promise.resolve({
+            data: [] as { character_id: string; str: number; dex: number }[],
+          }),
+      rawParty.length > 0
+        ? supabase
+            .from("character_inventory")
+            .select(
+              "id, character_id, name, category, equipped, damage_dice, damage_type, weapon_finesse, weapon_ranged, magic_bonus",
+            )
+            .in(
+              "character_id",
+              rawParty.map((c) => c.id),
+            )
+            .eq("category", "weapon")
+        : Promise.resolve({
+            data: [] as {
+              id: string;
+              character_id: string;
+              name: string;
+              category: ItemCategory;
+              equipped: boolean;
+              damage_dice: string | null;
+              damage_type: string | null;
+              weapon_finesse: boolean;
+              weapon_ranged: boolean;
+              magic_bonus: number;
+            }[],
+          }),
+      rawParty.length > 0
+        ? supabase
+            .from("character_spells")
+            .select("id, character_id, spell_id")
+            .in(
+              "character_id",
+              rawParty.map((c) => c.id),
+            )
+            .limit(200)
+        : Promise.resolve({
+            data: [] as { id: string; character_id: string; spell_id: string }[],
+          }),
+      rawParty.length > 0 ? getCachedSrdSpells() : Promise.resolve([]),
+    ]);
+
+  const spellById = new Map(srdSpells.map((s) => [s.id, s]));
+  const spellsByChar = new Map<string, PartyCombatSpell[]>();
+  for (const cs of charSpellsRes.data ?? []) {
+    const sp = spellById.get(cs.spell_id);
+    if (!sp) continue;
+    const arr = spellsByChar.get(cs.character_id) ?? [];
+    arr.push({
+      id: cs.id,
+      slug: sp.slug,
+      name: sp.name,
+      level: sp.level,
+      school: String(sp.school),
+      castingTime: sp.casting_time,
+      rangeText: sp.range_text,
+      duration: sp.duration,
+      concentration: sp.concentration,
+      ritual: sp.ritual,
+      description: sp.description,
+      higherLevel: sp.higher_level,
+    });
+    spellsByChar.set(cs.character_id, arr);
+  }
 
   const abilMap = new Map(
     (abilRes.data ?? []).map((a) => [a.character_id, { str: a.str, dex: a.dex }]),
@@ -285,6 +341,9 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
       ...c,
       dexScore: scores.dex,
       weapons: charWeapons,
+      spells: (spellsByChar.get(c.id) ?? []).sort(
+        (a, b) => a.level - b.level || a.name.localeCompare(b.name),
+      ),
       unarmedAttack,
     };
   });

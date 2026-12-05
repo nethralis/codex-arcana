@@ -46,7 +46,9 @@ import {
 import { unpackInventoryPackAction } from "@/app/(app)/characters/actions";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
+import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
+import { formatSquaresLabel } from "@/game/rules/grid-units";
 import { useI18n } from "@/lib/i18n/use-i18n";
 import { translateCastingTime, translateRangeText } from "@/lib/i18n/srd-id";
 import { Badge } from "@/components/ui/badge";
@@ -311,10 +313,11 @@ export function PlayerQuickCharacterDrawer({
                   <Shield className="size-3" /> AC {character.armorClass}
                 </GlossaryTerm>
                 <GlossaryTerm
-                  term="speed"
+                  term="sq"
                   className="inline-flex items-center gap-0.5 text-ink-secondary"
                 >
-                  <Footprints className="size-3 text-gold/80" /> {character.speed} ft
+                  <Footprints className="size-3 text-gold/80" />{" "}
+                  {formatSquaresLabel(character.speed)}
                 </GlossaryTerm>
                 {totalSlotSummary.max > 0 && (
                   <GlossaryTerm
@@ -728,7 +731,9 @@ export function PlayerQuickCharacterDrawer({
                         >
                           <div className="min-w-0">
                             <p className="truncate font-semibold text-parchment">
-                              {sp.name}
+                              <SpellDetailTooltip spell={sp} locale={locale}>
+                                {sp.name}
+                              </SpellDetailTooltip>
                             </p>
                             <p className="truncate text-[10px] text-ink-muted">
                               {translateCastingTime(sp.castingTime, locale)} ·{" "}
@@ -782,7 +787,9 @@ export function PlayerQuickCharacterDrawer({
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <p className="truncate font-semibold text-parchment">
-                                {sp.name}
+                                <SpellDetailTooltip spell={sp} locale={locale}>
+                                  {sp.name}
+                                </SpellDetailTooltip>
                               </p>
                               <Badge
                                 variant="outline"

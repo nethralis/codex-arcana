@@ -488,3 +488,70 @@ export function redoFullTurnHistory(
     restore,
   };
 }
+
+export const EDIT_COMBATANT_CONDITIONS = [
+  "Stunned",
+  "Poisoned",
+  "Prone",
+  "Blinded",
+  "Frightened",
+  "Restrained",
+  "Paralyzed",
+  "Grappled",
+  "Incapacitated",
+  "Invisible",
+  "Charmed",
+  "Deafened",
+  "Exhaustion",
+  "Stabilized",
+  "Dashing",
+  "Dodging",
+  "Disengaging",
+  "Helped",
+] as const;
+
+export type AmmunitionKind = "arrows" | "bolts";
+
+export interface RequiredAmmunitionSpec {
+  kind: AmmunitionKind;
+  label: string;
+  shortLabel: string;
+}
+
+/** Detects whether a weapon requires Arrows (Shortbow/Longbow) or Crossbow Bolts (Crossbow). */
+export function getRequiredAmmunitionForWeapon(
+  weaponName: string,
+): RequiredAmmunitionSpec | null {
+  const n = weaponName.toLowerCase();
+  if (/crossbow/i.test(n)) {
+    return { kind: "bolts", label: "Crossbow Bolts", shortLabel: "Bolts" };
+  }
+  if (/(shortbow|longbow|\bbow\b|busur)/i.test(n)) {
+    return { kind: "arrows", label: "Arrows", shortLabel: "Arrows" };
+  }
+  return null;
+}
+
+export function matchesAmmunitionItemName(
+  itemName: string,
+  kind: AmmunitionKind,
+): boolean {
+  const n = itemName.toLowerCase();
+  if (kind === "bolts") {
+    return /(crossbow\s*bolts?|\bbolts?\b)/i.test(n);
+  }
+  return /(\barrows?\b|anak\s*panah)/i.test(n);
+}
+
+export function countCharacterAmmunition(
+  inventory: readonly { name: string; quantity: number }[],
+  kind: AmmunitionKind,
+): number {
+  return inventory.reduce(
+    (sum, item) =>
+      matchesAmmunitionItemName(item.name, kind)
+        ? sum + Math.max(0, Math.trunc(item.quantity))
+        : sum,
+    0,
+  );
+}

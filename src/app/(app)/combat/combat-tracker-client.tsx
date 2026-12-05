@@ -96,7 +96,9 @@ import {
 } from "@/game/rules/grid-units";
 import {
   COMBAT_BASIC_ACTIONS,
+  EDIT_COMBATANT_CONDITIONS,
   getHelpEligibleAllies,
+  getRequiredAmmunitionForWeapon,
   pushFullTurnHistory,
   redoFullTurnHistory,
   undoFullTurnHistory,
@@ -187,6 +189,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     past: [],
     future: [],
   });
+  const [liveAmmoCounts, setLiveAmmoCounts] = useState<
+    Record<string, { arrows: number; bolts: number }>
+  >({});
   const [pendingOpportunityAttack, setPendingOpportunityAttack] = useState<{
     encounterId: string;
     moverId: string;
@@ -558,6 +563,31 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         const targetId = typeof meta.targetId === "string" ? meta.targetId : null;
         const attackerId =
           typeof meta.attackerId === "string" ? meta.attackerId : null;
+        const atkCharId =
+          typeof meta.attackerCharId === "string" ? meta.attackerCharId : null;
+        if (
+          atkCharId &&
+          meta.ammoUsed &&
+          typeof meta.ammoUsed === "object" &&
+          "kind" in meta.ammoUsed &&
+          "remaining" in meta.ammoUsed
+        ) {
+          const ammoMeta = meta.ammoUsed as {
+            kind: "arrows" | "bolts";
+            remaining: number;
+          };
+          setLiveAmmoCounts((prev) => {
+            const base = prev[atkCharId] ??
+              data.partyCharacters.find((p) => p.id === atkCharId)?.ammoCounts ?? {
+                arrows: 0,
+                bolts: 0,
+              };
+            return {
+              ...prev,
+              [atkCharId]: { ...base, [ammoMeta.kind]: ammoMeta.remaining },
+            };
+          });
+        }
         const dmg = typeof meta.damageTotal === "number" ? meta.damageTotal : 0;
         const isHit = meta.isHit === true;
         const isCrit = meta.isCrit === true;
@@ -949,14 +979,22 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     "small" | "medium" | "large" | "huge"
   >("medium");
 
-  // Edit Combatant Modal State (Full CRUD: Name, HP, AC, Initiative, Token Image, Size, Notes)
+  // Edit Combatant Modal State (Full CRUD: Name, HP, Temp HP, AC, Initiative, Speed sq, Conditions, Concentration, Action Economy, Death Saves, Token, Notes)
   const [editingComb, setEditingComb] = useState<EncounterCombatantRow | null>(null);
   const [editName, setEditName] = useState("");
   const [editHpCurrent, setEditHpCurrent] = useState(10);
   const [editHpMax, setEditHpMax] = useState(10);
+  const [editHpTemp, setEditHpTemp] = useState(0);
   const [editAc, setEditAc] = useState(12);
   const [editInit, setEditInit] = useState(10);
   const [editSpeedSq, setEditSpeedSq] = useState(3);
+  const [editConditions, setEditConditions] = useState<string[]>([]);
+  const [editConcentrating, setEditConcentrating] = useState(false);
+  const [editActionUsed, setEditActionUsed] = useState(false);
+  const [editBonusActionUsed, setEditBonusActionUsed] = useState(false);
+  const [editReactionUsed, setEditReactionUsed] = useState(false);
+  const [editDeathSuccesses, setEditDeathSuccesses] = useState(0);
+  const [editDeathFailures, setEditDeathFailures] = useState(0);
   const [editTokenImage, setEditTokenImage] = useState("");
   const [editTokenSize, setEditTokenSize] = useState<
     "small" | "medium" | "large" | "huge"
@@ -968,9 +1006,17 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     setEditName(comb.name);
     setEditHpCurrent(comb.hp_current);
     setEditHpMax(comb.hp_max);
+    setEditHpTemp(comb.hp_temp ?? 0);
     setEditAc(comb.armor_class);
     setEditInit(comb.initiative);
     setEditSpeedSq(Math.max(1, feetToSquares(comb.movement_max)));
+    setEditConditions([...(comb.conditions ?? [])]);
+    setEditConcentrating(Boolean(comb.is_concentrating));
+    setEditActionUsed(Boolean(comb.action_used));
+    setEditBonusActionUsed(Boolean(comb.bonus_action_used));
+    setEditReactionUsed(Boolean(comb.reaction_used));
+    setEditDeathSuccesses(comb.death_save_successes ?? 0);
+    setEditDeathFailures(comb.death_save_failures ?? 0);
     setEditTokenImage(comb.token_image ?? "");
     const sz = comb.token_size;
     setEditTokenSize(
@@ -989,15 +1035,31 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     }
     const safeMax = Math.max(1, Math.trunc(editHpMax) || 1);
     const safeCur = Math.max(0, Math.min(safeMax, Math.trunc(editHpCurrent) || 0));
+    const safeTemp = Math.max(0, Math.trunc(editHpTemp) || 0);
     const safeSpeedSq = Math.max(1, Math.min(30, Math.trunc(editSpeedSq) || 3));
+    // Auto-clear Stabilized whenever DM restores HP > 0
+    const cleanedConditions =
+      safeCur > 0
+        ? editConditions.filter((c) => c !== "Stabilized")
+        : [...editConditions];
     startTransition(async () => {
       const patch = {
         name: trimmed,
         hp_max: safeMax,
         hp_current: safeCur,
+        hp_temp: safeTemp,
         armor_class: Math.min(40, Math.max(1, Math.trunc(editAc) || 10)),
         initiative: Math.trunc(editInit) || 0,
         movement_max: squaresToFeet(safeSpeedSq),
+        conditions: cleanedConditions,
+        is_concentrating: editConcentrating,
+        action_used: editActionUsed,
+        bonus_action_used: editBonusActionUsed,
+        reaction_used: editReactionUsed,
+        death_save_successes:
+          safeCur > 0 ? 0 : Math.max(0, Math.min(3, Math.trunc(editDeathSuccesses) || 0)),
+        death_save_failures:
+          safeCur > 0 ? 0 : Math.max(0, Math.min(3, Math.trunc(editDeathFailures) || 0)),
         token_image: editTokenImage.trim() || null,
         token_size: editTokenSize,
         notes: editNotes.trim(),
@@ -1669,7 +1731,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       const targetId = opts.targetId;
       setAttackAttacker(null);
 
-      // 0ms Optimistic HP, Conditions & Action Used update (zero router.refresh()!)
+      // 0ms Optimistic HP, Conditions, Ammo & Action Used update (zero router.refresh()!)
       setLiveCombatantPatches((prev) => ({
         ...prev,
         [attackerId]: { ...prev[attackerId], action_used: true },
@@ -1680,6 +1742,19 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           ...(res.data!.instantDeath ? { death_save_failures: 3 } : {}),
         },
       }));
+      const atkComb = activeEncounter?.combatants.find((c) => c.id === attackerId);
+      if (atkComb?.character_id && res.data.ammoUsed) {
+        const charId = atkComb.character_id;
+        const ammo = res.data.ammoUsed;
+        setLiveAmmoCounts((prev) => {
+          const base = prev[charId] ??
+            partyCharMap.get(charId)?.ammoCounts ?? { arrows: 0, bolts: 0 };
+          return {
+            ...prev,
+            [charId]: { ...base, [ammo.kind]: ammo.remaining },
+          };
+        });
+      }
 
       // Trigger dramatic center-screen d20 roll overlay with exact server result
       const r = res.data.resolution;
@@ -4559,10 +4634,21 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                     const pc = attackAttacker.character_id
                       ? partyCharMap.get(attackAttacker.character_id)
                       : null;
+                    const pcAmmo = pc
+                      ? (liveAmmoCounts[pc.id] ?? pc.ammoCounts)
+                      : { arrows: 0, bolts: 0 };
                     const weapons = pc?.weapons ?? [];
                     const activeWeapon =
                       weapons.find((w) => w.id === attackInventoryItemId) ??
                       null;
+                    const activeWeaponAmmoSpec = activeWeapon
+                      ? getRequiredAmmunitionForWeapon(activeWeapon.name)
+                      : null;
+                    const activeWeaponAmmoLeft = activeWeaponAmmoSpec
+                      ? pcAmmo[activeWeaponAmmoSpec.kind]
+                      : null;
+                    const isOutOfAmmo =
+                      activeWeaponAmmoLeft !== null && activeWeaponAmmoLeft <= 0;
                     const previewToHit = activeWeapon
                       ? activeWeapon.toHitBonus
                       : (pc?.unarmedAttack.attackBonus ?? 0);
@@ -4571,7 +4657,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       : (pc?.unarmedAttack.damageDice ?? "1d4");
 
                     return (
-                      <div className="space-y-2.5 rounded-md border border-gold/30 bg-abyss/80 p-3">
+                      <div className="space-y-2 rounded-md border border-gold/30 bg-abyss/80 p-2.5">
                         <div className="space-y-1">
                           <Label className="text-xs">
                             Senjata Karakter (Dihitung Otomatis Server)
@@ -4581,10 +4667,20 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                             value={attackInventoryItemId}
                             onValueChange={setAttackInventoryItemId}
                             options={[
-                              ...weapons.map((w) => ({
-                                value: w.id,
-                                label: `${w.name} (${w.toHitBonus >= 0 ? "+" : ""}${w.toHitBonus} · ${w.damageDice})`,
-                              })),
+                              ...weapons.map((w) => {
+                                const req = getRequiredAmmunitionForWeapon(w.name);
+                                const rem = req ? pcAmmo[req.kind] : null;
+                                const ammoTag =
+                                  req && rem !== null
+                                    ? rem > 0
+                                      ? ` · Sisa ${rem} ${req.shortLabel}`
+                                      : ` · ⚠️ Habis (0 ${req.shortLabel})`
+                                    : "";
+                                return {
+                                  value: w.id,
+                                  label: `${w.name} (${w.toHitBonus >= 0 ? "+" : ""}${w.toHitBonus} · ${w.damageDice}${ammoTag})`,
+                                };
+                              }),
                               {
                                 value: "",
                                 label: `${pc?.unarmedAttack.weaponName ?? "Serangan Tangan Kosong"} (${(pc?.unarmedAttack.attackBonus ?? 0) >= 0 ? "+" : ""}${pc?.unarmedAttack.attackBonus ?? 0} · ${pc?.unarmedAttack.damageDice ?? "1d4"})`,
@@ -4592,6 +4688,11 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                             ]}
                           />
                         </div>
+                        {isOutOfAmmo && activeWeaponAmmoSpec && (
+                          <p className="rounded border border-crimson-soft/60 bg-crimson-rpg/20 px-2 py-1 text-[11px] font-semibold text-red-100">
+                            ⚠️ Amunisi habis! ({activeWeaponAmmoSpec.label}: 0) — Ganti senjata atau isi ulang amunisi.
+                          </p>
+                        )}
                         <p className="font-mono text-[11px] text-ink-secondary">
                           Stat Otoritatif:{" "}
                           <span className="font-semibold text-gold-bright">
@@ -4602,6 +4703,21 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           <span className="font-semibold text-parchment">
                             {previewDamage}
                           </span>
+                          {activeWeaponAmmoSpec && activeWeaponAmmoLeft !== null && (
+                            <>
+                              {" "}
+                              ·{" "}
+                              <span
+                                className={
+                                  activeWeaponAmmoLeft > 0
+                                    ? "font-semibold text-emerald-soft"
+                                    : "font-semibold text-crimson-soft"
+                                }
+                              >
+                                {activeWeaponAmmoSpec.shortLabel}: {activeWeaponAmmoLeft}
+                              </span>
+                            </>
+                          )}
                         </p>
                       </div>
                     );
@@ -4617,20 +4733,39 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   >
                     Batal
                   </Button>
-                  <Button
-                    type="submit"
-                    disabled={isPending || !attackTargetId}
-                    className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
-                  >
-                    {isPending ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <Swords className="size-4" />
-                    )}
-                    {!data.isDm && requireDmApproval
-                      ? "Ajukan Serang (Izin DM)"
-                      : "Lempar Serangan"}
-                  </Button>
+                  {(() => {
+                    const pc = !data.isDm && attackAttacker.character_id
+                      ? partyCharMap.get(attackAttacker.character_id)
+                      : null;
+                    const chosenW = pc?.weapons.find(
+                      (w) => w.id === attackInventoryItemId,
+                    );
+                    const reqAmmo = chosenW
+                      ? getRequiredAmmunitionForWeapon(chosenW.name)
+                      : null;
+                    const pcAmmo = pc
+                      ? (liveAmmoCounts[pc.id] ?? pc.ammoCounts)
+                      : null;
+                    const blockedByAmmo = Boolean(
+                      reqAmmo && pcAmmo && pcAmmo[reqAmmo.kind] <= 0,
+                    );
+                    return (
+                      <Button
+                        type="submit"
+                        disabled={isPending || !attackTargetId || blockedByAmmo}
+                        className="bg-gold text-abyss font-semibold hover:bg-gold-bright disabled:opacity-50"
+                      >
+                        {isPending ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          <Swords className="size-4" />
+                        )}
+                        {!data.isDm && requireDmApproval
+                          ? "Ajukan Serang (Izin DM)"
+                          : "Lempar Serangan"}
+                      </Button>
+                    );
+                  })()}
                 </DialogFooter>
                 </div>
               </form>
@@ -4670,7 +4805,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                   <div className="space-y-1">
                     <Label htmlFor="ec-hp" className="text-[11px]">
                       HP Saat Ini
@@ -4680,7 +4815,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       type="number"
                       min={0}
                       value={editHpCurrent}
-                      onChange={(e) => setEditHpCurrent(Number(e.target.value) || 0)}
+                      onChange={(e) => {
+                        const nextHp = Number(e.target.value) || 0;
+                        setEditHpCurrent(nextHp);
+                        if (nextHp > 0) {
+                          setEditConditions((prev) =>
+                            prev.filter((c) => c !== "Stabilized"),
+                          );
+                        }
+                      }}
                       className="bg-surface border-border font-mono"
                     />
                   </div>
@@ -4694,6 +4837,19 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       min={1}
                       value={editHpMax}
                       onChange={(e) => setEditHpMax(Number(e.target.value) || 1)}
+                      className="bg-surface border-border font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="ec-hptemp" className="text-[11px]">
+                      Temp HP
+                    </Label>
+                    <Input
+                      id="ec-hptemp"
+                      type="number"
+                      min={0}
+                      value={editHpTemp}
+                      onChange={(e) => setEditHpTemp(Math.max(0, Number(e.target.value) || 0))}
                       className="bg-surface border-border font-mono"
                     />
                   </div>
@@ -4736,6 +4892,131 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       onChange={(e) => setEditSpeedSq(Number(e.target.value) || 1)}
                       className="bg-surface border-border font-mono"
                     />
+                  </div>
+                </div>
+
+                {/* Kontrol Cepat: Konsentrasi + Aksi/Bonus/Reaksi & Reset Death Saves */}
+                <div className="rounded-md border border-gold/25 bg-abyss/70 p-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-parchment cursor-pointer">
+                      <Switch
+                        checked={editConcentrating}
+                        onCheckedChange={setEditConcentrating}
+                      />
+                      <span>✨ Konsentrasi Aktif</span>
+                    </label>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setEditActionUsed(false);
+                        setEditBonusActionUsed(false);
+                        setEditReactionUsed(false);
+                        setEditDeathSuccesses(0);
+                        setEditDeathFailures(0);
+                        if (editHpCurrent > 0) {
+                          setEditConditions((prev) =>
+                            prev.filter((c) => c !== "Stabilized"),
+                          );
+                        }
+                      }}
+                      className="border-emerald-400/50 bg-emerald-500/10 text-emerald-soft hover:bg-emerald-500/20 h-6 px-2 text-[10.5px]"
+                    >
+                      🔄 Reset Aksi / Bonus / Reaksi &amp; Death Saves
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                    <button
+                      type="button"
+                      onClick={() => setEditActionUsed((v) => !v)}
+                      className={cn(
+                        "rounded-full border px-2 py-0.5 font-medium transition-colors",
+                        editActionUsed
+                          ? "border-border bg-surface text-ink-muted line-through"
+                          : "border-emerald-400/50 bg-emerald-500/15 text-emerald-200",
+                      )}
+                    >
+                      Aksi: {editActionUsed ? "Terpakai" : "Siap"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditBonusActionUsed((v) => !v)}
+                      className={cn(
+                        "rounded-full border px-2 py-0.5 font-medium transition-colors",
+                        editBonusActionUsed
+                          ? "border-border bg-surface text-ink-muted line-through"
+                          : "border-amber-400/50 bg-amber-500/15 text-amber-200",
+                      )}
+                    >
+                      Bonus: {editBonusActionUsed ? "Terpakai" : "Siap"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditReactionUsed((v) => !v)}
+                      className={cn(
+                        "rounded-full border px-2 py-0.5 font-medium transition-colors",
+                        editReactionUsed
+                          ? "border-border bg-surface text-ink-muted line-through"
+                          : "border-sky-400/50 bg-sky-500/15 text-sky-200",
+                      )}
+                    >
+                      Reaksi: {editReactionUsed ? "Terpakai" : "Siap"}
+                    </button>
+                    <span className="font-mono text-[10px] text-ink-secondary ml-auto">
+                      Death Saves: {editDeathSuccesses}✓ / {editDeathFailures}✗
+                    </span>
+                  </div>
+                </div>
+
+                {/* Status & Kondisi Aktif (Semua 18 Kondisi + Bersihkan Semua) */}
+                <div className="rounded-md border border-border bg-abyss/60 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold text-gold-bright">
+                      Status &amp; Kondisi Aktif ({editConditions.length})
+                    </Label>
+                    {editConditions.length > 0 && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setEditConditions([])}
+                        className="border-crimson-soft/50 bg-crimson-rpg/15 text-red-200 hover:bg-crimson-rpg/30 h-6 px-2 text-[10px]"
+                      >
+                        Bersihkan Semua Status
+                      </Button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {Array.from(
+                      new Set<string>([
+                        ...EDIT_COMBATANT_CONDITIONS,
+                        ...editConditions,
+                      ]),
+                    ).map((cond) => {
+                      const active = editConditions.includes(cond);
+                      return (
+                        <button
+                          key={cond}
+                          type="button"
+                          onClick={() =>
+                            setEditConditions((prev) =>
+                              prev.includes(cond)
+                                ? prev.filter((c) => c !== cond)
+                                : [...prev, cond],
+                            )
+                          }
+                          className={cn(
+                            "rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors",
+                            active
+                              ? "border-crimson-soft bg-crimson-rpg/35 text-red-100 font-semibold"
+                              : "border-border bg-surface text-ink-secondary hover:border-gold/50 hover:text-parchment",
+                          )}
+                        >
+                          {active ? `✓ ${cond}` : cond}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 

@@ -36,9 +36,13 @@ import {
 import {
   canPlayerMoveToken,
   COMBAT_BASIC_ACTIONS,
+  countCharacterAmmunition,
   detectOpportunityAttackers,
+  getRequiredAmmunitionForWeapon,
   HELPED_CONDITION_LABEL,
+  matchesAmmunitionItemName,
   resolveDeathSaveRoll,
+  type AmmunitionKind,
   type CharacterSpellSlotsSnapshot,
   type CombatantTurnSnapshot,
   type CombatBasicActionType,
@@ -871,7 +875,7 @@ export async function restoreCombatTurnSnapshotAction(input: {
   const [encRes, allCombsRes] = await Promise.all([
     admin
       .from("encounters")
-      .select("id, campaign_id, status, active_turn_index")
+      .select("id, name, campaign_id, status, active_turn_index")
       .eq("id", input.encounterId)
       .maybeSingle(),
     admin
@@ -1422,6 +1426,7 @@ async function syncPcCombatantToCharacter(
     hit_points_temp?: number;
     death_save_successes?: number;
     death_save_failures?: number;
+    active_conditions?: string[];
   },
 ) {
   if (!characterId) return;
@@ -1528,13 +1533,17 @@ export async function updateCombatantFieldsAction(
     (patch.hp_current !== undefined ||
       patch.hp_temp !== undefined ||
       patch.death_save_successes !== undefined ||
-      patch.death_save_failures !== undefined)
+      patch.death_save_failures !== undefined ||
+      patch.conditions !== undefined)
   ) {
     await syncPcCombatantToCharacter(updated.character_id, {
       hit_points_current: updated.hp_current,
       hit_points_temp: updated.hp_temp,
       death_save_successes: updated.death_save_successes,
       death_save_failures: updated.death_save_failures,
+      ...(patch.conditions !== undefined
+        ? { active_conditions: patch.conditions }
+        : {}),
     });
     await broadcastCampaignEventServer(
       updated.campaign_id,
@@ -1544,6 +1553,9 @@ export async function updateCombatantFieldsAction(
         characterId: updated.character_id,
         hpCurrent: updated.hp_current,
         hpTemp: updated.hp_temp,
+        ...(patch.conditions !== undefined
+          ? { activeConditions: patch.conditions }
+          : {}),
       },
     );
   }
@@ -1610,6 +1622,12 @@ export interface ResolveAttackActionData {
   instantDeath: boolean;
   appliedCondition: string | null;
   targetConditions: string[];
+  ammoUsed?: {
+    kind: AmmunitionKind;
+    label: string;
+    shortLabel: string;
+    remaining: number;
+  } | null;
   summary: string;
 }
 
@@ -1785,7 +1803,56 @@ export async function resolveAttackAction(
     effectiveDamageDice = computedAttack.damageDice;
     effectiveWeaponName = computedAttack.weaponName;
     isMeleeAttack = !chosenWeapon?.weapon_ranged;
+  }
 
+  // Official D&D 5e Ammunition Check & Auto-Deduction for PC Bow / Crossbow attacks
+  let ammoUsedInfo: {
+    kind: AmmunitionKind;
+    label: string;
+    shortLabel: string;
+    remaining: number;
+  } | null = null;
+
+  const requiredAmmo =
+    attacker.kind === "pc" && attacker.character_id && effectiveWeaponName
+      ? getRequiredAmmunitionForWeapon(effectiveWeaponName)
+      : null;
+
+  if (requiredAmmo && attacker.character_id) {
+    const { data: invAmmoRows } = await admin
+      .from("character_inventory")
+      .select("id, name, quantity")
+      .eq("character_id", attacker.character_id);
+
+    const rows = invAmmoRows ?? [];
+    const totalAmmo = countCharacterAmmunition(rows, requiredAmmo.kind);
+    if (totalAmmo <= 0) {
+      return {
+        ok: false,
+        error: "Amunisi habis! Ganti senjata atau isi ulang amunisi.",
+      };
+    }
+
+    const matchingStack = rows.find(
+      (item) =>
+        matchesAmmunitionItemName(item.name, requiredAmmo.kind) &&
+        item.quantity > 0,
+    );
+    if (matchingStack) {
+      await admin
+        .from("character_inventory")
+        .update({ quantity: Math.max(0, matchingStack.quantity - 1) })
+        .eq("id", matchingStack.id);
+      ammoUsedInfo = {
+        kind: requiredAmmo.kind,
+        label: requiredAmmo.label,
+        shortLabel: requiredAmmo.shortLabel,
+        remaining: Math.max(0, totalAmmo - 1),
+      };
+    }
+  }
+
+  if (!isDm) {
     // Atomic conditional lock on action_used = false -> blocks rapid double-click multi-attack exploit!
     const { data: actionClaimed } = await admin
       .from("encounter_combatants")
@@ -1965,6 +2032,34 @@ export async function resolveAttackAction(
     visibility: attacker.is_hidden || target.is_hidden ? "dm" : "party",
   });
 
+  // Per-character Combat & Item Usage log (shown on /characters/[id] "Riwayat Aksi & Item" for ALL characters)
+  if (attacker.kind === "pc" && attacker.character_id) {
+    const encLabel = encounter.name ? ` di ${encounter.name}` : "";
+    const charLogs: Database["public"]["Tables"]["activity_log"]["Insert"][] = [];
+    if (ammoUsedInfo) {
+      charLogs.push({
+        campaign_id: encounter.campaign_id,
+        actor_id: user.id,
+        verb: "character.item_used",
+        entity_type: "character",
+        entity_id: attacker.character_id,
+        summary: `Memakai 1x ${ammoUsedInfo.label} — menyerang ${target.name}${encLabel} (${outcomeTag}, sisa ${ammoUsedInfo.remaining} ${ammoUsedInfo.shortLabel})`.slice(0, 300),
+        visibility: "party",
+      });
+    } else {
+      charLogs.push({
+        campaign_id: encounter.campaign_id,
+        actor_id: user.id,
+        verb: "character.combat_attack",
+        entity_type: "character",
+        entity_id: attacker.character_id,
+        summary: `Menyerang ${target.name}${weaponPart}${encLabel} — ${outcomeTag} [${rollNote}]`.slice(0, 300),
+        visibility: "party",
+      });
+    }
+    await admin.from("activity_log").insert(charLogs);
+  }
+
   await broadcastCampaignEventServer(
     encounter.campaign_id,
     "combat",
@@ -1991,6 +2086,7 @@ export async function resolveAttackAction(
       deathSaveFailures: targetDeathFailures,
       conditions: targetConditions,
       appliedCondition,
+      ammoUsed: ammoUsedInfo,
     },
   );
   if (target.kind === "pc" && target.character_id) {
@@ -2045,6 +2141,7 @@ export async function resolveAttackAction(
       instantDeath,
       appliedCondition,
       targetConditions,
+      ammoUsed: ammoUsedInfo,
       summary,
     },
   };
@@ -2850,7 +2947,7 @@ export async function performCombatBasicAction(input: {
   const [encRes, allCombsRes] = await Promise.all([
     admin
       .from("encounters")
-      .select("id, campaign_id, status, active_turn_index")
+      .select("id, name, campaign_id, status, active_turn_index")
       .eq("id", input.encounterId)
       .maybeSingle(),
     admin
@@ -3019,7 +3116,7 @@ export async function rollCombatDeathSaveAction(input: {
   const [encRes, allCombsRes] = await Promise.all([
     admin
       .from("encounters")
-      .select("id, campaign_id, status, active_turn_index")
+      .select("id, name, campaign_id, status, active_turn_index")
       .eq("id", input.encounterId)
       .maybeSingle(),
     admin
@@ -3271,7 +3368,7 @@ export async function castCombatSpellAction(input: {
       .maybeSingle(),
     admin
       .from("encounters")
-      .select("id, campaign_id, status, active_turn_index")
+      .select("id, name, campaign_id, status, active_turn_index")
       .eq("id", input.encounterId)
       .maybeSingle(),
     admin
@@ -3516,15 +3613,26 @@ export async function castCombatSpellAction(input: {
           : "MELESET!"
     }${effectTag ? ` (${effectTag})` : ""} [d20=${resolution.naturalD20}+${atkBonus}=${resolution.attackTotal} vs AC ${target.armor_class}]`;
 
-    await admin.from("activity_log").insert({
-      campaign_id: input.campaignId,
-      actor_id: user.id,
-      verb: "combat.attack",
-      entity_type: "encounter",
-      entity_id: input.encounterId,
-      summary: summary.slice(0, 300),
-      visibility: target.is_hidden ? "dm" : "party",
-    });
+    await admin.from("activity_log").insert([
+      {
+        campaign_id: input.campaignId,
+        actor_id: user.id,
+        verb: "combat.attack",
+        entity_type: "encounter",
+        entity_id: input.encounterId,
+        summary: summary.slice(0, 300),
+        visibility: target.is_hidden ? "dm" : "party",
+      },
+      {
+        campaign_id: input.campaignId,
+        actor_id: user.id,
+        verb: "character.combat_spell",
+        entity_type: "character",
+        entity_id: caster.character_id,
+        summary: `${summary}${encRes.data.name ? ` (di ${encRes.data.name})` : ""}`.slice(0, 300),
+        visibility: "party",
+      },
+    ]);
 
     await broadcastCampaignEventServer(
       input.campaignId,
@@ -3602,15 +3710,26 @@ export async function castCombatSpellAction(input: {
 
     const summary = `💚 ${caster.name} merapal ${sp.name} pada ${healTarget.name}: pulih +${healTotal} HP (${rolled.breakdown}) → ${hpRes.hpCurrent}/${healTarget.hp_max} HP!`;
 
-    await admin.from("activity_log").insert({
-      campaign_id: input.campaignId,
-      actor_id: user.id,
-      verb: "combat.spell_heal",
-      entity_type: "encounter",
-      entity_id: input.encounterId,
-      summary: summary.slice(0, 300),
-      visibility: "party",
-    });
+    await admin.from("activity_log").insert([
+      {
+        campaign_id: input.campaignId,
+        actor_id: user.id,
+        verb: "combat.spell_heal",
+        entity_type: "encounter",
+        entity_id: input.encounterId,
+        summary: summary.slice(0, 300),
+        visibility: "party",
+      },
+      {
+        campaign_id: input.campaignId,
+        actor_id: user.id,
+        verb: "character.combat_spell",
+        entity_type: "character",
+        entity_id: caster.character_id,
+        summary: `${summary}${encRes.data.name ? ` (di ${encRes.data.name})` : ""}`.slice(0, 300),
+        visibility: "party",
+      },
+    ]);
 
     await broadcastCampaignEventServer(
       input.campaignId,
@@ -3676,15 +3795,26 @@ export async function castCombatSpellAction(input: {
     const targetPart = target ? ` ke ${target.name}` : "";
     const summary = `🔥 ${caster.name} merapal ${sp.name}${targetPart}! Target wajib ${saveAbLabel} Save DC ${saveDc}${dmgPart}${condPart}`;
 
-    await admin.from("activity_log").insert({
-      campaign_id: input.campaignId,
-      actor_id: user.id,
-      verb: "combat.spell_save",
-      entity_type: "encounter",
-      entity_id: input.encounterId,
-      summary: summary.slice(0, 300),
-      visibility: "party",
-    });
+    await admin.from("activity_log").insert([
+      {
+        campaign_id: input.campaignId,
+        actor_id: user.id,
+        verb: "combat.spell_save",
+        entity_type: "encounter",
+        entity_id: input.encounterId,
+        summary: summary.slice(0, 300),
+        visibility: "party",
+      },
+      {
+        campaign_id: input.campaignId,
+        actor_id: user.id,
+        verb: "character.combat_spell",
+        entity_type: "character",
+        entity_id: caster.character_id,
+        summary: `${summary}${encRes.data.name ? ` (di ${encRes.data.name})` : ""}`.slice(0, 300),
+        visibility: "party",
+      },
+    ]);
 
     await broadcastCampaignEventServer(
       input.campaignId,
@@ -3736,15 +3866,26 @@ export async function castCombatSpellAction(input: {
   const targetPart = target ? ` pada ${target.name}` : "";
   const summary = `✨ ${caster.name} mengaktifkan ${sp.name}${targetPart}!`;
 
-  await admin.from("activity_log").insert({
-    campaign_id: input.campaignId,
-    actor_id: user.id,
-    verb: "combat.spell_utility",
-    entity_type: "encounter",
-    entity_id: input.encounterId,
-    summary: summary.slice(0, 300),
-    visibility: "party",
-  });
+  await admin.from("activity_log").insert([
+    {
+      campaign_id: input.campaignId,
+      actor_id: user.id,
+      verb: "combat.spell_utility",
+      entity_type: "encounter",
+      entity_id: input.encounterId,
+      summary: summary.slice(0, 300),
+      visibility: "party",
+    },
+    {
+      campaign_id: input.campaignId,
+      actor_id: user.id,
+      verb: "character.combat_spell",
+      entity_type: "character",
+      entity_id: caster.character_id,
+      summary: `${summary}${encRes.data.name ? ` (di ${encRes.data.name})` : ""}`.slice(0, 300),
+      visibility: "party",
+    },
+  ]);
 
   await broadcastCampaignEventServer(
     input.campaignId,

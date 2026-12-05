@@ -25,6 +25,7 @@ import {
   computeAuthoritativePlayerAttack,
   sortCombatantsByInitiative,
 } from "@/game/combat/engine";
+import { countCharacterAmmunition } from "@/game/combat/official-rules";
 import type {
   CharacterRow,
   EncounterCombatantRow,
@@ -82,6 +83,7 @@ export interface PartyCombatCharacter {
   speed: number;
   dexScore: number;
   spellSlots: Record<string, { max: number; used: number }>;
+  ammoCounts: { arrows: number; bolts: number };
   weapons: PartyCombatWeapon[];
   spells: PartyCombatSpell[];
   unarmedAttack: {
@@ -241,19 +243,19 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
         ? supabase
             .from("character_inventory")
             .select(
-              "id, character_id, name, category, equipped, damage_dice, damage_type, weapon_finesse, weapon_ranged, magic_bonus",
+              "id, character_id, name, category, quantity, equipped, damage_dice, damage_type, weapon_finesse, weapon_ranged, magic_bonus",
             )
             .in(
               "character_id",
               rawParty.map((c) => c.id),
             )
-            .eq("category", "weapon")
         : Promise.resolve({
             data: [] as {
               id: string;
               character_id: string;
               name: string;
               category: ItemCategory;
+              quantity: number;
               equipped: boolean;
               damage_dice: string | null;
               damage_type: string | null;
@@ -313,8 +315,17 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
 
   const partyCharacters: PartyCombatCharacter[] = rawParty.map((c) => {
     const scores = abilMap.get(c.id) ?? { str: 10, dex: 10 };
-    const charWeapons: PartyCombatWeapon[] = (weaponsByChar.get(c.id) ?? [])
-      .filter((w) => Boolean(w.damage_dice && w.damage_dice.trim().length > 0))
+    const charInv = weaponsByChar.get(c.id) ?? [];
+    const ammoCounts = {
+      arrows: countCharacterAmmunition(charInv, "arrows"),
+      bolts: countCharacterAmmunition(charInv, "bolts"),
+    };
+    const charWeapons: PartyCombatWeapon[] = charInv
+      .filter(
+        (w) =>
+          w.category === "weapon" &&
+          Boolean(w.damage_dice && w.damage_dice.trim().length > 0),
+      )
       .map((w) => {
         const computed = computeAuthoritativePlayerAttack({
           level: c.level,
@@ -353,6 +364,7 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
       spellSlots:
         (c.spell_slots as unknown as Record<string, { max: number; used: number }>) ??
         {},
+      ammoCounts,
       weapons: charWeapons,
       spells: (spellsByChar.get(c.id) ?? []).sort(
         (a, b) => a.level - b.level || a.name.localeCompare(b.name),

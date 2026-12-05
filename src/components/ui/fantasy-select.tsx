@@ -124,10 +124,10 @@ export function FantasySelect({
           role="listbox"
           aria-label={ariaLabel ?? placeholder}
           className={cn(
-            "w-full rounded-md border border-gold/40 bg-popover p-1 text-parchment shadow-xl overflow-y-auto overscroll-contain touch-pan-y",
+            "absolute left-0 right-0 top-full mt-1 w-full rounded-md border border-gold/40 bg-popover p-1 text-parchment shadow-xl overflow-y-auto overscroll-contain touch-pan-y",
             inLandscape
-              ? "relative z-20 mt-1 max-h-36 text-xs"
-              : "absolute left-0 right-0 top-full z-[75] mt-1 max-h-64 text-sm",
+              ? "z-50 max-h-36 text-xs"
+              : "z-[75] max-h-64 text-sm",
           )}
         >
           {options.length === 0 ? (

@@ -1,6 +1,7 @@
 import "server-only";
 import { notFound, redirect } from "next/navigation";
 import {
+  createAdminSupabaseClient,
   createServerSupabaseClient,
   getCachedServerUser,
 } from "@/lib/supabase/server";
@@ -68,6 +69,14 @@ export interface CharacterSpellWithDetail extends CharacterSpellRow {
   spell: SpellRow;
 }
 
+export interface CharacterActivityEntry {
+  id: number;
+  verb: string;
+  category: "combat" | "item";
+  summary: string;
+  created_at: string;
+}
+
 export interface FullCharacterSheetData {
   character: CharacterRow;
   isOwner: boolean;
@@ -77,6 +86,7 @@ export interface FullCharacterSheetData {
   features: CharacterFeatureRow[];
   inventory: CharacterInventoryRow[];
   spells: CharacterSpellWithDetail[];
+  activityLogs: CharacterActivityEntry[];
   privateNotes: string | null;
   compendiumItems: ItemRow[];
   compendiumSpells: SpellRow[];
@@ -114,6 +124,7 @@ export async function getFullCharacterSheetData(
     isCampaignDm = dmRow?.role === "dm";
   }
 
+  const admin = createAdminSupabaseClient();
   const [
     abilitiesRes,
     skillsRes,
@@ -123,6 +134,8 @@ export async function getFullCharacterSheetData(
     notesRes,
     compItemsRes,
     compSpellsRes,
+    directLogsRes,
+    campaignLogsRes,
   ] = await Promise.all([
     supabase
       .from("character_abilities")
@@ -158,7 +171,53 @@ export async function getFullCharacterSheetData(
       : Promise.resolve({ data: null }),
     getCachedSrdItems(),
     getCachedSrdSpells(),
+    admin
+      .from("activity_log")
+      .select("id, verb, summary, created_at")
+      .eq("entity_type", "character")
+      .eq("entity_id", characterId)
+      .order("created_at", { ascending: false })
+      .limit(60),
+    character.campaign_id
+      ? admin
+          .from("activity_log")
+          .select("id, verb, summary, created_at")
+          .eq("campaign_id", character.campaign_id)
+          .eq("entity_type", "encounter")
+          .eq("visibility", "party")
+          .ilike("summary", `%${character.name}%`)
+          .order("created_at", { ascending: false })
+          .limit(40)
+      : Promise.resolve({
+          data: [] as { id: number; verb: string; summary: string; created_at: string }[],
+        }),
   ]);
+
+  const seenLogKeys = new Set<string>();
+  const rawCombinedLogs = [
+    ...(directLogsRes.data ?? []),
+    ...(campaignLogsRes.data ?? []),
+  ].sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+  const activityLogs: CharacterActivityEntry[] = [];
+  for (const row of rawCombinedLogs) {
+    // Deduplicate direct character log vs campaign encounter log created in the same second
+    const timeKey = row.created_at.slice(0, 19);
+    const dedupeKey = `${timeKey}:${row.summary.slice(0, 28).toLowerCase()}`;
+    if (seenLogKeys.has(dedupeKey)) continue;
+    seenLogKeys.add(dedupeKey);
+    const isItem =
+      row.verb.includes("item") ||
+      /\b(memakai|membuka|amunisi|bolts?|arrows?|potion)\b/i.test(row.summary);
+    activityLogs.push({
+      id: row.id,
+      verb: row.verb,
+      category: isItem ? "item" : "combat",
+      summary: row.summary,
+      created_at: row.created_at,
+    });
+    if (activityLogs.length >= 60) break;
+  }
 
   const allSpells = compSpellsRes;
   const spellById = new Map(allSpells.map((s) => [s.id, s]));
@@ -192,6 +251,7 @@ export async function getFullCharacterSheetData(
     features: featuresRes.data ?? [],
     inventory: inventoryRes.data ?? [],
     spells: joinedSpells,
+    activityLogs,
     privateNotes: isOwner ? (notesRes.data?.notes ?? "") : null,
     compendiumItems: compItemsRes,
     compendiumSpells: allSpells,

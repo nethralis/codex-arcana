@@ -247,6 +247,7 @@ export function CharacterSheetClient({
   });
 
   const [levelUpOpen, setLevelUpOpen] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState<"all" | "combat" | "item">("all");
 
   const rulesetId = isRulesetId(character.ruleset_id)
     ? character.ruleset_id
@@ -1167,6 +1168,9 @@ export function CharacterSheetClient({
           <TabsTrigger value="features" className="shrink-0 text-xs">
             Fitur &amp; Catatan
           </TabsTrigger>
+          <TabsTrigger value="history" className="shrink-0 text-xs">
+            📜 Riwayat Aksi &amp; Item ({sheet.activityLogs.length})
+          </TabsTrigger>
         </TabsList>
 
         {/* TAB 1: RINGKASAN & STATS (Abilities, Saving Throws, Skills) */}
@@ -1510,6 +1514,107 @@ export function CharacterSheetClient({
             features={features}
             initialPrivateNotes={sheet.privateNotes}
           />
+        </TabsContent>
+
+        {/* TAB 5: RIWAYAT AKSI & ITEM (Combat & Pemakaian Item untuk Semua Karakter) */}
+        <TabsContent value="history" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-base font-semibold text-gold-bright">
+                📜 Riwayat Aksi Combat &amp; Pemakaian Item
+              </h2>
+              <p className="text-xs text-ink-secondary">
+                Catatan kronologis serangan, mantra, amunisi, konsumsi item, dan paket yang dibuka oleh{" "}
+                <span className="font-semibold text-parchment">{character.name}</span>.
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-1 rounded-md border border-border bg-abyss p-1 text-xs">
+              {(
+                [
+                  ["all", "Semua"],
+                  ["combat", "⚔️ Combat & Mantra"],
+                  ["item", "🎒 Pemakaian Item"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setHistoryFilter(key)}
+                  className={cn(
+                    "rounded px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    historyFilter === key
+                      ? "bg-gold text-abyss font-semibold"
+                      : "text-ink-secondary hover:text-parchment",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {(() => {
+            const filteredLogs = sheet.activityLogs.filter((entry) =>
+              historyFilter === "all" ? true : entry.category === historyFilter,
+            );
+            if (filteredLogs.length === 0) {
+              return (
+                <div className="rounded-md border border-dashed border-border bg-abyss/60 px-4 py-8 text-center text-xs text-ink-muted">
+                  Belum ada riwayat {historyFilter === "item" ? "pemakaian item" : historyFilter === "combat" ? "aksi combat" : "aksi atau item"} tercatat untuk{" "}
+                  {character.name}. Riwayat tercatat otomatis setiap kali menyerang, merapal mantra, memakai amunisi/consumable, atau membuka paket perlengkapan.
+                </div>
+              );
+            }
+            return (
+              <div className="max-h-[420px] space-y-2 overflow-y-auto overscroll-contain pr-1">
+                {filteredLogs.map((entry) => {
+                  const isItem = entry.category === "item";
+                  const dateLabel = new Date(entry.created_at).toLocaleString(
+                    "id-ID",
+                    {
+                      day: "2-digit",
+                      month: "short",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    },
+                  );
+                  return (
+                    <div
+                      key={`${entry.id}-${entry.created_at}`}
+                      className={cn(
+                        "flex items-start justify-between gap-3 rounded-md border px-3 py-2 text-xs",
+                        isItem
+                          ? "border-amber-400/35 bg-amber-500/5"
+                          : "border-border bg-abyss/75",
+                      )}
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "px-1.5 py-0 text-[10px] font-semibold",
+                              isItem
+                                ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                                : "border-gold/40 bg-gold/10 text-gold-bright",
+                            )}
+                          >
+                            {isItem ? "🎒 Item" : "⚔️ Combat"}
+                          </Badge>
+                          <span className="font-mono text-[10px] text-ink-muted">
+                            {dateLabel}
+                          </span>
+                        </div>
+                        <p className="whitespace-normal break-words leading-relaxed text-parchment">
+                          {entry.summary}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </TabsContent>
       </Tabs>
 

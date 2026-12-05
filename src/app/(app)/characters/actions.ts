@@ -1287,9 +1287,27 @@ export async function updateInventoryQuantityAction(
   characterId: string,
   inventoryId: string,
   quantity: number,
+  usageContext?: string,
 ): Promise<CharacterActionResult> {
   const nextQty = Math.trunc(quantity);
   const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const [existingItemRes, charMetaRes] = await Promise.all([
+    supabase
+      .from("character_inventory")
+      .select("name, quantity, category")
+      .eq("id", inventoryId)
+      .eq("character_id", characterId)
+      .maybeSingle(),
+    supabase
+      .from("characters")
+      .select("campaign_id")
+      .eq("id", characterId)
+      .maybeSingle(),
+  ]);
 
   if (nextQty <= 0) {
     const { error } = await supabase
@@ -1306,6 +1324,25 @@ export async function updateInventoryQuantityAction(
       .eq("id", inventoryId)
       .eq("character_id", characterId);
     if (error) return { ok: false, error: error.message };
+  }
+
+  // Automatically record item consumption in Character History ("Riwayat Aksi & Item")
+  const existing = existingItemRes.data;
+  if (existing && nextQty < existing.quantity) {
+    const usedDelta = existing.quantity - Math.max(0, nextQty);
+    const ctx = usageContext?.trim()
+      ? ` ${usageContext.trim()}`
+      : " (dipakai dari Tas Karakter)";
+    const admin = createAdminSupabaseClient();
+    await admin.from("activity_log").insert({
+      campaign_id: charMetaRes.data?.campaign_id ?? null,
+      actor_id: user?.id ?? null,
+      verb: "character.item_used",
+      entity_type: "character",
+      entity_id: characterId,
+      summary: `Memakai ${usedDelta}x ${existing.name}${ctx}`.slice(0, 300),
+      visibility: "party",
+    });
   }
 
   return { ok: true };
@@ -1425,19 +1462,37 @@ export async function unpackInventoryPackAction(
     if (insErr) return { ok: false, error: insErr.message };
   }
 
-  const { data: updatedInv } = await supabase
-    .from("character_inventory")
-    .select("*")
-    .eq("character_id", characterId)
-    .order("equipped", { ascending: false })
-    .order("name", { ascending: true });
+  const [updatedInvRes, charMetaRes] = await Promise.all([
+    supabase
+      .from("character_inventory")
+      .select("*")
+      .eq("character_id", characterId)
+      .order("equipped", { ascending: false })
+      .order("name", { ascending: true }),
+    supabase
+      .from("characters")
+      .select("campaign_id")
+      .eq("id", characterId)
+      .maybeSingle(),
+  ]);
+
+  const admin = createAdminSupabaseClient();
+  await admin.from("activity_log").insert({
+    campaign_id: charMetaRes.data?.campaign_id ?? null,
+    actor_id: user.id,
+    verb: "character.item_unpacked",
+    entity_type: "character",
+    entity_id: characterId,
+    summary: `Membuka ${packSpec.label} (+${packSpec.items.length} jenis perlengkapan)`.slice(0, 300),
+    visibility: "party",
+  });
 
   return {
     ok: true,
     data: {
       packLabel: packSpec.label,
       addedCount: packSpec.items.length,
-      inventory: updatedInv ?? [],
+      inventory: updatedInvRes.data ?? [],
     },
   };
 }

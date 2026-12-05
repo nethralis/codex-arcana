@@ -9,6 +9,7 @@ import {
   addCharacterFeatureAction,
   saveCharacterPrivateNotesAction,
 } from "../actions";
+import { convertFeetTextToSquares } from "@/game/rules/grid-units";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -112,7 +113,7 @@ export function FeaturesNotesTab({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-semibold text-parchment">
-                    {feat.name}
+                    {convertFeetTextToSquares(feat.name)}
                   </span>
                   <Badge
                     variant="outline"
@@ -122,7 +123,7 @@ export function FeaturesNotesTab({
                   </Badge>
                 </div>
                 <p className="text-xs leading-relaxed text-ink-secondary">
-                  {feat.description}
+                  {convertFeetTextToSquares(feat.description)}
                 </p>
               </div>
             ))}

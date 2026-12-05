@@ -1,17 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
+  Backpack,
+  Check,
   ChevronDown,
   ChevronRight,
   Compass,
   Dices,
   Eye,
+  Footprints,
   Heart,
   Loader2,
   Lock,
   Moon,
+  Shield,
   Sparkles,
   Store,
   Sun,
@@ -25,23 +30,31 @@ import type { ActiveCampaignHandout } from "@/lib/data/handouts-data";
 import type {
   CampaignLiveExtras,
   PlayerCharacterHudSnapshot,
+  PlayerCombatLiveState,
 } from "@/lib/data/player-hud-data";
 import type { VillageShopCatalog } from "@/game/adventures/shops";
 import { formatCheckWithModifier } from "@/game/skills/check-engine";
 import { resolveSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions";
-import { resolveAttackAction } from "@/app/(app)/combat/actions";
+import {
+  performCombatBasicAction,
+  resolveAttackAction,
+  stepEncounterTurnAction,
+} from "@/app/(app)/combat/actions";
+import { abilityModifier } from "@/game/rules/core";
 import { roll, type RollMode } from "@/game/dice";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { usePlayerHubStore } from "@/stores/player-hub-store";
+import { useUiStore } from "@/stores/ui-store";
 import { useSkillCheckPermissionStore } from "@/stores/skill-check-permission-store";
 import {
   useCombatAttackApprovalStore,
   type ApprovedRollPrompt,
 } from "@/stores/combat-attack-approval-store";
 import { useBossVictoryStore } from "@/stores/boss-victory-store";
+import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
 import type { BossVictoryPayload } from "@/game/combat/boss-victory";
 import { BossVictoryDialog } from "@/components/combat/boss-victory-dialog";
 import {
@@ -77,8 +90,13 @@ interface LiveStateSnapshot {
   shopOpen: boolean;
   campaignShop: VillageShopCatalog | null;
   hasActiveCombat: boolean;
+  combatPhase?: "none" | "prep" | "active";
+  activeEncounterId?: string | null;
   activeEncounterName: string | null;
   activeTurnCharacterId?: string | null;
+  activeTurnCombatantId?: string | null;
+  activeTurnCombatantName?: string | null;
+  playerCombatState?: PlayerCombatLiveState | null;
   skillCheckRequests: SkillCheckRequestView[];
   activeHandout: ActiveCampaignHandout | null;
   activePlayerCharacter: PlayerCharacterHudSnapshot | null;
@@ -176,6 +194,45 @@ export function PlayerActionHub({
   } | null>(null);
 
   const [isRolling, startRollTransition] = useTransition();
+  const [isCombatActionPending, startCombatAction] = useTransition();
+  const openDiceDrawer = useUiStore((s) => s.openDiceDrawer);
+  const landscapeContainer = useLandscapePortalStore((s) => s.container);
+
+  // Bright "⚔️ GILIRAN KAMU!" Banner + Phone Vibration (navigator.vibrate([120, 60, 120]))
+  const [myTurnBanner, setMyTurnBanner] = useState<{
+    characterName: string;
+    encounterName: string | null;
+  } | null>(null);
+  const myTurnBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const triggerMyTurnAlert = useCallback(
+    (charName: string, encName: string | null) => {
+      try {
+        if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+          navigator.vibrate([120, 60, 120]);
+        }
+      } catch {
+        // Ignore on unsupported browsers (iOS Safari)
+      }
+      setMyTurnBanner({ characterName: charName, encounterName: encName });
+      if (myTurnBannerTimerRef.current) {
+        clearTimeout(myTurnBannerTimerRef.current);
+      }
+      myTurnBannerTimerRef.current = setTimeout(() => {
+        setMyTurnBanner(null);
+        myTurnBannerTimerRef.current = null;
+      }, 4500);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (myTurnBannerTimerRef.current) {
+        clearTimeout(myTurnBannerTimerRef.current);
+      }
+    };
+  }, []);
 
   // Track previous shopOpen state so flipping false -> true auto-pops the center-screen Shop notice
   const prevShopOpenRef = useRef<boolean>(initialShopOpen);
@@ -204,6 +261,15 @@ export function PlayerActionHub({
     liveState?.campaignId === campaignId
       ? liveState.hasActiveCombat
       : initialExtras.hasActiveCombat;
+  const effectiveCombatPhase: "none" | "prep" | "active" =
+    liveState?.campaignId === campaignId
+      ? (liveState.combatPhase ?? (liveState.hasActiveCombat ? "active" : "none"))
+      : (initialExtras.combatPhase ??
+        (initialExtras.hasActiveCombat ? "active" : "none"));
+  const effectiveEncounterId =
+    liveState?.campaignId === campaignId
+      ? (liveState.activeEncounterId ?? null)
+      : (initialExtras.activeEncounterId ?? null);
   const effectiveEncounterName =
     liveState?.campaignId === campaignId
       ? liveState.activeEncounterName
@@ -212,10 +278,25 @@ export function PlayerActionHub({
     liveState?.campaignId === campaignId
       ? liveState.activeTurnCharacterId
       : (initialExtras.activeTurnCharacterId ?? null);
+  const effectiveActiveTurnName =
+    liveState?.campaignId === campaignId
+      ? (liveState.activeTurnCombatantName ?? null)
+      : (initialExtras.activeTurnCombatantName ?? null);
+  const effectivePlayerCombat =
+    liveState?.campaignId === campaignId
+      ? (liveState.playerCombatState ?? null)
+      : (initialExtras.playerCombatState ?? null);
   const effectiveCharacter =
     liveState?.campaignId === campaignId
       ? liveState.activePlayerCharacter
       : initialCharacter;
+
+  const isMyActiveCombatTurn = Boolean(
+    effectiveCombatPhase === "active" &&
+      effectiveCharacter &&
+      effectiveActiveTurnCharId &&
+      effectiveActiveTurnCharId === effectiveCharacter.id,
+  );
 
   const pendingForMe = useMemo(
     () =>
@@ -272,8 +353,13 @@ export function PlayerActionHub({
         shopOpen: nextShopOpen,
         campaignShop: json.campaignShop ?? null,
         hasActiveCombat: Boolean(json.hasActiveCombat),
+        combatPhase: json.combatPhase ?? (json.hasActiveCombat ? "active" : "none"),
+        activeEncounterId: json.activeEncounterId ?? null,
         activeEncounterName: json.activeEncounterName ?? null,
         activeTurnCharacterId: json.activeTurnCharacterId ?? null,
+        activeTurnCombatantId: json.activeTurnCombatantId ?? null,
+        activeTurnCombatantName: json.activeTurnCombatantName ?? null,
+        playerCombatState: json.playerCombatState ?? null,
         skillCheckRequests: Array.isArray(json.skillCheckRequests)
           ? json.skillCheckRequests
           : [],
@@ -394,13 +480,37 @@ export function PlayerActionHub({
       // Live Combat Phase Announcements (Phase 1 Prep / Phase 2 Initiative / Phase 3 Combat Active)
       if (eventType === "combat" && source === "phase_changed" && meta) {
         const phase = typeof meta.phase === "string" ? meta.phase : "";
+        const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
         const encName =
           typeof meta.encounterName === "string" ? meta.encounterName : "Pertarungan";
+        const nextTurnCharId =
+          typeof meta.activeTurnCharacterId === "string"
+            ? meta.activeTurnCharacterId
+            : null;
+        const nextTurnName =
+          typeof meta.activeTurnName === "string" ? meta.activeTurnName : null;
+
         if (phase === "prep") {
           toast.info(
             `🛡️ Fase Persiapan — Atur Formasi! (${encName}) Geser tokenmu di Battle Map sebelum ronde 1 dimulai.`,
             { id: "combat-phase-live", duration: 5000 },
           );
+          setLiveState((prev) => ({
+            campaignId,
+            shopOpen: prev?.shopOpen ?? initialShopOpen,
+            campaignShop: prev?.campaignShop ?? initialExtras.campaignShop,
+            hasActiveCombat: false,
+            combatPhase: "prep",
+            activeEncounterId: encId ?? prev?.activeEncounterId ?? initialExtras.activeEncounterId ?? null,
+            activeEncounterName: encName,
+            activeTurnCharacterId: null,
+            activeTurnCombatantId: null,
+            activeTurnCombatantName: null,
+            playerCombatState: prev?.playerCombatState ?? initialExtras.playerCombatState ?? null,
+            skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+            activeHandout: prev?.activeHandout ?? initialHandout,
+            activePlayerCharacter: prev?.activePlayerCharacter ?? initialCharacter,
+          }));
         } else if (phase === "initiative") {
           toast.info(
             `🎲 Roll Initiative Party! Lempar 1d20 + DEX untuk menentukan urutan giliran di ${encName}.`,
@@ -411,6 +521,71 @@ export function PlayerActionHub({
             `⚔️ PERTARUNGAN DIMULAI! (${encName}) Token hanya bisa digeser saat giliran aktifmu.`,
             { id: "combat-phase-live", duration: 5000 },
           );
+          setLiveState((prev) => ({
+            campaignId,
+            shopOpen: prev?.shopOpen ?? initialShopOpen,
+            campaignShop: prev?.campaignShop ?? initialExtras.campaignShop,
+            hasActiveCombat: true,
+            combatPhase: "active",
+            activeEncounterId: encId ?? prev?.activeEncounterId ?? initialExtras.activeEncounterId ?? null,
+            activeEncounterName: encName,
+            activeTurnCharacterId: nextTurnCharId,
+            activeTurnCombatantId:
+              typeof meta.activeTurnCombatantId === "string"
+                ? meta.activeTurnCombatantId
+                : null,
+            activeTurnCombatantName: nextTurnName,
+            playerCombatState: prev?.playerCombatState ?? initialExtras.playerCombatState ?? null,
+            skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+            activeHandout: prev?.activeHandout ?? initialHandout,
+            activePlayerCharacter: prev?.activePlayerCharacter ?? initialCharacter,
+          }));
+          const myChar = effectiveCharacter;
+          if (myChar && nextTurnCharId && nextTurnCharId === myChar.id) {
+            triggerMyTurnAlert(myChar.name, encName);
+          }
+        }
+        void fetchLive({ force: true });
+        return;
+      }
+
+      // Live Turn Switch -> Immediately trigger "⚔️ GILIRAN KAMU!" banner + phone vibration!
+      if (eventType === "combat" && source.startsWith("turn_") && meta) {
+        const nextTurnCharId =
+          typeof meta.activeTurnCharacterId === "string"
+            ? meta.activeTurnCharacterId
+            : null;
+        const nextTurnCombId =
+          typeof meta.activeTurnCombatantId === "string"
+            ? meta.activeTurnCombatantId
+            : null;
+        const nextTurnName =
+          typeof meta.activeTurnName === "string" ? meta.activeTurnName : null;
+
+        setLiveState((prev) => ({
+          campaignId,
+          shopOpen: prev?.shopOpen ?? initialShopOpen,
+          campaignShop: prev?.campaignShop ?? initialExtras.campaignShop,
+          hasActiveCombat: true,
+          combatPhase: "active",
+          activeEncounterId:
+            typeof meta.encounterId === "string"
+              ? meta.encounterId
+              : (prev?.activeEncounterId ?? initialExtras.activeEncounterId ?? null),
+          activeEncounterName:
+            prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+          activeTurnCharacterId: nextTurnCharId,
+          activeTurnCombatantId: nextTurnCombId,
+          activeTurnCombatantName: nextTurnName,
+          playerCombatState: prev?.playerCombatState ?? initialExtras.playerCombatState ?? null,
+          skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+          activeHandout: prev?.activeHandout ?? initialHandout,
+          activePlayerCharacter: prev?.activePlayerCharacter ?? initialCharacter,
+        }));
+
+        const myChar = effectiveCharacter;
+        if (myChar && nextTurnCharId && nextTurnCharId === myChar.id) {
+          triggerMyTurnAlert(myChar.name, effectiveEncounterName);
         }
         void fetchLive({ force: true });
         return;
@@ -1018,9 +1193,54 @@ export function PlayerActionHub({
       )}
 
       {/* 4. UNIFIED ANTI-COLLISION VERTICAL STACK FOR PLAYER (Top -> Bottom: Soft Refresh -> Avatar -> Aksi) */}
+      {/* Bright "⚔️ GILIRAN KAMU!" Notification Banner (Landscape-Portal Safe + Haptic Vibration) */}
+      {myTurnBanner &&
+        (() => {
+          const turnBannerEl = (
+            <div
+              role="alert"
+              aria-live="assertive"
+              className={cn(
+                "pointer-events-auto flex items-center justify-between gap-3 rounded-xl border-2 border-gold-bright bg-gradient-to-r from-[#3a2809] via-[#1c2a1a] to-[#2c1a0e] px-4 py-2.5 text-parchment shadow-[0_14px_45px_rgba(217,178,95,0.55)] backdrop-blur-md animate-in fade-in slide-in-from-top-3 duration-300",
+                landscapeContainer
+                  ? "absolute top-12 left-1/2 -translate-x-1/2 z-[82] max-w-[82%] px-3 py-1.5"
+                  : "fixed top-[calc(4rem+env(safe-area-inset-top,0px))] left-1/2 -translate-x-1/2 z-[60] w-[min(92vw,26rem)]",
+              )}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-full border border-gold-bright bg-gold text-abyss shadow">
+                  <Swords className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="font-display text-sm font-black tracking-wider text-gold-bright">
+                    ⚔️ GILIRAN KAMU!
+                  </p>
+                  <p className="truncate text-[11px] text-parchment/90">
+                    {myTurnBanner.characterName}
+                    {myTurnBanner.encounterName
+                      ? ` · ${myTurnBanner.encounterName}`
+                      : ""}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMyTurnBanner(null)}
+                aria-label="Tutup banner giliran"
+                className="rounded p-1 text-gold-bright/80 hover:bg-gold/15 hover:text-gold-bright shrink-0"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+          );
+          return landscapeContainer
+            ? createPortal(turnBannerEl, landscapeContainer)
+            : turnBannerEl;
+        })()}
+
       <div className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
         {hubOpen && (
-          <div className="w-[min(92vw,340px)] max-h-[72dvh] flex flex-col overflow-hidden rounded-xl border border-gold/50 bg-obsidian/98 shadow-[0_16px_50px_-10px_rgba(0,0,0,0.9)] backdrop-blur-md">
+          <div className="w-[min(92vw,340px)] max-h-[calc(100dvh-8.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden rounded-xl border border-gold/50 bg-obsidian/98 shadow-[0_16px_50px_-10px_rgba(0,0,0,0.9)] backdrop-blur-md">
             {/* Panel Header */}
             <div className="flex items-center justify-between border-b border-border bg-gradient-to-r from-[#231d12] via-obsidian to-[#141822] px-3.5 py-2.5">
               <div className="flex items-center gap-2 min-w-0">
@@ -1028,6 +1248,16 @@ export function PlayerActionHub({
                 <span className="font-display text-xs font-bold uppercase tracking-wider text-gold-bright truncate">
                   Pusat Aksi Pemain
                 </span>
+                {effectiveCombatPhase === "prep" && (
+                  <Badge className="h-4 border border-amber-400/60 bg-amber-500/20 px-1.5 text-[9.5px] font-bold text-amber-200">
+                    🛡️ Formasi
+                  </Badge>
+                )}
+                {effectiveCombatPhase === "active" && (
+                  <Badge className="h-4 border border-crimson-soft/70 bg-crimson-rpg/30 px-1.5 text-[9.5px] font-bold text-red-100">
+                    ⚔️ Combat
+                  </Badge>
+                )}
               </div>
               <button
                 type="button"
@@ -1041,6 +1271,292 @@ export function PlayerActionHub({
 
             {/* Categorized Expandable Sections */}
             <div className="flex-1 overflow-y-auto divide-y divide-border/70 text-xs">
+              {/* Auto-Switching 2-Mode Combat Panel (Mode 🛡️ Formasi <-> Mode ⚔️ Pertarungan) */}
+              {effectiveCombatPhase === "prep" && (
+                <div className="bg-gradient-to-br from-[#271e0f] via-obsidian to-[#141923] px-3.5 py-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-display text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                      <Shield className="size-3.5 text-amber-400" /> Mode Formasi
+                    </span>
+                    {effectiveEncounterName && (
+                      <span className="truncate text-[10px] text-ink-muted">
+                        {effectiveEncounterName}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] leading-snug text-ink-secondary">
+                    Geser token karaktermu bebas di Battle Map sebelum Ronde 1 dimulai.
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Button
+                      type="button"
+                      size="xs"
+                      onClick={() => {
+                        const pendingInit = pendingForMe.find((r) =>
+                          /inisiatif|initiative/i.test(r.label),
+                        );
+                        setHubOpen(false);
+                        if (pendingInit) {
+                          setActiveCheckModalId(pendingInit.id);
+                          setDismissedCheckModalIds((prev) =>
+                            prev.filter((id) => id !== pendingInit.id),
+                          );
+                        } else {
+                          const dexMod = effectiveCharacter
+                            ? abilityModifier(effectiveCharacter.abilities.dex)
+                            : 0;
+                          openDiceDrawer(
+                            dexMod >= 0 ? `1d20+${dexMod}` : `1d20${dexMod}`,
+                          );
+                        }
+                      }}
+                      className="bg-gold text-abyss font-bold hover:bg-gold-bright text-[11px]"
+                    >
+                      <Dices className="size-3.5" /> Lempar Initiative
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setHubOpen(false);
+                        if (pendingForMe[0]) {
+                          setActiveCheckModalId(pendingForMe[0].id);
+                          setDismissedCheckModalIds((prev) =>
+                            prev.filter((id) => id !== pendingForMe[0]!.id),
+                          );
+                        } else {
+                          setDrawerOpen(true);
+                        }
+                      }}
+                      className="border-gold/45 bg-abyss text-gold-bright hover:bg-gold/15 text-[11px]"
+                    >
+                      <Compass className="size-3.5" /> Cek Skill
+                    </Button>
+                    <Button
+                      asChild
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setHubOpen(false)}
+                      className="border-sky-400/45 bg-abyss text-sky-200 hover:bg-sky-500/15 text-[11px]"
+                    >
+                      <Link
+                        href={
+                          effectiveCharacter
+                            ? `/characters/${effectiveCharacter.id}`
+                            : "/spells"
+                        }
+                      >
+                        <Sparkles className="size-3.5" /> Siapkan Mantra
+                      </Link>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setHubOpen(false);
+                        setDrawerOpen(true);
+                      }}
+                      className="border-border bg-abyss text-parchment hover:border-gold/45 text-[11px]"
+                    >
+                      <Backpack className="size-3.5 text-gold" /> Cek Inventori
+                    </Button>
+                  </div>
+                  <Button
+                    asChild
+                    size="xs"
+                    onClick={() => setHubOpen(false)}
+                    className="w-full border border-amber-400/50 bg-amber-500/20 text-amber-100 font-semibold hover:bg-amber-500/30"
+                  >
+                    <Link href="/combat">🗺️ Atur Posisi di Battle Map</Link>
+                  </Button>
+                </div>
+              )}
+
+              {effectiveCombatPhase === "active" && (
+                <div className="bg-gradient-to-br from-[#2a1216] via-obsidian to-[#121922] px-3.5 py-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-display text-[11px] font-bold uppercase tracking-wider text-crimson-soft">
+                      <Swords className="size-3.5" /> Mode Pertarungan
+                    </span>
+                    <Badge
+                      className={cn(
+                        "h-4 px-1.5 text-[9.5px] font-bold",
+                        isMyActiveCombatTurn
+                          ? "bg-emerald-rpg text-parchment"
+                          : "bg-abyss border border-border text-ink-secondary",
+                      )}
+                    >
+                      {isMyActiveCombatTurn
+                        ? "⚔️ Giliran Kamu"
+                        : effectiveActiveTurnName
+                          ? `Giliran: ${effectiveActiveTurnName}`
+                          : "Aktif"}
+                    </Badge>
+                  </div>
+
+                  {effectivePlayerCombat && (
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border/80 bg-abyss/80 px-2.5 py-1.5 font-mono text-[10.5px]">
+                      <span className="inline-flex items-center gap-1 text-gold-bright font-semibold">
+                        <Footprints className="size-3 text-gold" />
+                        Sisa{" "}
+                        {Math.max(
+                          0,
+                          effectivePlayerCombat.movementMaxSq -
+                            effectivePlayerCombat.movementUsedSq,
+                        )}
+                        /{effectivePlayerCombat.movementMaxSq} sq
+                      </span>
+                      <span className="text-border">·</span>
+                      <span
+                        className={
+                          effectivePlayerCombat.actionUsed
+                            ? "text-ink-muted line-through"
+                            : "text-emerald-300 font-semibold"
+                        }
+                      >
+                        Aksi
+                      </span>
+                      <span className="text-border">·</span>
+                      <span
+                        className={
+                          effectivePlayerCombat.bonusActionUsed
+                            ? "text-ink-muted line-through"
+                            : "text-amber-300 font-semibold"
+                        }
+                      >
+                        Bonus
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Button
+                      asChild
+                      size="xs"
+                      onClick={() => setHubOpen(false)}
+                      className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 text-[11px]"
+                    >
+                      <Link href="/combat">
+                        <Swords className="size-3.5" /> Serang
+                      </Link>
+                    </Button>
+                    <Button
+                      asChild
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setHubOpen(false)}
+                      className="border-sky-400/50 bg-sky-500/15 text-sky-100 font-semibold hover:bg-sky-500/25 text-[11px]"
+                    >
+                      <Link href="/combat">
+                        <Sparkles className="size-3.5" /> Mantra
+                      </Link>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setHubOpen(false);
+                        setDrawerOpen(true);
+                      }}
+                      className="border-border bg-abyss text-parchment hover:border-gold/45 text-[11px]"
+                    >
+                      <Backpack className="size-3.5 text-gold" /> Pakai Item
+                    </Button>
+                    <div className="grid grid-cols-2 gap-1">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={
+                          isCombatActionPending ||
+                          !isMyActiveCombatTurn ||
+                          !effectiveEncounterId ||
+                          !effectivePlayerCombat
+                        }
+                        onClick={() => {
+                          if (!effectiveEncounterId || !effectivePlayerCombat) return;
+                          startCombatAction(async () => {
+                            const res = await performCombatBasicAction({
+                              encounterId: effectiveEncounterId,
+                              combatantId: effectivePlayerCombat.combatantId,
+                              actionType: "dodge",
+                            });
+                            if (!res.ok) {
+                              toast.error(res.error ?? "Gagal Dodge.");
+                            } else {
+                              toast.success("🛡️ Dodge aktif sampai giliran berikutnya!");
+                              void fetchLive({ force: true });
+                            }
+                          });
+                        }}
+                        className="border-emerald-400/45 bg-abyss px-1 text-emerald-200 hover:bg-emerald-500/15 text-[10px] disabled:opacity-40"
+                      >
+                        🛡️ Dodge
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={
+                          isCombatActionPending ||
+                          !isMyActiveCombatTurn ||
+                          !effectiveEncounterId ||
+                          !effectivePlayerCombat
+                        }
+                        onClick={() => {
+                          if (!effectiveEncounterId || !effectivePlayerCombat) return;
+                          startCombatAction(async () => {
+                            const res = await performCombatBasicAction({
+                              encounterId: effectiveEncounterId,
+                              combatantId: effectivePlayerCombat.combatantId,
+                              actionType: "dash",
+                            });
+                            if (!res.ok) {
+                              toast.error(res.error ?? "Gagal Dash.");
+                            } else {
+                              toast.success("💨 Dash aktif! Jarak gerak 2× lipat.");
+                              void fetchLive({ force: true });
+                            }
+                          });
+                        }}
+                        className="border-sky-400/45 bg-abyss px-1 text-sky-200 hover:bg-sky-500/15 text-[10px] disabled:opacity-40"
+                      >
+                        💨 Dash
+                      </Button>
+                    </div>
+                  </div>
+
+                  {isMyActiveCombatTurn && effectiveEncounterId && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      disabled={isCombatActionPending}
+                      onClick={() => {
+                        startCombatAction(async () => {
+                          const res = await stepEncounterTurnAction(
+                            effectiveEncounterId,
+                            "next",
+                          );
+                          if (!res.ok) {
+                            toast.error(res.error ?? "Gagal mengakhiri giliran.");
+                          } else {
+                            toast.success("✅ Giliran diakhiri!");
+                            setHubOpen(false);
+                            void fetchLive({ force: true });
+                          }
+                        });
+                      }}
+                      className="w-full bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90"
+                    >
+                      <Check className="size-3.5" /> Akhiri Giliran
+                    </Button>
+                  )}
+                </div>
+              )}
+
               {/* Category 0: DM-Approved Attack / Spell Ready to Roll (Persisted across refresh!) */}
               {myApprovedPrompts.length > 0 && (
                 <div className="bg-gold/10 px-3.5 py-2.5 space-y-1.5">

@@ -825,11 +825,15 @@ export function resolveItemGuide(
   const cleanDesc = item.description?.trim() ?? "";
 
   if (matched) {
-    const purpose = matched.guide.purpose[locale];
+    const purpose = convertFeetTextToSquares(
+      matched.guide.purpose[locale],
+      locale,
+    );
     const rule = convertFeetTextToSquares(
       dynamicRule ?? matched.guide.rule[locale],
       locale,
     );
+    const convertedCleanDesc = convertFeetTextToSquares(cleanDesc, locale);
     return {
       purpose,
       rule,
@@ -837,8 +841,9 @@ export function resolveItemGuide(
       rarityLabel,
       weightLabel,
       extraNote:
-        cleanDesc.length > 0 && cleanDesc.toLowerCase() !== purpose.toLowerCase()
-          ? cleanDesc
+        convertedCleanDesc.length > 0 &&
+        convertedCleanDesc.toLowerCase() !== purpose.toLowerCase()
+          ? convertedCleanDesc
           : undefined,
     };
   }
@@ -879,16 +884,20 @@ export function resolveItemGuide(
     },
   };
 
-  const fallbackPurpose =
+  const fallbackPurpose = convertFeetTextToSquares(
     cleanDesc.length > 0
       ? cleanDesc
-      : (fallbackPurposeByCat[catKey] ?? fallbackPurposeByCat.gear)[locale];
+      : (fallbackPurposeByCat[catKey] ?? fallbackPurposeByCat.gear)[locale],
+    locale,
+  );
 
-  const fallbackRule =
+  const fallbackRule = convertFeetTextToSquares(
     dynamicRule ??
-    (locale === "en"
-      ? `${categoryLabel} · Weight ${weightLabel}`
-      : `${categoryLabel} · Berat ${weightLabel}`);
+      (locale === "en"
+        ? `${categoryLabel} · Weight ${weightLabel}`
+        : `${categoryLabel} · Berat ${weightLabel}`),
+    locale,
+  );
 
   return {
     purpose: fallbackPurpose,

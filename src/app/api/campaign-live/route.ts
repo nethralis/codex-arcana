@@ -46,25 +46,25 @@ export async function GET(req: NextRequest) {
 
   const isDm = membership.role === "dm";
 
-  const [
-    skillCheckRequests,
-    activeHandout,
-    campRes,
-    activePlayerCharacter,
-    extras,
-  ] = await Promise.all([
-    getCampaignSkillCheckRequests(campaignId, isDm),
-    getActiveCampaignHandout(campaignId),
-    supabase
-      .from("campaigns")
-      .select("id, shop_open")
-      .eq("id", campaignId)
-      .maybeSingle(),
-    isDm
-      ? Promise.resolve(null)
-      : getPlayerCharacterHudSnapshot(supabase, user.id, campaignId),
-    getCampaignLiveExtras(supabase, campaignId),
-  ]);
+  const [skillCheckRequests, activeHandout, campRes, activePlayerCharacter] =
+    await Promise.all([
+      getCampaignSkillCheckRequests(campaignId, isDm),
+      getActiveCampaignHandout(campaignId),
+      supabase
+        .from("campaigns")
+        .select("id, shop_open")
+        .eq("id", campaignId)
+        .maybeSingle(),
+      isDm
+        ? Promise.resolve(null)
+        : getPlayerCharacterHudSnapshot(supabase, user.id, campaignId),
+    ]);
+
+  const extras = await getCampaignLiveExtras(
+    supabase,
+    campaignId,
+    activePlayerCharacter?.id ?? null,
+  );
 
   return NextResponse.json(
     {
@@ -74,8 +74,13 @@ export async function GET(req: NextRequest) {
       shopOpen: Boolean(campRes.data?.shop_open),
       campaignShop: extras.campaignShop,
       hasActiveCombat: extras.hasActiveCombat,
+      combatPhase: extras.combatPhase ?? "none",
+      activeEncounterId: extras.activeEncounterId ?? null,
       activeEncounterName: extras.activeEncounterName,
       activeTurnCharacterId: extras.activeTurnCharacterId ?? null,
+      activeTurnCombatantId: extras.activeTurnCombatantId ?? null,
+      activeTurnCombatantName: extras.activeTurnCombatantName ?? null,
+      playerCombatState: extras.playerCombatState ?? null,
       skillCheckRequests,
       activeHandout,
       activePlayerCharacter,

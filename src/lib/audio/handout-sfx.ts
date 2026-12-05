@@ -1,49 +1,5 @@
 "use client";
 
-import { create } from "zustand";
-
-const STORAGE_KEY = "codex_arcana_handout_sfx_muted_v1";
-
-interface HandoutSfxState {
-  muted: boolean;
-  hydrated: boolean;
-  hydrate: () => void;
-  toggleMute: () => void;
-  setMuted: (muted: boolean) => void;
-}
-
-export const useHandoutSfxStore = create<HandoutSfxState>((set, get) => ({
-  muted: false,
-  hydrated: false,
-
-  hydrate: () => {
-    if (get().hydrated || typeof window === "undefined") return;
-    let storedMuted = false;
-    try {
-      storedMuted = window.localStorage.getItem(STORAGE_KEY) === "1";
-    } catch {
-      storedMuted = false;
-    }
-    set({ muted: storedMuted, hydrated: true });
-  },
-
-  setMuted: (muted) => {
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, muted ? "1" : "0");
-      } catch {
-        // Ignore storage quota / private mode
-      }
-    }
-    set({ muted, hydrated: true });
-  },
-
-  toggleMute: () => {
-    const next = !get().muted;
-    get().setMuted(next);
-  },
-}));
-
 let sharedAudioCtx: AudioContext | null = null;
 
 function getAudioContext(): AudioContext | null {
@@ -60,17 +16,14 @@ function getAudioContext(): AudioContext | null {
 }
 
 /**
- * Ultra-light Web Audio API synthesized parchment chime.
- * Played ONLY when DM broadcasts a new Handout to players (never for combat or BGM).
- * Safely no-ops if muted or blocked by browser autoplay policy.
+ * Dark Cathedral Bell / Gothic Chime synthesized via Web Audio API.
+ * Always active (no mute toggle) and played ONLY when DM broadcasts a new Handout
+ * to players. Layered low gothic fundamental + eerie minor harmonics + resonant
+ * bell overtones + decaying cathedral echo tail so it sounds deep, atmospheric,
+ * and unmistakably clear on mobile phone speakers.
  */
 export function playHandoutChime(): boolean {
   if (typeof window === "undefined") return false;
-  const state = useHandoutSfxStore.getState();
-  if (!state.hydrated) {
-    state.hydrate();
-  }
-  if (useHandoutSfxStore.getState().muted) return false;
 
   try {
     const ctx = getAudioContext();
@@ -81,29 +34,83 @@ export function playHandoutChime(): boolean {
 
     const now = ctx.currentTime;
 
-    // Gentle warm two-note parchment bell chime (D5 -> A5)
-    const notes: Array<{ freq: number; startOffset: number; duration: number; peak: number }> = [
-      { freq: 587.33, startOffset: 0, duration: 0.42, peak: 0.085 },
-      { freq: 880.0, startOffset: 0.11, duration: 0.55, peak: 0.07 },
+    // Master bus with gentle dark cathedral low-pass filter & soft compressor
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.85, now);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(2400, now);
+    filter.frequency.exponentialRampToValueAtTime(680, now + 2.4);
+    filter.Q.setValueAtTime(1.8, now);
+
+    filter.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    // Subtle cathedral echo feedback loop (2-tap delay for eerie hall tail)
+    const delay1 = ctx.createDelay(1.0);
+    delay1.delayTime.setValueAtTime(0.24, now);
+    const delayGain1 = ctx.createGain();
+    delayGain1.gain.setValueAtTime(0.32, now);
+
+    const delay2 = ctx.createDelay(1.0);
+    delay2.delayTime.setValueAtTime(0.52, now);
+    const delayGain2 = ctx.createGain();
+    delayGain2.gain.setValueAtTime(0.18, now);
+
+    filter.connect(delay1);
+    delay1.connect(delayGain1);
+    delayGain1.connect(masterGain);
+
+    filter.connect(delay2);
+    delay2.connect(delayGain2);
+    delayGain2.connect(masterGain);
+
+    // Dark Cathedral Bell Strike (D minor gothic harmonic series + metallic overtone)
+    const partials: Array<{
+      freq: number;
+      detune?: number;
+      type: OscillatorType;
+      start: number;
+      duration: number;
+      peak: number;
+    }> = [
+      // Deep bell hum (D3)
+      { freq: 146.83, type: "sine", start: 0, duration: 2.3, peak: 0.28 },
+      // Sub-octave resonance for mobile warmth (D4 fundamental bell strike)
+      { freq: 293.66, type: "triangle", start: 0, duration: 1.9, peak: 0.24 },
+      // Eerie minor third partial (F4 — classic dark gothic bell character)
+      { freq: 349.23, detune: -6, type: "sine", start: 0.01, duration: 1.7, peak: 0.16 },
+      // Hollow fifth partial (A4)
+      { freq: 440.0, detune: 4, type: "triangle", start: 0.015, duration: 1.45, peak: 0.13 },
+      // Inharmonic metallic bell clapper shimmer (Bb5 / C#6 bell strike bite)
+      { freq: 932.33, detune: 9, type: "sine", start: 0, duration: 0.55, peak: 0.11 },
+      { freq: 1174.66, detune: -11, type: "sine", start: 0, duration: 0.38, peak: 0.085 },
+      // Secondary dark toll answer (A3 -> F4 ghostly chime swell)
+      { freq: 220.0, type: "triangle", start: 0.36, duration: 1.85, peak: 0.18 },
+      { freq: 523.25, detune: -8, type: "sine", start: 0.38, duration: 1.4, peak: 0.11 },
     ];
 
-    for (const n of notes) {
+    for (const p of partials) {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(n.freq, now + n.startOffset);
+      osc.type = p.type;
+      osc.frequency.setValueAtTime(p.freq, now + p.start);
+      if (p.detune) {
+        osc.detune.setValueAtTime(p.detune, now + p.start);
+      }
 
-      gain.gain.setValueAtTime(0.0001, now + n.startOffset);
-      gain.gain.exponentialRampToValueAtTime(n.peak, now + n.startOffset + 0.025);
+      gain.gain.setValueAtTime(0.0001, now + p.start);
+      gain.gain.linearRampToValueAtTime(p.peak, now + p.start + 0.018);
       gain.gain.exponentialRampToValueAtTime(
         0.0001,
-        now + n.startOffset + n.duration,
+        now + p.start + p.duration,
       );
 
       osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + n.startOffset);
-      osc.stop(now + n.startOffset + n.duration + 0.02);
+      gain.connect(filter);
+      osc.start(now + p.start);
+      osc.stop(now + p.start + p.duration + 0.05);
     }
 
     return true;

@@ -22,8 +22,6 @@ import {
   Settings,
   Shield,
   User as UserIcon,
-  Volume2,
-  VolumeX,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -40,7 +38,6 @@ import {
 import { signOutAction } from "@/app/(auth)/actions";
 import { getRuleset } from "@/game/rulesets";
 import { useUiStore } from "@/stores/ui-store";
-import { useHandoutSfxStore } from "@/lib/audio/handout-sfx";
 import { useI18n } from "@/lib/i18n/use-i18n";
 import { DiceRollerPanel } from "@/components/dice/dice-roller-panel";
 import { CenterDiceOverlay } from "@/components/dice/center-dice-overlay";
@@ -110,13 +107,6 @@ export function AppShell({
   const setSearchOpen = useUiStore((s) => s.setSearchOpen);
   const setCreateCampaignOpen = useUiStore((s) => s.setCreateCampaignOpen);
   const setJoinCampaignOpen = useUiStore((s) => s.setJoinCampaignOpen);
-  const sfxMuted = useHandoutSfxStore((s) => s.muted);
-  const hydrateSfx = useHandoutSfxStore((s) => s.hydrate);
-  const toggleSfxMute = useHandoutSfxStore((s) => s.toggleMute);
-
-  useEffect(() => {
-    hydrateSfx();
-  }, [hydrateSfx]);
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const viewerRole = data.activeCampaign?.myRole === "dm" ? "dm" : "player";
@@ -148,14 +138,16 @@ export function AppShell({
   }, [searchOpen, setSearchOpen]);
 
   function handleSelectCampaign(campaignId: string) {
-    if (campaignId === data.activeCampaign?.id) return;
     startSwitchCampaign(async () => {
-      const res = await setActiveCampaignAction(campaignId);
-      if (!res.ok) {
-        toast.error(res.error ?? "Gagal berpindah campaign.");
-        return;
+      if (campaignId !== data.activeCampaign?.id) {
+        const res = await setActiveCampaignAction(campaignId);
+        if (!res.ok) {
+          toast.error(res.error ?? "Gagal berpindah campaign.");
+          return;
+        }
+        toast.success("Campaign aktif diperbarui");
       }
-      toast.success("Campaign aktif diperbarui");
+      router.push(`/campaigns/${campaignId}`);
       router.refresh();
     });
   }
@@ -208,12 +200,12 @@ export function AppShell({
 
   return (
     <ActiveRoleProvider role={viewerRole}>
-    <div className="flex min-h-dvh bg-abyss text-parchment">
-      {/* Desktop Sticky Collapsible Sidebar (stays pinned while main content scrolls) */}
+    <div className="min-h-dvh bg-abyss text-parchment">
+      {/* Desktop Dead-Fixed Collapsible Sidebar (stays pinned permanently on scroll & when Action Panels open) */}
       <aside
         className={cn(
-          "hidden md:flex md:flex-col md:shrink-0 md:sticky md:top-0 md:h-screen md:overflow-y-auto border-r border-border bg-obsidian transition-[width] duration-200 print:hidden",
-          collapsed ? "md:w-16" : "md:w-60",
+          "hidden md:flex md:flex-col md:fixed md:left-0 md:top-0 md:bottom-0 md:z-40 md:h-screen md:overflow-y-auto border-r border-border bg-obsidian transition-[width] duration-200 print:hidden",
+          collapsed ? "md:w-16" : "md:w-64",
         )}
       >
         <div
@@ -359,10 +351,22 @@ export function AppShell({
         </div>
       </aside>
 
-      {/* Main Column */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Global Top Navigation */}
-        <header className="sticky top-0 z-40 flex h-14 items-center justify-between gap-2 border-b border-border bg-obsidian/95 px-2.5 backdrop-blur sm:gap-3 sm:px-6 print:hidden">
+      {/* Main Column (compensated for Dead-Fixed Desktop Sidebar + Fixed iOS PWA Safe-Area Topbar) */}
+      <div
+        className={cn(
+          "flex min-w-0 min-h-dvh flex-1 flex-col transition-[padding-left] duration-200 print:pl-0",
+          collapsed ? "md:pl-16" : "md:pl-64",
+        )}
+      >
+        {/* Global Fixed Top Navigation (iOS Standalone PWA notch/Dynamic Island safe-area protected) */}
+        <header
+          className={cn(
+            "fixed top-0 right-0 left-0 z-40 border-b border-border bg-obsidian/95 backdrop-blur transition-[left] duration-200 print:hidden",
+            collapsed ? "md:left-16" : "md:left-64",
+          )}
+          style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+        >
+          <div className="flex h-14 items-center justify-between gap-2 px-2.5 sm:gap-3 sm:px-6">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2 overflow-hidden">
             {/* Mobile menu trigger */}
             <Button
@@ -377,7 +381,7 @@ export function AppShell({
             </Button>
 
             {/* Current Campaign Selector */}
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <ActionTooltip
                 side="bottom"
                 title="Pilih Campaign Aktif"
@@ -439,6 +443,11 @@ export function AppShell({
                   })
                 )}
                 <DropdownMenuSeparator />
+                <DropdownMenuItem asChild className="gap-2 cursor-pointer">
+                  <Link href="/campaigns">
+                    <ScrollText className="size-4 text-ink-secondary" /> Semua Campaign
+                  </Link>
+                </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => setCreateCampaignOpen(true)}
                   className="gap-2 text-gold focus:text-gold-bright cursor-pointer"
@@ -494,43 +503,6 @@ export function AppShell({
               >
                 <Dices className="size-4" />
                 <span className="hidden sm:inline">{t.topbar.roll}</span>
-              </Button>
-            </ActionTooltip>
-
-            {/* Handout SFX Mute Toggle (Web Audio API Chime ONLY on DM Handouts) */}
-            <ActionTooltip
-              side="bottom"
-              title={sfxMuted ? "Suara Handout Dimatikan" : "Suara Handout Aktif"}
-              content={
-                sfxMuted
-                  ? "Ketuk untuk menyalakan bunyi lonceng lembut saat DM mengirim Handout."
-                  : "Ketuk untuk membisukan bunyi lonceng saat DM mengirim Handout."
-              }
-            >
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => {
-                  toggleSfxMute();
-                  toast.info(
-                    !sfxMuted
-                      ? "🔇 Suara notifikasi Handout dibisukan."
-                      : "🔊 Suara notifikasi Handout diaktifkan.",
-                    { id: "handout-sfx-toggle", duration: 2500 },
-                  );
-                }}
-                aria-label={sfxMuted ? "Aktifkan suara handout" : "Bisukan suara handout"}
-                className={cn(
-                  "text-ink-secondary hover:bg-surface hover:text-parchment",
-                  !sfxMuted && "text-gold",
-                )}
-              >
-                {sfxMuted ? (
-                  <VolumeX className="size-4" />
-                ) : (
-                  <Volume2 className="size-4" />
-                )}
               </Button>
             </ActionTooltip>
 
@@ -601,8 +573,8 @@ export function AppShell({
               </PopoverContent>
             </Popover>
 
-            {/* User Profile Dropdown */}
-            <DropdownMenu>
+            {/* User Profile Dropdown (modal={false} prevents scrollbar hide / layout shift on click) */}
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
@@ -653,7 +625,15 @@ export function AppShell({
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
+          </div>
         </header>
+
+        {/* Fixed Topbar Spacer (matches h-14 + iOS safe-area-inset-top) */}
+        <div
+          aria-hidden="true"
+          className="shrink-0 print:hidden"
+          style={{ height: "calc(3.5rem + env(safe-area-inset-top, 0px))" }}
+        />
 
         {/* Global Real-Time Live Handout Projector (DM -> Players) */}
         <LiveHandoutOverlay

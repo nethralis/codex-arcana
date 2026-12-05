@@ -563,8 +563,8 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "paralyzed",
     title: { id: "Paralyzed (Lumpuh)", en: "Paralyzed" },
     summary: {
-      id: "Tak bisa bergerak/beraksi, otomatis gagal STR & DEX Save, dan serangan jarak dekat (5 ft) yang kena otomatis menjadi Critical Hit!",
-      en: "Incapacitated, auto-fails STR/DEX saves, attacks against you have Advantage, and hits within 5 ft are automatic Critical Hits!",
+      id: "Tak bisa bergerak/beraksi, otomatis gagal STR & DEX Save, dan serangan jarak dekat (1 sq) yang kena otomatis menjadi Critical Hit!",
+      en: "Incapacitated, auto-fails STR/DEX saves, attacks against you have Advantage, and hits within 1 sq are automatic Critical Hits!",
     },
   },
   petrified: {
@@ -587,8 +587,8 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "prone",
     title: { id: "Prone (Tersungkur)", en: "Prone" },
     summary: {
-      id: "Jatuh telungkup: seranganmu kena Disadvantage, serangan jarak dekat musuh (5 ft) mendapat Advantage, serangan jarak jauh Disadvantage. Bangun butuh setengah Speed.",
-      en: "Knocked down: your attacks have Disadvantage; melee attacks within 5 ft gain Advantage, ranged attacks have Disadvantage. Standing costs half Speed.",
+      id: "Jatuh telungkup: seranganmu kena Disadvantage, serangan jarak dekat musuh (1 sq) mendapat Advantage, serangan jarak jauh Disadvantage. Bangun butuh setengah Speed.",
+      en: "Knocked down: your attacks have Disadvantage; melee attacks within 1 sq gain Advantage, ranged attacks have Disadvantage. Standing costs half Speed.",
     },
   },
   restrained: {

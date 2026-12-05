@@ -606,7 +606,7 @@ export function CharacterWizard({
         <div>
           <Link
             href="/characters"
-            className="inline-flex items-center gap-1.5 text-xs text-gold hover:underline"
+            className="inline-flex items-center gap-1.5 rounded-md border border-border/90 bg-surface/85 px-3 py-1.5 text-xs font-medium text-gold shadow-xs transition-all hover:border-gold/55 hover:bg-surface-elevated hover:text-gold-bright active:scale-[0.98]"
           >
             <ArrowLeft className="size-3.5" /> {t.builder.backToRoster}
           </Link>

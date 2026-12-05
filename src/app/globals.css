@@ -138,6 +138,25 @@
     color: var(--text-parchment);
     font-family: var(--font-sans);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Allow intentional text selection/copying inside inputs, invite codes, and long-form reading */
+  input,
+  textarea,
+  [contenteditable="true"],
+  [data-selectable="true"],
+  .selectable-text,
+  article,
+  .prose,
+  pre,
+  code {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
   }
 
   h1,
@@ -270,6 +289,43 @@
   max-width: 300px !important;
   height: auto !important;
   pointer-events: auto !important;
+}
+
+/* Sonner Toast Close Button: Move inside right side of toast with larger tap target */
+[data-sonner-toast] {
+  padding-right: 44px !important;
+}
+
+[data-sonner-toast] [data-close-button] {
+  left: auto !important;
+  right: 8px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  width: 30px !important;
+  height: 30px !important;
+  border-radius: 8px !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(198, 167, 107, 0.3) !important;
+  color: #e2d9c8 !important;
+  opacity: 0.9 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease !important;
+}
+
+[data-sonner-toast] [data-close-button]:hover,
+[data-sonner-toast] [data-close-button]:active {
+  background: rgba(198, 167, 107, 0.22) !important;
+  border-color: rgba(217, 190, 134, 0.7) !important;
+  color: #fff8eb !important;
+  opacity: 1 !important;
+}
+
+[data-sonner-toast] [data-close-button] svg {
+  width: 15px !important;
+  height: 15px !important;
+  stroke-width: 2.3 !important;
 }
 
 /* Floating Combat Text & Token Shake/Flash (GPU-only transform + opacity, 0% server load) */

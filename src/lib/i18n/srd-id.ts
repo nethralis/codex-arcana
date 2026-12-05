@@ -1,5 +1,8 @@
 import type { Locale } from "./translations";
-import { convertFeetTextToSquares } from "@/game/rules/grid-units";
+import {
+  convertFeetTextToSquares,
+  replaceFeetUnitsWithSquares,
+} from "@/game/rules/grid-units";
 
 const CASTING_TIME_ID: Record<string, string> = {
   Action: "Action",
@@ -442,8 +445,11 @@ export function translateSpeciesTrait(
   fallback: string,
   locale: Locale,
 ): string {
-  if (locale !== "id") return fallback;
-  return SPECIES_TRAIT_ID[`${speciesSlug}:${traitName}`] ?? fallback;
+  const raw =
+    locale !== "id"
+      ? fallback
+      : (SPECIES_TRAIT_ID[`${speciesSlug}:${traitName}`] ?? fallback);
+  return replaceFeetUnitsWithSquares(raw);
 }
 
 export function translateClassDesc(
@@ -461,8 +467,11 @@ export function translateClassFeature(
   fallback: string,
   locale: Locale,
 ): string {
-  if (locale !== "id") return fallback;
-  return CLASS_FEATURE_ID[`${classSlug}:${featureName}`] ?? fallback;
+  const raw =
+    locale !== "id"
+      ? fallback
+      : (CLASS_FEATURE_ID[`${classSlug}:${featureName}`] ?? fallback);
+  return replaceFeetUnitsWithSquares(raw);
 }
 
 export function translateBackgroundDesc(
@@ -513,10 +522,10 @@ export function translateSpellDesc(
   fallback: string,
   locale: Locale,
 ): string {
-  if (locale !== "id") return fallback;
+  if (locale !== "id") return replaceFeetUnitsWithSquares(fallback);
   const entry = SPELL_ID[slug] ?? SPELL_ID[normalizeSpellLookupKey(slug)];
-  if (entry?.desc) return entry.desc;
-  return translateSpellFallbackId(fallback);
+  if (entry?.desc) return replaceFeetUnitsWithSquares(entry.desc);
+  return replaceFeetUnitsWithSquares(translateSpellFallbackId(fallback));
 }
 
 export function translateSpellHigherLevel(
@@ -525,10 +534,10 @@ export function translateSpellHigherLevel(
   locale: Locale,
 ): string | null {
   if (!fallback) return null;
-  if (locale !== "id") return fallback;
+  if (locale !== "id") return replaceFeetUnitsWithSquares(fallback);
   const entry = SPELL_ID[slug] ?? SPELL_ID[normalizeSpellLookupKey(slug)];
-  if (entry?.higher) return entry.higher;
-  return translateSpellFallbackId(fallback);
+  if (entry?.higher) return replaceFeetUnitsWithSquares(entry.higher);
+  return replaceFeetUnitsWithSquares(translateSpellFallbackId(fallback));
 }
 
 export function translateItemDesc(
@@ -536,8 +545,8 @@ export function translateItemDesc(
   fallback: string,
   locale: Locale,
 ): string {
-  if (locale !== "id") return fallback;
-  return ITEM_DESC_ID[slug] ?? fallback;
+  const raw = locale !== "id" ? fallback : (ITEM_DESC_ID[slug] ?? fallback);
+  return replaceFeetUnitsWithSquares(raw);
 }
 
 export function translateMonsterDesc(
@@ -545,14 +554,14 @@ export function translateMonsterDesc(
   fallback: string,
   locale: Locale,
 ): string {
-  if (locale !== "id") return fallback;
-  return MONSTER_DESC_ID[slug] ?? fallback;
+  const raw = locale !== "id" ? fallback : (MONSTER_DESC_ID[slug] ?? fallback);
+  return replaceFeetUnitsWithSquares(raw);
 }
 
 export function translateSpeedText(raw: string, locale: Locale): string {
-  if (locale !== "id") return raw;
-  return raw
-    .replace(/\bft\.?/gi, "kaki")
+  const sqConverted = convertFeetTextToSquares(raw, locale);
+  if (locale !== "id") return sqConverted;
+  return sqConverted
     .replace(/\bfly\b/gi, "terbang")
     .replace(/\bclimb\b/gi, "panjat")
     .replace(/\bswim\b/gi, "renang")

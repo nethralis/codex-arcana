@@ -2,7 +2,10 @@
 
 import type { SkillCheckRequestView } from "@/lib/data/skill-checks-data";
 import type { ActiveCampaignHandout } from "@/lib/data/handouts-data";
-import type { PlayerCharacterHudSnapshot } from "@/lib/data/player-hud-data";
+import type {
+  PlayerCharacterHudSnapshot,
+  PlayerCombatLiveState,
+} from "@/lib/data/player-hud-data";
 import type { VillageShopCatalog } from "@/game/adventures/shops";
 
 export interface CampaignLiveApiResponse {
@@ -12,8 +15,13 @@ export interface CampaignLiveApiResponse {
   shopOpen: boolean;
   campaignShop: VillageShopCatalog | null;
   hasActiveCombat: boolean;
+  combatPhase?: "none" | "prep" | "active";
+  activeEncounterId?: string | null;
   activeEncounterName: string | null;
   activeTurnCharacterId?: string | null;
+  activeTurnCombatantId?: string | null;
+  activeTurnCombatantName?: string | null;
+  playerCombatState?: PlayerCombatLiveState | null;
   skillCheckRequests: SkillCheckRequestView[];
   activeHandout: ActiveCampaignHandout | null;
   activePlayerCharacter: PlayerCharacterHudSnapshot | null;

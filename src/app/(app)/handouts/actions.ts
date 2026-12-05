@@ -1,17 +1,21 @@
 "use server";
 
 import { z } from "zod";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  createAdminSupabaseClient,
+  createServerSupabaseClient,
+} from "@/lib/supabase/server";
 import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
+import type { ActiveCampaignHandout } from "@/lib/data/handouts-data";
 import type { Json } from "@/types/database";
 
 const publicHandoutPinSchema = z.object({
-  id: z.string().trim().min(1).max(80),
+  id: z.string().trim().min(1).max(120),
   x: z.number().min(0).max(100),
   y: z.number().min(0).max(100),
   label: z.string().trim().min(1).max(120),
   pinType: z.enum(["location", "npc", "trap", "loot", "combat"]).default("location"),
-  portraitUrl: z.string().trim().max(1000).nullable().optional(),
+  portraitUrl: z.string().trim().max(4000).nullable().optional(),
   summary: z.string().trim().max(280).optional().default(""),
 });
 
@@ -19,7 +23,7 @@ const presentHandoutSchema = z.object({
   campaignId: z.string().uuid(),
   title: z.string().trim().min(1).max(160),
   subtitle: z.string().trim().max(240).optional().default(""),
-  imageUrl: z.string().trim().min(1).max(1000),
+  imageUrl: z.string().trim().min(1).max(4000),
   kind: z.enum(["scene", "portrait", "map", "item"]).default("scene"),
   /** Optional list of target user UUIDs; null/empty = visible to ALL campaign players */
   targetUserIds: z.array(z.string().uuid()).nullable().optional(),
@@ -31,6 +35,7 @@ export interface HandoutActionResult {
   ok: boolean;
   error?: string;
   handoutId?: string;
+  handout?: ActiveCampaignHandout;
 }
 
 /**
@@ -40,7 +45,24 @@ export interface HandoutActionResult {
 export async function presentHandoutAction(
   input: z.infer<typeof presentHandoutSchema>,
 ): Promise<HandoutActionResult> {
-  const parsed = presentHandoutSchema.safeParse(input);
+  // Clamp potentially long Story Guide captions/pin summaries before schema validation
+  const sanitizedInput = {
+    ...input,
+    title: (input.title ?? "").trim().slice(0, 160) || "Handout DM",
+    subtitle: (input.subtitle ?? "").trim().slice(0, 240),
+    imageUrl: (input.imageUrl ?? "").trim().slice(0, 4000),
+    pins: Array.isArray(input.pins)
+      ? input.pins.slice(0, 40).map((p) => ({
+          ...p,
+          id: (p.id ?? "").trim().slice(0, 120),
+          label: (p.label ?? "").trim().slice(0, 120) || "Pin",
+          portraitUrl: p.portraitUrl ? p.portraitUrl.trim().slice(0, 4000) : null,
+          summary: (p.summary ?? "").trim().slice(0, 280),
+        }))
+      : [],
+  };
+
+  const parsed = presentHandoutSchema.safeParse(sanitizedInput);
   if (!parsed.success) {
     return {
       ok: false,
@@ -55,7 +77,8 @@ export async function presentHandoutAction(
   if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
 
   const d = parsed.data;
-  const { data: membership } = await supabase
+  const admin = createAdminSupabaseClient();
+  const { data: membership } = await admin
     .from("campaign_members")
     .select("role")
     .eq("campaign_id", d.campaignId)
@@ -70,7 +93,7 @@ export async function presentHandoutAction(
   }
 
   // Deactivate any previously active handout in this campaign first
-  await supabase
+  await admin
     .from("campaign_handouts")
     .update({ is_active: false, dismissed_at: new Date().toISOString() })
     .eq("campaign_id", d.campaignId)
@@ -79,7 +102,7 @@ export async function presentHandoutAction(
   const targetIds =
     d.targetUserIds && d.targetUserIds.length > 0 ? d.targetUserIds : null;
 
-  const { data: created, error } = await supabase
+  const { data: created, error } = await admin
     .from("campaign_handouts")
     .insert({
       campaign_id: d.campaignId,
@@ -104,6 +127,17 @@ export async function presentHandoutAction(
     };
   }
 
+  const activeHandout: ActiveCampaignHandout = {
+    ...created,
+    kind:
+      created.kind === "portrait" ||
+      created.kind === "map" ||
+      created.kind === "item"
+        ? created.kind
+        : "scene",
+    pins: d.pins ?? [],
+  };
+
   // Only include full handout payload in broadcast when public (private handouts stay RLS-gated)
   await broadcastCampaignEventServer(
     d.campaignId,
@@ -112,14 +146,11 @@ export async function presentHandoutAction(
     targetIds
       ? { isPrivate: true }
       : {
-          handout: {
-            ...created,
-            pins: d.pins ?? [],
-          },
+          handout: activeHandout,
         },
   );
 
-  return { ok: true, handoutId: created.id };
+  return { ok: true, handoutId: created.id, handout: activeHandout };
 }
 
 /**
@@ -139,7 +170,8 @@ export async function dismissHandoutAction(
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
 
-  const { data: membership } = await supabase
+  const admin = createAdminSupabaseClient();
+  const { data: membership } = await admin
     .from("campaign_members")
     .select("role")
     .eq("campaign_id", campaignId)
@@ -153,7 +185,7 @@ export async function dismissHandoutAction(
     };
   }
 
-  const { error } = await supabase
+  const { error } = await admin
     .from("campaign_handouts")
     .update({ is_active: false, dismissed_at: new Date().toISOString() })
     .eq("campaign_id", campaignId)

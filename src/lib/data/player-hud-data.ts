@@ -5,6 +5,7 @@ import { getShopForPack, type VillageShopCatalog } from "@/game/adventures/shops
 import { getCachedSrdSpells } from "@/lib/data/srd-cache";
 import { createAdminSupabaseClient } from "@/lib/supabase/server";
 import { sortCombatantsByInitiative } from "@/game/combat/engine";
+import { feetToSquares } from "@/game/rules/grid-units";
 
 export interface PlayerCharacterHudCompanion {
   name: string;
@@ -90,11 +91,24 @@ export interface PlayerCharacterHudSnapshot {
   companion: PlayerCharacterHudCompanion | null;
 }
 
+export interface PlayerCombatLiveState {
+  combatantId: string;
+  movementUsedSq: number;
+  movementMaxSq: number;
+  actionUsed: boolean;
+  bonusActionUsed: boolean;
+}
+
 export interface CampaignLiveExtras {
   campaignShop: VillageShopCatalog | null;
   hasActiveCombat: boolean;
+  combatPhase?: "none" | "prep" | "active";
+  activeEncounterId?: string | null;
   activeEncounterName: string | null;
   activeTurnCharacterId?: string | null;
+  activeTurnCombatantId?: string | null;
+  activeTurnCombatantName?: string | null;
+  playerCombatState?: PlayerCombatLiveState | null;
 }
 
 const COMPANION_REGEX =
@@ -306,35 +320,74 @@ export async function getPlayerCharacterHudSnapshot(
 export async function getCampaignLiveExtras(
   supabase: SupabaseClient<Database>,
   campaignId: string,
+  playerCharacterId?: string | null,
 ): Promise<CampaignLiveExtras> {
-  const [shopRpcRes, activeEncRes] = await Promise.all([
+  const [shopRpcRes, openEncsRes] = await Promise.all([
     supabase.rpc("get_campaign_shop", { p_campaign_id: campaignId }),
     supabase
       .from("encounters")
-      .select("id, name, active_turn_index")
+      .select("id, name, status, active_turn_index, is_visible_to_players")
       .eq("campaign_id", campaignId)
-      .eq("status", "active")
+      .in("status", ["active", "prep"])
       .order("updated_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+      .limit(4),
   ]);
 
+  const openEncs = openEncsRes.data ?? [];
+  const activeEnc = openEncs.find((e) => e.status === "active") ?? null;
+  const prepEnc =
+    openEncs.find((e) => e.status === "prep" && e.is_visible_to_players) ?? null;
+  const chosenEnc = activeEnc ?? prepEnc;
+  const combatPhase: "none" | "prep" | "active" = activeEnc
+    ? "active"
+    : prepEnc
+      ? "prep"
+      : "none";
+
   let activeTurnCharacterId: string | null = null;
-  if (activeEncRes.data?.id) {
+  let activeTurnCombatantId: string | null = null;
+  let activeTurnCombatantName: string | null = null;
+  let playerCombatState: PlayerCombatLiveState | null = null;
+
+  if (chosenEnc?.id) {
     const admin = createAdminSupabaseClient();
     const { data: combs } = await admin
       .from("encounter_combatants")
-      .select("id, character_id, initiative, dex_tiebreaker, kind, name")
-      .eq("encounter_id", activeEncRes.data.id);
+      .select(
+        "id, character_id, initiative, dex_tiebreaker, kind, name, movement_used, movement_max, action_used, bonus_action_used, conditions",
+      )
+      .eq("encounter_id", chosenEnc.id);
     if (combs && combs.length > 0) {
       const sorted = sortCombatantsByInitiative(
         combs.map((c) => ({ ...c, dexTiebreaker: c.dex_tiebreaker })),
       );
-      const idx = Math.min(
-        activeEncRes.data.active_turn_index ?? 0,
-        Math.max(0, sorted.length - 1),
-      );
-      activeTurnCharacterId = sorted[idx]?.character_id ?? null;
+      if (combatPhase === "active") {
+        const idx = Math.min(
+          chosenEnc.active_turn_index ?? 0,
+          Math.max(0, sorted.length - 1),
+        );
+        const turnComb = sorted[idx] ?? null;
+        activeTurnCharacterId = turnComb?.character_id ?? null;
+        activeTurnCombatantId = turnComb?.id ?? null;
+        activeTurnCombatantName = turnComb?.name ?? null;
+      }
+      if (playerCharacterId) {
+        const myComb = combs.find((c) => c.character_id === playerCharacterId);
+        if (myComb) {
+          const isDashing = (myComb.conditions ?? []).includes("Dashing");
+          const maxSq = feetToSquares(
+            isDashing ? myComb.movement_max * 2 : myComb.movement_max,
+          );
+          const usedSq = feetToSquares(myComb.movement_used);
+          playerCombatState = {
+            combatantId: myComb.id,
+            movementUsedSq: usedSq,
+            movementMaxSq: maxSq,
+            actionUsed: myComb.action_used,
+            bonusActionUsed: myComb.bonus_action_used,
+          };
+        }
+      }
     }
   }
 
@@ -363,8 +416,13 @@ export async function getCampaignLiveExtras(
 
   return {
     campaignShop,
-    hasActiveCombat: Boolean(activeEncRes.data),
-    activeEncounterName: activeEncRes.data?.name ?? null,
+    hasActiveCombat: Boolean(activeEnc),
+    combatPhase,
+    activeEncounterId: chosenEnc?.id ?? null,
+    activeEncounterName: chosenEnc?.name ?? null,
     activeTurnCharacterId,
+    activeTurnCombatantId,
+    activeTurnCombatantName,
+    playerCombatState,
   };
 }

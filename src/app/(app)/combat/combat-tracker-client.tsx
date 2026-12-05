@@ -1243,6 +1243,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       const mover = activeEncounter?.combatants.find((c) => c.id === combatantId);
       recordTurnUndoPoint(`Gerak ${mover?.name ?? "Token"}`);
     }
+    // Save previous optimistic patch so a rejected move snaps back cleanly in 0ms
+    const prevPatch = liveCombatantPatches[combatantId];
     // 0ms Optimistic UI patch (zero router.refresh() needed!)
     setLiveCombatantPatches((prev) => ({
       ...prev,
@@ -1264,8 +1266,14 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         isUndoRedo: opts?.isUndoRedo,
       });
       if (!res.ok) {
+        // Snap back immediately to previous position!
+        setLiveCombatantPatches((prev) => {
+          const next = { ...prev };
+          if (prevPatch) next[combatantId] = prevPatch;
+          else delete next[combatantId];
+          return next;
+        });
         toast.error(res.error ?? "Gagal menyimpan posisi token.");
-        scheduleGlobalRouterRefresh(() => router.refresh());
         return;
       }
       if (typeof res.data?.movementUsed === "number") {
@@ -2330,7 +2338,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
             href={`/campaigns/${data.activeCampaignId}`}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-gold hover:text-gold-bright hover:underline"
+            className="inline-flex items-center gap-1.5 rounded-md border border-border/90 bg-surface/85 px-3 py-1.5 text-xs font-medium text-gold shadow-xs transition-all hover:border-gold/55 hover:bg-surface-elevated hover:text-gold-bright active:scale-[0.98]"
           >
             <ArrowLeft className="size-3.5" /> Kembali ke Campaign{" "}
             {data.activeCampaignName ? `(${data.activeCampaignName})` : "Aktif"}
@@ -2689,7 +2697,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                             onClick={handleRerollMonsters}
                             className="gap-2 cursor-pointer"
                           >
-                            <Dices className="size-4 text-gold" /> Kocok Inisiatif Musuh
+                            <Dices className="size-4 text-gold" /> Roll Init Musuh
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
@@ -2697,7 +2705,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                             onClick={handleAddPartyToEncounter}
                             className="gap-2 cursor-pointer text-emerald-soft"
                           >
-                            <Users className="size-4" /> + Masukkan Party
+                            <Users className="size-4" /> + Deploy Party
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             onClick={() => setAddCombOpen(true)}
@@ -2799,7 +2807,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                         </Button>
                       </ActionTooltip>
                       <ActionTooltip
-                        title="Kocok Inisiatif Musuh"
+                        title="Roll Init Musuh"
                         content="Lempar ulang 1d20 inisiatif untuk semua monster agar urutan pertarungan otomatis diurutkan."
                       >
                         <Button
@@ -2809,12 +2817,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           onClick={handleRerollMonsters}
                           className="border-border bg-surface text-parchment"
                         >
-                          <Dices className="size-3.5 text-gold" /> Kocok Musuh
+                          <Dices className="size-3.5 text-gold" /> Roll Init Musuh
                         </Button>
                       </ActionTooltip>
                       <ActionTooltip
-                        title="Masukkan Party ke Encounter"
-                        content="Otomatis menambahkan semua karakter pemain (PC) di campaign ini yang belum ada di encounter (lengkap dengan HP, AC, Inisiatif & posisi Battle Map)."
+                        title="Deploy Party ke Encounter"
+                        content="Otomatis menambahkan semua karakter pemain (PC) di campaign ini yang belum ada di encounter (lengkap dengan avatar, HP, AC, Inisiatif & posisi Battle Map)."
                       >
                         <Button
                           size="sm"
@@ -2823,7 +2831,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           onClick={handleAddPartyToEncounter}
                           className="border-emerald-rpg/55 bg-emerald-950/30 text-emerald-soft hover:bg-emerald-rpg/25"
                         >
-                          <Users className="size-3.5" /> + Masukkan Party
+                          <Users className="size-3.5" /> + Deploy Party
                         </Button>
                       </ActionTooltip>
                       <ActionTooltip content="Tambahkan monster, NPC, atau bala bantuan baru di tengah pertarungan">
@@ -3224,6 +3232,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                         : "object-cover",
                                     )}
                                   />
+                                ) : comb.kind === "pc" || comb.kind === "npc" ? (
+                                  <span className="font-display text-xs font-bold tracking-wider text-gold-bright">
+                                    {comb.name
+                                      .trim()
+                                      .split(/\s+/)
+                                      .slice(0, 2)
+                                      .map((w) => w[0]?.toUpperCase() ?? "")
+                                      .join("") || "P"}
+                                  </span>
                                 ) : (
                                   <Skull className="size-5 text-crimson-soft" />
                                 )}

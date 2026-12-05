@@ -20,8 +20,32 @@ export function formatSquaresLabel(feet: number): string {
 }
 
 /**
+ * Converts only distance units (`ft`, `feet`, `foot`, `kaki`, `5×5 ft`, `80/320 ft`)
+ * inside prose descriptions (spells, features, items, traits) to `sq` (`1 sq = 10 ft`),
+ * without altering standalone RPG terms like "Touch" or "Self".
+ */
+export function replaceFeetUnitsWithSquares(raw: string): string {
+  if (!raw) return "";
+  return raw
+    .replace(
+      /(\d+)\s*[×x]\s*(\d+)\s*(?:-?\s*(?:feet|foot|ft\.?|kaki))/gi,
+      (_m, a: string, b: string) =>
+        `${feetToSquares(Number(a))}×${feetToSquares(Number(b))} sq`,
+    )
+    .replace(
+      /(\d+)\s*\/\s*(\d+)\s*(?:-?\s*(?:feet|foot|ft\.?|kaki))/gi,
+      (_m, a: string, b: string) =>
+        `${feetToSquares(Number(a))}/${feetToSquares(Number(b))} sq`,
+    )
+    .replace(
+      /(\d+)\s*(?:-?\s*(?:feet|foot|ft\.?|kaki))\b/gi,
+      (_m, num: string) => `${feetToSquares(Number(num))} sq`,
+    );
+}
+
+/**
  * Converts any D&D range / speed / weapon distance text containing `ft` / `feet` or `Touch`
- * into clean Battle Map square units (`1 sq = 5 ft`):
+ * into clean Battle Map square units (`1 sq = 10 ft`):
  * - `"120 feet"` -> `"24 sq"`
  * - `"60 ft"` -> `"12 sq"`
  * - `"Touch"` -> `"Sentuh (1 sq)"`
@@ -44,16 +68,23 @@ export function convertFeetTextToSquares(
 
   let out = trimmed;
 
+  // Handle 2D area like "5×5 ft" or "5x5 feet"
+  out = out.replace(
+    /(\d+)\s*[×x]\s*(\d+)\s*(?:-?\s*(?:feet|foot|ft\.?|kaki))/gi,
+    (_m, a: string, b: string) =>
+      `${feetToSquares(Number(a))}×${feetToSquares(Number(b))} sq`,
+  );
+
   // Handle weapon slash ranges like "80/320 ft" or "20/60 feet"
   out = out.replace(
-    /(\d+)\s*\/\s*(\d+)\s*(?:-?\s*(?:feet|ft\.?))/gi,
+    /(\d+)\s*\/\s*(\d+)\s*(?:-?\s*(?:feet|foot|ft\.?|kaki))/gi,
     (_m, a: string, b: string) =>
       `${feetToSquares(Number(a))}/${feetToSquares(Number(b))} sq`,
   );
 
-  // Handle standard distances like "120 feet", "30 ft.", "15-ft"
+  // Handle standard distances like "120 feet", "30 ft.", "15-ft", "30 kaki"
   out = out.replace(
-    /(\d+)\s*(?:-?\s*(?:feet|foot|ft\.?))\b/gi,
+    /(\d+)\s*(?:-?\s*(?:feet|foot|ft\.?|kaki))\b/gi,
     (_m, num: string) => `${feetToSquares(Number(num))} sq`,
   );
 
@@ -327,7 +358,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d6",
       damageType: type || "slashing",
-      rangeSummary: "Melee 1 sq · Thrown 2/6 sq (20/60 ft)",
+      rangeSummary: "Melee 1 sq · Thrown 2/6 sq",
       properties: "Light, Thrown (lempar > 2 sq = Disadvantage)",
       normalSq: 1,
       thrownNormalSq: 2,
@@ -340,7 +371,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d4",
       damageType: type || "piercing",
-      rangeSummary: "Melee 1 sq · Thrown 2/6 sq (20/60 ft)",
+      rangeSummary: "Melee 1 sq · Thrown 2/6 sq",
       properties: "Finesse, Light, Thrown",
       normalSq: 1,
       thrownNormalSq: 2,
@@ -353,7 +384,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d6",
       damageType: type || "piercing",
-      rangeSummary: "Melee 1 sq · Thrown 3/12 sq (30/120 ft)",
+      rangeSummary: "Melee 1 sq · Thrown 3/12 sq",
       properties: "Thrown (lempar > 3 sq = Disadvantage)",
       normalSq: 1,
       thrownNormalSq: 3,
@@ -366,7 +397,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d6",
       damageType: type || "piercing",
-      rangeSummary: "Melee 1 sq · Thrown 2/6 sq (20/60 ft)",
+      rangeSummary: "Melee 1 sq · Thrown 2/6 sq",
       properties: "Thrown, Versatile (1d8)",
       normalSq: 1,
       thrownNormalSq: 2,
@@ -379,7 +410,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d4",
       damageType: type || "bludgeoning",
-      rangeSummary: "Melee 1 sq · Thrown 2/6 sq (20/60 ft)",
+      rangeSummary: "Melee 1 sq · Thrown 2/6 sq",
       properties: "Light, Thrown",
       normalSq: 1,
       thrownNormalSq: 2,
@@ -392,7 +423,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d4",
       damageType: type || "piercing",
-      rangeSummary: "Ranged 2/6 sq (20/60 ft)",
+      rangeSummary: "Ranged 2/6 sq",
       properties: "Finesse, Thrown",
       normalSq: 2,
       maxSq: 6,
@@ -404,7 +435,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d8",
       damageType: type || "piercing",
-      rangeSummary: "Ranged 8/32 sq (80/320 ft)",
+      rangeSummary: "Ranged 8/32 sq",
       properties: "Ammunition (Bolts), Loading, Two-Handed",
       normalSq: 8,
       maxSq: 32,
@@ -416,7 +447,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d10",
       damageType: type || "piercing",
-      rangeSummary: "Ranged 10/40 sq (100/400 ft)",
+      rangeSummary: "Ranged 10/40 sq",
       properties: "Ammunition (Bolts), Heavy, Loading, Two-Handed",
       normalSq: 10,
       maxSq: 40,
@@ -428,7 +459,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d6",
       damageType: type || "piercing",
-      rangeSummary: "Ranged 3/12 sq (30/120 ft)",
+      rangeSummary: "Ranged 3/12 sq",
       properties: "Ammunition (Bolts), Light, Loading",
       normalSq: 3,
       maxSq: 12,
@@ -440,7 +471,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d8",
       damageType: type || "piercing",
-      rangeSummary: "Ranged 15/60 sq (150/600 ft)",
+      rangeSummary: "Ranged 15/60 sq",
       properties: "Ammunition (Arrows), Heavy, Two-Handed",
       normalSq: 15,
       maxSq: 60,
@@ -452,7 +483,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d6",
       damageType: type || "piercing",
-      rangeSummary: "Ranged 8/32 sq (80/320 ft)",
+      rangeSummary: "Ranged 8/32 sq",
       properties: "Ammunition (Arrows), Two-Handed",
       normalSq: 8,
       maxSq: 32,
@@ -464,7 +495,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d4",
       damageType: type || "bludgeoning",
-      rangeSummary: "Ranged 3/12 sq (30/120 ft)",
+      rangeSummary: "Ranged 3/12 sq",
       properties: "Ammunition",
       normalSq: 3,
       maxSq: 12,
@@ -476,7 +507,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d10",
       damageType: type || "slashing",
-      rangeSummary: "Reach 2 sq (10 ft)",
+      rangeSummary: "Reach 2 sq",
       properties: "Reach, Melee",
       normalSq: 2,
       maxSq: 2,
@@ -488,7 +519,7 @@ export function inspectWeaponForDmRequest(params: {
     return {
       damageDice: dice || "1d6",
       damageType: type || "piercing",
-      rangeSummary: "Ranged 8/16 sq (80/160 ft)",
+      rangeSummary: "Ranged 8/16 sq",
       properties: "Ranged",
       normalSq: 8,
       maxSq: 16,
@@ -516,7 +547,7 @@ export function inspectWeaponForDmRequest(params: {
         : /rapier|shortsword|pike|lance/i.test(n)
           ? "piercing"
           : "slashing"),
-    rangeSummary: "Melee 1 sq (5–10 ft)",
+    rangeSummary: "Melee 1 sq",
     properties: propParts.join(", "),
     normalSq: 1,
     maxSq: 1,

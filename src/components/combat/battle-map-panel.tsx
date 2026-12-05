@@ -6,12 +6,12 @@ import {
   Crosshair,
   Crown,
   EyeOff,
-  Grid3X3,
   Image as ImageIcon,
   Maximize2,
   Minimize2,
   Move,
   Pencil,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   Shield,
@@ -203,6 +203,46 @@ function computeDefaultTokenPos(
   return { x: snapped.x, y: snapped.y };
 }
 
+/** Compact status/condition icon badges pinned to the corner of Battle Map tokens */
+const TOKEN_CONDITION_BADGE_MAP: Record<
+  string,
+  { icon: string; ringClass: string; label: string }
+> = {
+  poisoned: { icon: "☠️", ringClass: "border-purple-400 bg-purple-950/95", label: "Poisoned" },
+  stunned: { icon: "⚡", ringClass: "border-yellow-400 bg-yellow-950/95", label: "Stunned" },
+  paralyzed: { icon: "🧊", ringClass: "border-yellow-300 bg-yellow-950/95", label: "Paralyzed" },
+  prone: { icon: "⬇️", ringClass: "border-orange-400 bg-orange-950/95", label: "Prone" },
+  bleeding: { icon: "🩸", ringClass: "border-red-400 bg-red-950/95", label: "Bleeding" },
+  blinded: { icon: "🙈", ringClass: "border-slate-300 bg-slate-900/95", label: "Blinded" },
+  frightened: { icon: "😱", ringClass: "border-orange-400 bg-orange-950/95", label: "Frightened" },
+  restrained: { icon: "⛓️", ringClass: "border-orange-400 bg-orange-950/95", label: "Restrained" },
+  grappled: { icon: "🤼", ringClass: "border-orange-300 bg-orange-950/95", label: "Grappled" },
+  incapacitated: { icon: "💫", ringClass: "border-yellow-400 bg-yellow-950/95", label: "Incapacitated" },
+  invisible: { icon: "👻", ringClass: "border-sky-300 bg-sky-950/95", label: "Invisible" },
+  charmed: { icon: "💜", ringClass: "border-pink-400 bg-pink-950/95", label: "Charmed" },
+  deafened: { icon: "🔇", ringClass: "border-slate-400 bg-slate-900/95", label: "Deafened" },
+  exhaustion: { icon: "🥵", ringClass: "border-amber-500 bg-amber-950/95", label: "Exhaustion" },
+  stabilized: { icon: "🩹", ringClass: "border-emerald-400 bg-emerald-950/95", label: "Stabilized" },
+  dashing: { icon: "💨", ringClass: "border-sky-400 bg-sky-950/95", label: "Dashing" },
+  dodging: { icon: "🛡️", ringClass: "border-emerald-400 bg-emerald-950/95", label: "Dodging" },
+  disengaging: { icon: "🕊️", ringClass: "border-sky-300 bg-sky-950/95", label: "Disengaging" },
+  helped: { icon: "🤝", ringClass: "border-gold bg-obsidian/95", label: "Helped" },
+};
+
+function getTokenConditionBadge(cond: string): {
+  icon: string;
+  ringClass: string;
+  label: string;
+} {
+  const found = TOKEN_CONDITION_BADGE_MAP[cond.trim().toLowerCase()];
+  if (found) return found;
+  return {
+    icon: "✨",
+    ringClass: "border-gold/70 bg-obsidian/95",
+    label: cond,
+  };
+}
+
 export function BattleMapPanel({
   encounter,
   campaignWorldMapPath,
@@ -233,8 +273,8 @@ export function BattleMapPanel({
   onRedoTurn,
   activeRangeOverlay = null,
 }: BattleMapPanelProps) {
-  const [gridOverride, setGridOverride] = useState<boolean | null>(null);
-  const showGrid = gridOverride ?? (encounter.show_grid ?? true);
+  // Grid 16×9 is always enabled automatically on Battle Map
+  const showGrid = true;
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [isLandscape, setIsLandscape] = useState(false);
@@ -767,7 +807,7 @@ export function BattleMapPanel({
             return next;
           });
           notifyMap(
-            `Melebihi batas gerak (sisa ${remainingSq} sq).`,
+            `Jarak terlalu jauh! Sisa gerakmu hanya ${remainingSq} sq.`,
             "error",
           );
           return;
@@ -789,14 +829,6 @@ export function BattleMapPanel({
         return next;
       });
       onMoveToken(drag.combatantId, snapped.x, snapped.y);
-    }
-  }
-
-  function handleToggleGrid() {
-    const next = !showGrid;
-    setGridOverride(next);
-    if (isDm) {
-      onUpdateMap({ showGrid: next });
     }
   }
 
@@ -927,31 +959,44 @@ export function BattleMapPanel({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
-          {/* Optional Tactical Square Grid Toggle */}
-          <ActionTooltip
-            title={{ id: "Toggle Grid Kotak", en: "Toggle Square Grid" }}
-            content={{
-              id: "Tampilkan atau sembunyikan kisi kotak taktis (1 kotak = 10 ft) di atas Battle Map.",
-              en: "Show or hide a tactical square grid overlay (1 square = 10 ft).",
-            }}
-          >
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={handleToggleGrid}
-              className={cn(
-                "text-[11px]",
-                showGrid
-                  ? "border-gold bg-gold/20 text-gold-bright font-semibold"
-                  : "border-border bg-abyss text-ink-secondary hover:text-parchment",
-              )}
-            >
-              <Grid3X3 className="size-3.5" />
-              <span className="hidden sm:inline">Grid</span>
-            </Button>
-          </ActionTooltip>
+        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 min-w-0">
+          {/* Undo & Redo in Battle Map Top Bar (compact, matching Landscape style, never overflows) */}
+          {(isDm || Boolean(myActiveTurnCombatant) || encounter.status === "prep") && (
+            <div className="inline-flex shrink-0 items-center gap-0.5 rounded border border-gold/40 bg-abyss p-0.5">
+              <button
+                type="button"
+                disabled={
+                  isPending ||
+                  (onUndoTurn ? !canUndoTurn : moveHistory.past.length === 0)
+                }
+                onClick={() => {
+                  if (onUndoTurn) onUndoTurn();
+                  else handleUndoMove();
+                }}
+                title="Undo langkah giliran ini"
+                aria-label="Undo"
+                className="rounded px-1.5 py-0.5 text-[10.5px] font-semibold text-gold-bright transition-colors hover:bg-gold/15 disabled:opacity-35 whitespace-nowrap"
+              >
+                ↶ <span className="hidden sm:inline">Undo</span>
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isPending ||
+                  (onRedoTurn ? !canRedoTurn : moveHistory.future.length === 0)
+                }
+                onClick={() => {
+                  if (onRedoTurn) onRedoTurn();
+                  else handleRedoMove();
+                }}
+                title="Redo langkah giliran ini"
+                aria-label="Redo"
+                className="rounded px-1.5 py-0.5 text-[10.5px] font-semibold text-gold-bright transition-colors hover:bg-gold/15 disabled:opacity-35 whitespace-nowrap"
+              >
+                ↷ <span className="hidden sm:inline">Redo</span>
+              </button>
+            </div>
+          )}
 
           {/* Zoom Controls (100%–300% + 2-Finger Pinch-to-Zoom — 100% Client-Side!) */}
           <div className="inline-flex items-center rounded border border-border bg-abyss p-0.5">
@@ -1215,9 +1260,45 @@ export function BattleMapPanel({
         </div>
       )}
 
-      {/* Fullscreen v2 Top-Right Floating Mini-Icons: 🏷️ Label, ⊞ Grid, 🔄 Rotate, ✕ Exit */}
+      {/* Fullscreen v2 Top-Right Floating Mini-Icons: Undo, Redo, 🏷️ Label, Unified RefreshCw, ✕ Exit */}
       {expanded && (
         <div className="pointer-events-auto absolute top-2.5 right-2.5 z-30 flex items-center gap-1.5">
+          {(isDm || Boolean(myActiveTurnCombatant) || encounter.status === "prep") && (
+            <div className="inline-flex items-center gap-0.5 rounded-full border border-gold/45 bg-obsidian/85 p-0.5 backdrop-blur-md shadow-lg">
+              <button
+                type="button"
+                disabled={
+                  isPending ||
+                  (onUndoTurn ? !canUndoTurn : moveHistory.past.length === 0)
+                }
+                onClick={() => {
+                  if (onUndoTurn) onUndoTurn();
+                  else handleUndoMove();
+                }}
+                title="Undo langkah giliran ini"
+                aria-label="Undo"
+                className="flex h-7 items-center justify-center rounded-full px-2 text-[10.5px] font-semibold text-gold-bright hover:bg-gold/20 disabled:opacity-35 whitespace-nowrap"
+              >
+                ↶ Undo
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isPending ||
+                  (onRedoTurn ? !canRedoTurn : moveHistory.future.length === 0)
+                }
+                onClick={() => {
+                  if (onRedoTurn) onRedoTurn();
+                  else handleRedoMove();
+                }}
+                title="Redo langkah giliran ini"
+                aria-label="Redo"
+                className="flex h-7 items-center justify-center rounded-full px-2 text-[10.5px] font-semibold text-gold-bright hover:bg-gold/20 disabled:opacity-35 whitespace-nowrap"
+              >
+                ↷ Redo
+              </button>
+            </div>
+          )}
           <button
             type="button"
             onClick={() =>
@@ -1240,26 +1321,13 @@ export function BattleMapPanel({
           </button>
           <button
             type="button"
-            onClick={handleToggleGrid}
-            title="Toggle Grid 16×9"
-            aria-label="Toggle Grid"
-            className={cn(
-              "flex size-8 items-center justify-center rounded-full border backdrop-blur-md shadow-lg transition-colors",
-              showGrid
-                ? "border-gold-bright bg-gold/85 text-abyss"
-                : "border-gold/40 bg-obsidian/75 text-parchment hover:border-gold-bright",
-            )}
-          >
-            <Grid3X3 className="size-3.5" />
-          </button>
-          <button
-            type="button"
             onClick={handleSoftRefreshClick}
-            title="Soft Refresh — Sinkronkan data combat terbaru"
-            aria-label="Soft Refresh data pertarungan"
-            className="flex size-8 items-center justify-center rounded-full border border-gold/40 bg-obsidian/75 text-gold-bright hover:border-gold-bright backdrop-blur-md shadow-lg transition-colors"
+            disabled={softRefreshing}
+            title="Sinkronkan Data — Segarkan status pertarungan terbaru"
+            aria-label="Sinkronkan Data"
+            className="flex size-8 items-center justify-center rounded-full border border-gold/55 bg-obsidian/95 text-gold-bright shadow-[0_6px_20px_rgba(0,0,0,0.7)] backdrop-blur-md transition-all hover:border-gold-bright hover:bg-gold hover:text-abyss active:scale-95 disabled:opacity-80"
           >
-            <RotateCw
+            <RefreshCw
               className={cn("size-3.5", softRefreshing && "animate-spin")}
             />
           </button>
@@ -1625,42 +1693,75 @@ export function BattleMapPanel({
                       )}
                     />
                   )}
-                  {pc ? (
-                    pc.portrait_path ? (
-                      /* eslint-disable-next-line @next/next/no-img-element */
-                      <img
-                        src={pc.portrait_path}
-                        alt={comb.name}
-                        draggable={false}
-                        className="size-full object-cover"
-                      />
-                    ) : (
-                      <CharacterAvatar
-                        config={pc.appearance_config}
-                        portraitUrl={pc.portrait_path}
-                        speciesSlug={pc.species_slug}
-                        classSlug={pc.class_slug}
-                        name={pc.name}
-                        size="sm"
-                        className="size-full rounded-full border-0"
-                      />
-                    )
-                  ) : visual.src ? (
-                    /* eslint-disable-next-line @next/next/no-img-element */
-                    <img
-                      src={visual.src}
-                      alt={comb.name}
-                      draggable={false}
-                      className={cn(
-                        "size-full",
-                        visual.isPixelSprite
-                          ? "p-1 object-contain [image-rendering:pixelated]"
-                          : "object-cover",
-                      )}
-                    />
-                  ) : (
-                    <Skull className="size-4 sm:size-5 text-crimson-soft" />
-                  )}
+                  {(() => {
+                    const pcPhoto = pc?.portrait_path || (comb.kind === "pc" ? comb.token_image : null);
+                    const heroInitials = comb.name
+                      .trim()
+                      .split(/\s+/)
+                      .slice(0, 2)
+                      .map((w) => w[0]?.toUpperCase() ?? "")
+                      .join("") || "P";
+
+                    if (comb.kind === "pc") {
+                      if (pcPhoto) {
+                        return (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={pcPhoto}
+                            alt={comb.name}
+                            draggable={false}
+                            className="size-full object-cover"
+                          />
+                        );
+                      }
+                      if (pc) {
+                        return (
+                          <CharacterAvatar
+                            config={pc.appearance_config}
+                            portraitUrl={pc.portrait_path}
+                            speciesSlug={pc.species_slug}
+                            classSlug={pc.class_slug}
+                            name={pc.name}
+                            size="sm"
+                            className="size-full rounded-full border-0"
+                          />
+                        );
+                      }
+                      // Safe Hero Initials fallback — NEVER render a red skull for living players!
+                      return (
+                        <span className="flex size-full items-center justify-center bg-gradient-to-br from-emerald-950 via-obsidian to-amber-950 font-display text-[11px] sm:text-xs font-bold tracking-wider text-gold-bright">
+                          {heroInitials}
+                        </span>
+                      );
+                    }
+
+                    if (visual.src) {
+                      return (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={visual.src}
+                          alt={comb.name}
+                          draggable={false}
+                          className={cn(
+                            "size-full",
+                            visual.isPixelSprite
+                              ? "p-1 object-contain [image-rendering:pixelated]"
+                              : "object-cover",
+                          )}
+                        />
+                      );
+                    }
+
+                    if (comb.kind === "npc") {
+                      return (
+                        <span className="flex size-full items-center justify-center bg-gradient-to-br from-sky-950 via-obsidian to-slate-900 font-display text-[11px] sm:text-xs font-bold tracking-wider text-sky-200">
+                          {heroInitials}
+                        </span>
+                      );
+                    }
+
+                    return <Skull className="size-4 sm:size-5 text-crimson-soft" />;
+                  })()}
 
                   {isDead && (
                     <span className="absolute inset-0 flex items-center justify-center bg-abyss/60">
@@ -1676,6 +1777,37 @@ export function BattleMapPanel({
                   </div>
                     );
                   })()}
+                  {/* Status / Condition Icon Badges pinned cleanly on the corner of Battle Map token */}
+                  {Array.isArray(comb.conditions) && comb.conditions.length > 0 && (
+                    <div
+                      aria-label={`Kondisi: ${comb.conditions.join(", ")}`}
+                      className="pointer-events-none absolute -bottom-1 -right-1.5 z-20 flex items-center -space-x-1"
+                    >
+                      {comb.conditions.slice(0, 3).map((cond) => {
+                        const badge = getTokenConditionBadge(cond);
+                        return (
+                          <span
+                            key={cond}
+                            title={badge.label}
+                            className={cn(
+                              "flex size-4 sm:size-[18px] items-center justify-center rounded-full border text-[9px] sm:text-[10px] leading-none shadow-md",
+                              badge.ringClass,
+                            )}
+                          >
+                            {badge.icon}
+                          </span>
+                        );
+                      })}
+                      {comb.conditions.length > 3 && (
+                        <span
+                          title={comb.conditions.slice(3).join(", ")}
+                          className="flex size-4 sm:size-[18px] items-center justify-center rounded-full border border-gold/70 bg-obsidian/95 font-mono text-[8px] font-bold text-gold-bright shadow-md"
+                        >
+                          +{comb.conditions.length - 3}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Thin 3px HP Bar on mobile, 6px on desktop */}
@@ -2112,49 +2244,6 @@ export function BattleMapPanel({
 
                 {/* Single-Row Horizontally Swipeable Game Dock (scrollbar hidden, never overlaps Left Pill!) */}
                 <div className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-gold/45 bg-obsidian/80 px-2 py-1 backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  {(controlled || isDm) &&
-                    ((onUndoTurn ? Boolean(canUndoTurn) : moveHistory.past.length > 0) ||
-                      (onRedoTurn ? Boolean(canRedoTurn) : moveHistory.future.length > 0)) && (
-                      <div className="flex shrink-0 items-center gap-0.5 mr-0.5">
-                        <button
-                          type="button"
-                          disabled={
-                            isPending ||
-                            (onUndoTurn ? !canUndoTurn : moveHistory.past.length === 0)
-                          }
-                          onClick={() => {
-                            if (onUndoTurn) {
-                              onUndoTurn();
-                            } else {
-                              handleUndoMove();
-                            }
-                          }}
-                          title="Undo penuh langkah giliran ini (gerak, Dash, aksi, serangan, mantra)"
-                          className="rounded border border-gold/40 bg-abyss/90 px-1.5 py-1 text-[10px] font-semibold text-gold-bright hover:bg-gold/15 disabled:opacity-35 whitespace-nowrap"
-                        >
-                          ↶ Undo
-                        </button>
-                        <button
-                          type="button"
-                          disabled={
-                            isPending ||
-                            (onRedoTurn ? !canRedoTurn : moveHistory.future.length === 0)
-                          }
-                          onClick={() => {
-                            if (onRedoTurn) {
-                              onRedoTurn();
-                            } else {
-                              handleRedoMove();
-                            }
-                          }}
-                          title="Redo langkah giliran ini"
-                          className="rounded border border-gold/40 bg-abyss/90 px-1.5 py-1 text-[10px] font-semibold text-gold-bright hover:bg-gold/15 disabled:opacity-35 whitespace-nowrap"
-                        >
-                          ↷ Redo
-                        </button>
-                      </div>
-                    )}
-
                   {controlled ? (
                     needsDeathSave && onRollDeathSave ? (
                       <Button

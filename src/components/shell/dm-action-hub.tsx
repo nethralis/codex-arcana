@@ -641,11 +641,46 @@ export function DmActionHub({
           }));
           return;
         }
+        // Private handout or fallback -> bypass cache and fetch immediately
+        void fetchLive(true);
+        return;
       }
 
       void fetchLive(source === "soft_refresh");
     },
   });
+
+  // 0ms local window bridge so DM's Active Handout panel updates instantaneously when projecting from Story Guide
+  useEffect(() => {
+    function onLocalHandout(e: Event) {
+      const detail = (
+        e as CustomEvent<{
+          campaignId?: string;
+          handout?: ActiveCampaignHandout | null;
+        }>
+      ).detail;
+      if (!detail || detail.campaignId !== campaignId) return;
+      setLiveState((prev) => ({
+        campaignId,
+        shopOpen: prev?.shopOpen ?? initialShopOpen,
+        hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+        activeEncounterName:
+          prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+        skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+        activeHandout: detail.handout ?? null,
+      }));
+    }
+    window.addEventListener("codex:handout-live", onLocalHandout);
+    return () => {
+      window.removeEventListener("codex:handout-live", onLocalHandout);
+    };
+  }, [
+    campaignId,
+    initialShopOpen,
+    initialExtras.hasActiveCombat,
+    initialExtras.activeEncounterName,
+    initialSkillChecks,
+  ]);
 
   function handleDismissHandout() {
     startTransition(async () => {
@@ -842,7 +877,7 @@ export function DmActionHub({
       <div className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
         {/* Expanded DM Control Center Panel */}
         {hubOpen && (
-          <div className="mb-1 w-[calc(100vw-2rem)] max-w-[352px] overflow-hidden rounded-xl border border-gold/55 bg-obsidian/95 shadow-[0_20px_60px_rgba(0,0,0,0.88)] backdrop-blur-md">
+          <div className="mb-1 flex max-h-[calc(100dvh-8.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-[calc(100vw-2rem)] max-w-[352px] flex-col overflow-hidden rounded-xl border border-gold/55 bg-obsidian/95 shadow-[0_20px_60px_rgba(0,0,0,0.88)] backdrop-blur-md">
             {/* Header + Tabs */}
             <div className="border-b border-border bg-gradient-to-r from-[#282012] via-obsidian to-[#151a24] px-3.5 pt-2.5 pb-2 space-y-2">
               <div className="flex items-center justify-between gap-2">

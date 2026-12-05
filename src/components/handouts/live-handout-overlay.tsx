@@ -252,17 +252,28 @@ export function LiveHandoutOverlay({
   const propSig = `${activeHandout?.id ?? "none"}:${activeHandout?.is_active ? "1" : "0"}:${activeHandout?.pins?.length ?? 0}`;
   const fetchSeqRef = useRef(0);
 
-  const fetchLiveHandout = useCallback(async (force = false) => {
-    if (!campaignId) return;
-    const seq = ++fetchSeqRef.current;
-    const json = await fetchCampaignLiveDeduped(campaignId, { force });
-    if (seq !== fetchSeqRef.current || !json) return;
-    setLiveOverride({
-      campaignId,
-      handout: json.activeHandout ?? null,
-      propSig,
-    });
-  }, [campaignId, propSig]);
+  const fetchLiveHandout = useCallback(
+    async (force = false, playChimeIfNew = false) => {
+      if (!campaignId) return;
+      const seq = ++fetchSeqRef.current;
+      const json = await fetchCampaignLiveDeduped(campaignId, { force });
+      if (seq !== fetchSeqRef.current || !json) return;
+      const nextHandout = json.activeHandout ?? null;
+      if (nextHandout && nextHandout.is_active) {
+        setMinimizedHandoutId(null);
+        setSelectedPinId(null);
+        if (playChimeIfNew && !isDm) {
+          playHandoutChime();
+        }
+      }
+      setLiveOverride({
+        campaignId,
+        handout: nextHandout,
+        propSig,
+      });
+    },
+    [campaignId, propSig, isDm],
+  );
 
   const currentHandout = useMemo(() => {
     if (
@@ -305,6 +316,9 @@ export function LiveHandoutOverlay({
           }
           return;
         }
+        // Private handout or fallback -> bypass cache & play chime if visible to this player
+        void fetchLiveHandout(true, true);
+        return;
       }
       void fetchLiveHandout(source === "soft_refresh");
     },

@@ -307,9 +307,9 @@ export function DashboardClient({ data }: { data: DashboardData }) {
             </div>
             <Link
               href="/campaigns"
-              className="text-xs text-gold hover:text-gold-bright hover:underline"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border/90 bg-surface/85 px-2.5 py-1 text-xs font-medium text-gold shadow-xs transition-all hover:border-gold/55 hover:bg-surface-elevated hover:text-gold-bright active:scale-[0.98]"
             >
-              Semua campaign ({shell.campaigns.length})
+              Semua Campaign ({shell.campaigns.length})
             </Link>
           </div>
 

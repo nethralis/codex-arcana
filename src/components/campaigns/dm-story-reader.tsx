@@ -1525,6 +1525,13 @@ export function DmStoryReader({
           toast.error(res.error ?? "Gagal menampilkan handout ke pemain.");
           return;
         }
+        if (typeof window !== "undefined" && res.handout) {
+          window.dispatchEvent(
+            new CustomEvent("codex:handout-live", {
+              detail: { campaignId, handout: res.handout },
+            }),
+          );
+        }
         const isPrivate =
           Array.isArray(params.targetUserIds) && params.targetUserIds.length > 0;
         toast.success(

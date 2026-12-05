@@ -19,7 +19,7 @@ describe("v1.13.0 — DM Request Weapon Inspection & 16×9 Grid Distance Badges"
     });
     expect(crossbow.damageDice).toBe("1d8+3");
     expect(crossbow.rangeSummary).toContain("8/32 sq");
-    expect(crossbow.rangeSummary).toContain("80/320 ft");
+    expect(crossbow.rangeSummary).not.toContain("ft");
     expect(crossbow.normalSq).toBe(8);
   });
 

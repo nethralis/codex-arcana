@@ -25,7 +25,9 @@ import {
 import {
   chebyshevGridDistance,
   evaluateDmRequestRangeBadge,
+  evaluateTargetOptionRange,
   feetToSquares,
+  getSpellRangeSquares,
   inspectWeaponForDmRequest,
   percentToGridCell,
   squaresToFeet,
@@ -433,7 +435,7 @@ export async function addPartyToEncounterAction(
     admin
       .from("characters")
       .select(
-        "id, name, armor_class, hit_points_max, hit_points_current, hit_points_temp, speed",
+        "id, name, armor_class, hit_points_max, hit_points_current, hit_points_temp, speed, portrait_path",
       )
       .in("id", missingIds),
     admin
@@ -474,6 +476,7 @@ export async function addPartyToEncounterAction(
         hp_current: Math.max(0, c.hit_points_current),
         hp_temp: c.hit_points_temp,
         movement_max: c.speed,
+        token_image: c.portrait_path ?? null,
         token_x: tokenX,
         token_y: tokenY,
       };
@@ -660,7 +663,7 @@ export async function updateCombatantPositionAction(input: {
 
   const { data: membership } = await admin
     .from("campaign_members")
-    .select("role")
+    .select("role, character_id")
     .eq("campaign_id", comb.campaign_id)
     .eq("user_id", user.id)
     .maybeSingle();
@@ -680,7 +683,7 @@ export async function updateCombatantPositionAction(input: {
     const [encRes, allCombsRes] = await Promise.all([
       admin
         .from("encounters")
-        .select("status, active_turn_index")
+        .select("status, active_turn_index, is_visible_to_players")
         .eq("id", comb.encounter_id)
         .maybeSingle(),
       admin
@@ -693,41 +696,62 @@ export async function updateCombatantPositionAction(input: {
 
     let isOwnedToken = false;
     if (comb.kind === "pc" && comb.character_id) {
-      const { data: ownedChar } = await admin
-        .from("characters")
-        .select("id")
-        .eq("id", comb.character_id)
-        .eq("owner_id", user.id)
-        .maybeSingle();
-      isOwnedToken = Boolean(ownedChar);
+      if (membership.character_id === comb.character_id) {
+        isOwnedToken = true;
+      } else {
+        const { data: ownedChar } = await admin
+          .from("characters")
+          .select("id")
+          .eq("id", comb.character_id)
+          .eq("owner_id", user.id)
+          .maybeSingle();
+        isOwnedToken = Boolean(ownedChar);
+      }
     }
 
-    const sortedCombs = sortCombatantsByInitiative(
-      (allCombsRes.data ?? []).map(rowToCombatantState),
-    );
-    const activeTurnIdx = Math.min(
-      encRes.data?.active_turn_index ?? 0,
-      Math.max(0, sortedCombs.length - 1),
-    );
-    const activeTurnCombatant = sortedCombs[activeTurnIdx] ?? null;
-    const isActiveTurn = activeTurnCombatant?.id === comb.id;
+    // Formation Phase (prep + visible to players): free drag of own token without turn or speed checks!
+    if (cachedEncStatus === "prep") {
+      if (!isOwnedToken) {
+        return {
+          ok: false,
+          error: "Kamu hanya dapat memindahkan token karakter milikmu.",
+        };
+      }
+      if (!encRes.data?.is_visible_to_players) {
+        return {
+          ok: false,
+          error: "Fase Formasi belum dibuka oleh Dungeon Master.",
+        };
+      }
+      nextMovementUsed = 0;
+    } else {
+      const sortedCombs = sortCombatantsByInitiative(
+        (allCombsRes.data ?? []).map(rowToCombatantState),
+      );
+      const activeTurnIdx = Math.min(
+        encRes.data?.active_turn_index ?? 0,
+        Math.max(0, sortedCombs.length - 1),
+      );
+      const activeTurnCombatant = sortedCombs[activeTurnIdx] ?? null;
+      const isActiveTurn = activeTurnCombatant?.id === comb.id;
 
-    const moveCheck = canPlayerMoveToken({
-      isDm: false,
-      isOwnedToken,
-      encounterStatus: encRes.data?.status ?? "prep",
-      isActiveTurn,
-    });
+      const moveCheck = canPlayerMoveToken({
+        isDm: false,
+        isOwnedToken,
+        encounterStatus: encRes.data?.status ?? "prep",
+        isActiveTurn,
+      });
 
-    if (!moveCheck.allowed) {
-      return {
-        ok: false,
-        error: moveCheck.reason ?? "Tunggu giliranmu untuk menggeser token.",
-      };
+      if (!moveCheck.allowed) {
+        return {
+          ok: false,
+          error: moveCheck.reason ?? "Tunggu giliranmu untuk menggeser token.",
+        };
+      }
     }
 
     // Enforce Chebyshev grid movement limit during active combat (auto-doubled if Dashing!)
-    if (encRes.data?.status === "active") {
+    if (cachedEncStatus === "active") {
       const incap = getIncapacitatingCondition(comb.conditions);
       if (incap) {
         return {
@@ -761,7 +785,7 @@ export async function updateCombatantPositionAction(input: {
           if (movedSq > remainingSq) {
             return {
               ok: false,
-              error: `Melebihi batas gerak (sisa ${remainingSq} sq).`,
+              error: `Jarak terlalu jauh! Sisa gerakmu hanya ${remainingSq} sq.`,
             };
           }
           nextMovementUsed = comb.movement_used + squaresToFeet(movedSq);
@@ -1210,6 +1234,25 @@ export async function updateEncounterStatusAction(
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
   if (updatedEnc?.campaign_id && (status === "prep" || status === "active")) {
+    let firstTurnCharId: string | null = null;
+    let firstTurnCombId: string | null = null;
+    let firstTurnName: string | null = null;
+    if (status === "active") {
+      const admin = createAdminSupabaseClient();
+      const { data: combs } = await admin
+        .from("encounter_combatants")
+        .select("id, character_id, initiative, dex_tiebreaker, kind, name")
+        .eq("encounter_id", encounterId);
+      if (combs && combs.length > 0) {
+        const sorted = sortCombatantsByInitiative(
+          combs.map((c) => ({ ...c, dexTiebreaker: c.dex_tiebreaker })),
+        );
+        const first = sorted[0] ?? null;
+        firstTurnCombId = first?.id ?? null;
+        firstTurnCharId = first?.character_id ?? null;
+        firstTurnName = first?.name ?? null;
+      }
+    }
     await broadcastCampaignEventServer(
       updatedEnc.campaign_id,
       "combat",
@@ -1218,6 +1261,9 @@ export async function updateEncounterStatusAction(
         phase: status,
         encounterId: updatedEnc.id,
         encounterName: updatedEnc.name,
+        activeTurnCombatantId: firstTurnCombId,
+        activeTurnCharacterId: firstTurnCharId,
+        activeTurnName: firstTurnName,
       },
     );
   } else {
@@ -1405,6 +1451,10 @@ export async function stepEncounterTurnAction(
     }
   }
 
+  const activeTurnRow = activeComb
+    ? (combRes.data ?? []).find((c) => c.id === activeComb.id) ?? null
+    : null;
+
   await broadcastCampaignEventServer(
     encRes.data.campaign_id,
     "combat",
@@ -1414,6 +1464,8 @@ export async function stepEncounterTurnAction(
       roundNumber: nextState.roundNumber,
       activeTurnIndex: nextState.activeTurnIndex,
       activeTurnCombatantId: activeComb?.id ?? null,
+      activeTurnCharacterId: activeTurnRow?.character_id ?? null,
+      activeTurnName: activeTurnRow?.name ?? activeComb?.name ?? null,
       resetAllActions: direction === "next_round",
       resetCombatantId,
     },
@@ -1857,6 +1909,28 @@ export async function resolveAttackAction(
         label: requiredAmmo.label,
         shortLabel: requiredAmmo.shortLabel,
         remaining: Math.max(0, totalAmmo - 1),
+      };
+    }
+  }
+
+  // Server-side Attack Range validation (1 sq = 10 ft) for Players (DM stays unrestricted)
+  if (!isDm) {
+    const weaponRangeSpec = inspectWeaponForDmRequest({
+      weaponName: effectiveWeaponName ?? "Serangan",
+      isRanged: !isMeleeAttack,
+    });
+    const rangeCheck = evaluateTargetOptionRange({
+      attackerX: attacker.token_x,
+      attackerY: attacker.token_y,
+      targetX: target.token_x,
+      targetY: target.token_y,
+      isDm: false,
+      spec: weaponRangeSpec,
+    });
+    if (rangeCheck.disabled) {
+      return {
+        ok: false,
+        error: `Target terlalu jauh (di luar jangkauan ${weaponRangeSpec.maxSq} sq).`,
       };
     }
   }
@@ -3530,6 +3604,31 @@ export async function castCombatSpellAction(input: {
       ok: false,
       error: "Anti Friendly-Fire: Mantra ofensif hanya dapat ditujukan ke musuh (monster).",
     };
+  }
+
+  // Server-side Spell Range validation (1 sq = 10 ft) for Players (DM stays unrestricted)
+  if (!isDm && target && target.id !== caster.id && profile.category !== "utility") {
+    const spellRangeSpec = getSpellRangeSquares(sp.range_text);
+    if (spellRangeSpec.normalSq > 0) {
+      const rangeCheck = evaluateTargetOptionRange({
+        attackerX: caster.token_x,
+        attackerY: caster.token_y,
+        targetX: target.token_x,
+        targetY: target.token_y,
+        isDm: false,
+        spec: {
+          normalSq: spellRangeSpec.normalSq,
+          maxSq: spellRangeSpec.maxSq,
+          isThrown: false,
+        },
+      });
+      if (rangeCheck.disabled) {
+        return {
+          ok: false,
+          error: `Target terlalu jauh (di luar jangkauan mantra ${spellRangeSpec.maxSq} sq).`,
+        };
+      }
+    }
   }
 
   // Spend 1 Spell Slot if level > 0

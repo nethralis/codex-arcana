@@ -129,9 +129,9 @@ export function PrintablesClient({
             <Button
               type="button"
               size="xs"
-              variant="ghost"
+              variant="outline"
               onClick={() => setPrintingMap(null)}
-              className="text-gold hover:text-gold-bright"
+              className="border-border/90 bg-surface/85 text-gold hover:border-gold/55 hover:bg-surface-elevated hover:text-gold-bright active:scale-[0.98]"
             >
               <ArrowLeft className="size-3.5" /> Kembali ke Daftar Peta
             </Button>

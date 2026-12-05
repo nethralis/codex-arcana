@@ -269,6 +269,13 @@ export function CampaignDetailClient({
         toast.error(res.error ?? "Gagal mengirim handout privat.");
         return;
       }
+      if (typeof window !== "undefined" && res.handout) {
+        window.dispatchEvent(
+          new CustomEvent("codex:handout-live", {
+            detail: { campaignId: campaign.id, handout: res.handout },
+          }),
+        );
+      }
       toast.success(`Handout privat dikirim ke ${partyHandoutTarget.displayName}!`);
       setPartyHandoutTarget(null);
       setPartyHandoutTitle("");
@@ -539,7 +546,7 @@ export function CampaignDetailClient({
     <div className="mx-auto max-w-6xl space-y-6">
       <Link
         href="/campaigns"
-        className="inline-flex items-center gap-1.5 text-xs text-gold hover:underline"
+        className="inline-flex items-center gap-1.5 rounded-md border border-border/90 bg-surface/85 px-3 py-1.5 text-xs font-medium text-gold shadow-xs transition-all hover:border-gold/55 hover:bg-surface-elevated hover:text-gold-bright active:scale-[0.98]"
       >
         <ArrowLeft className="size-3.5" /> {t.campaigns.allCampaignsBack}
       </Link>

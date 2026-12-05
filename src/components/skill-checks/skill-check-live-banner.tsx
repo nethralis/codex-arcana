@@ -348,7 +348,7 @@ export function SkillCheckLiveBanner({
           role="status"
           aria-live="polite"
           className={cn(
-            "fixed top-16 right-4 z-50 w-[calc(100vw-2rem)] max-w-sm overflow-hidden rounded-lg border-2 px-3.5 py-2.5 text-xs shadow-[0_14px_40px_rgba(0,0,0,0.85)] backdrop-blur-md transition-all print:hidden",
+            "fixed top-14 right-3 sm:top-16 sm:right-4 z-50 w-[calc(100vw-1.5rem)] max-w-sm overflow-hidden rounded-lg border-2 px-3.5 py-2.5 text-xs shadow-[0_14px_40px_rgba(0,0,0,0.85)] backdrop-blur-md transition-all print:hidden",
             latestCompleted.is_success === true
               ? "border-emerald-rpg/75 bg-obsidian/95 text-parchment"
               : latestCompleted.is_success === false

@@ -7,6 +7,14 @@ import {
 } from "@/lib/supabase/server";
 import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
 import { resolveSkillCheckLabel } from "@/game/skills/check-engine";
+import { classifyCombatSpell } from "@/game/combat/spell-mechanics";
+import {
+  chebyshevGridDistance,
+  convertFeetTextToSquares,
+  evaluateDmRequestRangeBadge,
+  getSpellRangeSquares,
+  percentToGridCell,
+} from "@/game/rules/grid-units";
 import { getRuleset } from "@/game/rulesets";
 import type { Json } from "@/types/database";
 
@@ -75,6 +83,104 @@ export async function submitPlayerActionProposalAction(
   const proposalId = `prop-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const createdAt = new Date().toISOString();
 
+  // Enrich Spell/Cantrip proposals with Damage, Range (sq & ft), Properties, and live 16×9 combat grid distance!
+  let damageDice: string | null = null;
+  let damageType: string | null = null;
+  let rangeSummary: string | null = null;
+  let propertiesText: string | null = null;
+  let distanceSq: number | null = null;
+  let rangeStatus: "in_range" | "long_range" | "out_of_range" | "unknown" = "unknown";
+  let rangeBadgeLabel: string | null = null;
+
+  if ((d.kind === "spell" || d.kind === "cantrip") && d.spellId) {
+    const admin = createAdminSupabaseClient();
+    const [spellRes, charLvRes, activeEncRes] = await Promise.all([
+      admin
+        .from("spells")
+        .select("name, slug, level, school, casting_time, range_text, duration, concentration, ritual, description")
+        .eq("id", d.spellId)
+        .maybeSingle(),
+      admin
+        .from("characters")
+        .select("level")
+        .eq("id", d.characterId)
+        .maybeSingle(),
+      admin
+        .from("encounters")
+        .select("id")
+        .eq("campaign_id", d.campaignId)
+        .eq("status", "active")
+        .limit(1)
+        .maybeSingle(),
+    ]);
+
+    const sp = spellRes.data;
+    if (sp) {
+      const prof = classifyCombatSpell({
+        name: sp.name,
+        slug: sp.slug,
+        level: sp.level,
+        rangeText: sp.range_text,
+        description: sp.description,
+        casterLevel: charLvRes.data?.level ?? 1,
+      });
+      const rangeSpec = getSpellRangeSquares(sp.range_text);
+      const sqText = convertFeetTextToSquares(sp.range_text, "id");
+      damageDice = prof.diceFormula ?? (prof.category === "utility" ? "Utilitas / Buff" : null);
+      damageType =
+        prof.category === "heal"
+          ? "healing"
+          : prof.category === "save"
+            ? `${(prof.saveAbility ?? "dex").toUpperCase()} Save`
+            : sp.school;
+      rangeSummary = `${sqText}${sp.range_text ? ` (${sp.range_text})` : ""}`;
+      const propBits: string[] = [sp.casting_time];
+      if (sp.concentration) propBits.push("Konsentrasi");
+      if (sp.ritual) propBits.push("Ritual");
+      if (sp.duration) propBits.push(sp.duration);
+      propertiesText = propBits.join(" · ");
+
+      if (activeEncRes.data && rangeSpec.normalSq > 0) {
+        const { data: combs } = await admin
+          .from("encounter_combatants")
+          .select("character_id, kind, hp_current, is_hidden, token_x, token_y")
+          .eq("encounter_id", activeEncRes.data.id);
+        const rows = combs ?? [];
+        const casterRow = rows.find((r) => r.character_id === d.characterId);
+        if (casterRow && casterRow.token_x !== null && casterRow.token_y !== null) {
+          const casterCell = percentToGridCell(
+            Number(casterRow.token_x),
+            Number(casterRow.token_y),
+          );
+          const enemies = rows.filter(
+            (r) =>
+              r.kind === "monster" &&
+              r.hp_current > 0 &&
+              !r.is_hidden &&
+              r.token_x !== null &&
+              r.token_y !== null,
+          );
+          let nearest: number | null = null;
+          for (const mon of enemies) {
+            const dist = chebyshevGridDistance(
+              casterCell,
+              percentToGridCell(Number(mon.token_x), Number(mon.token_y)),
+            );
+            if (nearest === null || dist < nearest) nearest = dist;
+          }
+          distanceSq = nearest;
+          const ev = evaluateDmRequestRangeBadge(distanceSq, {
+            normalSq: rangeSpec.normalSq,
+            maxSq: rangeSpec.maxSq,
+            isThrown: false,
+          });
+          rangeStatus = ev.status;
+          rangeBadgeLabel = ev.label;
+        }
+      }
+    }
+  }
+
   await broadcastCampaignEventServer(d.campaignId, "proposal", "created", {
     id: proposalId,
     campaignId: d.campaignId,
@@ -86,6 +192,13 @@ export async function submitPlayerActionProposalAction(
     skillKey: d.skillKey ?? null,
     spellId: d.spellId ?? null,
     spellLevel: d.spellLevel ?? 0,
+    damageDice,
+    damageType,
+    rangeSummary,
+    propertiesText,
+    distanceSq,
+    rangeStatus,
+    rangeBadgeLabel,
     createdAt,
   });
 

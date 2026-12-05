@@ -24,7 +24,9 @@ import {
 } from "@/game/combat/spell-mechanics";
 import {
   chebyshevGridDistance,
+  evaluateDmRequestRangeBadge,
   feetToSquares,
+  inspectWeaponForDmRequest,
   percentToGridCell,
   squaresToFeet,
 } from "@/game/rules/grid-units";
@@ -2422,14 +2424,71 @@ export async function requestPlayerAttackApprovalAction(
     return { ok: false, error: "Hanya karakter milikmu yang bisa menyerang." };
   }
 
-  const { data: charRow } = await admin
-    .from("characters")
-    .select("owner_id")
-    .eq("id", attacker.character_id)
-    .maybeSingle();
-  if (charRow?.owner_id !== user.id) {
+  const [charRes, abilRes, weaponRes] = await Promise.all([
+    admin
+      .from("characters")
+      .select("owner_id, level, class_slug")
+      .eq("id", attacker.character_id)
+      .maybeSingle(),
+    admin
+      .from("character_abilities")
+      .select("str, dex")
+      .eq("character_id", attacker.character_id)
+      .maybeSingle(),
+    d.inventoryItemId
+      ? admin
+          .from("character_inventory")
+          .select("name, damage_dice, damage_type, weapon_finesse, weapon_ranged, magic_bonus")
+          .eq("id", d.inventoryItemId)
+          .eq("character_id", attacker.character_id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
+  if (charRes.data?.owner_id !== user.id) {
     return { ok: false, error: "Kamu tidak memiliki karakter ini." };
   }
+
+  const chosenWeapon = weaponRes.data;
+  const computedAtk = computeAuthoritativePlayerAttack({
+    level: charRes.data.level,
+    classSlug: charRes.data.class_slug,
+    abilities: {
+      str: abilRes.data?.str ?? 10,
+      dex: abilRes.data?.dex ?? 10,
+    },
+    weapon:
+      chosenWeapon && chosenWeapon.damage_dice
+        ? {
+            name: chosenWeapon.name,
+            damageDice: chosenWeapon.damage_dice,
+            damageType: chosenWeapon.damage_type ?? "slashing",
+            finesse: chosenWeapon.weapon_finesse,
+            ranged: chosenWeapon.weapon_ranged,
+            magicBonus: chosenWeapon.magic_bonus,
+          }
+        : null,
+  });
+
+  const weaponInspect = inspectWeaponForDmRequest({
+    weaponName: chosenWeapon?.name ?? d.weaponName,
+    damageDice: computedAtk.damageDice,
+    damageType: chosenWeapon?.damage_type ?? null,
+    isRanged: chosenWeapon?.weapon_ranged ?? null,
+    isFinesse: chosenWeapon?.weapon_finesse ?? null,
+  });
+
+  const distanceSq =
+    attacker.token_x !== null &&
+    attacker.token_y !== null &&
+    target.token_x !== null &&
+    target.token_y !== null
+      ? chebyshevGridDistance(
+          percentToGridCell(Number(attacker.token_x), Number(attacker.token_y)),
+          percentToGridCell(Number(target.token_x), Number(target.token_y)),
+        )
+      : null;
+
+  const rangeEval = evaluateDmRequestRangeBadge(distanceSq, weaponInspect);
 
   const requestId = `atkreq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   await broadcastCampaignEventServer(
@@ -2447,6 +2506,13 @@ export async function requestPlayerAttackApprovalAction(
       targetName: target.name,
       weaponName: d.weaponName,
       inventoryItemId: d.inventoryItemId ?? null,
+      damageDice: weaponInspect.damageDice,
+      damageType: weaponInspect.damageType,
+      rangeSummary: weaponInspect.rangeSummary,
+      propertiesText: weaponInspect.properties,
+      distanceSq,
+      rangeStatus: rangeEval.status,
+      rangeBadgeLabel: rangeEval.label,
       createdAt: new Date().toISOString(),
     },
   );

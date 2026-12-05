@@ -79,7 +79,7 @@ export default function RootLayout({
         <TooltipPreferencesProvider>
           <PwaRegister />
           {children}
-          <Toaster position="bottom-right" closeButton />
+          <Toaster position="top-right" closeButton />
         </TooltipPreferencesProvider>
       </body>
     </html>

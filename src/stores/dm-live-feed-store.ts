@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { DmRequestRangeStatus } from "@/game/rules/grid-units";
 
 export type PlayerProposalKind = "skill" | "cantrip" | "spell";
 
@@ -13,6 +14,13 @@ export interface PlayerActionProposal {
   skillKey?: string;
   spellId?: string;
   spellLevel?: number;
+  damageDice?: string | null;
+  damageType?: string | null;
+  rangeSummary?: string | null;
+  propertiesText?: string | null;
+  distanceSq?: number | null;
+  rangeStatus?: DmRequestRangeStatus;
+  rangeBadgeLabel?: string | null;
   createdAt: string;
   status: "pending" | "approved" | "rejected";
 }

@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import type { RollMode } from "@/game/dice";
+import type { DmRequestRangeStatus } from "@/game/rules/grid-units";
 
 export interface PendingAttackApproval {
   requestId: string;
@@ -14,6 +15,13 @@ export interface PendingAttackApproval {
   targetName: string;
   weaponName: string;
   inventoryItemId: string | null;
+  damageDice?: string | null;
+  damageType?: string | null;
+  rangeSummary?: string | null;
+  propertiesText?: string | null;
+  distanceSq?: number | null;
+  rangeStatus?: DmRequestRangeStatus;
+  rangeBadgeLabel?: string | null;
   createdAt: string;
 }
 

@@ -289,3 +289,277 @@ export function classifyTargetDistance(
     label: `🔴 Terlalu jauh (${distanceSq} sq > ${range.maxSq} sq)`,
   };
 }
+
+export type DmRequestRangeStatus =
+  | "in_range"
+  | "long_range"
+  | "out_of_range"
+  | "unknown";
+
+export interface WeaponDmInspection {
+  damageDice: string;
+  damageType: string;
+  rangeSummary: string;
+  properties: string;
+  normalSq: number;
+  thrownNormalSq?: number;
+  maxSq: number;
+  isMelee: boolean;
+  isThrown: boolean;
+}
+
+/**
+ * Resolves full D&D 5e weapon stats (`Damage`, `Type`, `sq & ft Range`, `Properties`)
+ * for the DM dotted-underline tooltip & automatic 16×9 distance badge inside `👑 Aksi DM`.
+ */
+export function inspectWeaponForDmRequest(params: {
+  weaponName: string;
+  damageDice?: string | null;
+  damageType?: string | null;
+  isRanged?: boolean | null;
+  isFinesse?: boolean | null;
+}): WeaponDmInspection {
+  const n = params.weaponName.toLowerCase();
+  const dice = params.damageDice?.trim() || "";
+  const type = params.damageType?.trim() || "";
+
+  if (/handaxe|kapak\s*tangan/i.test(n)) {
+    return {
+      damageDice: dice || "1d6",
+      damageType: type || "slashing",
+      rangeSummary: "Melee 1 sq · Thrown 2/6 sq (20/60 ft)",
+      properties: "Light, Thrown (lempar > 2 sq = Disadvantage)",
+      normalSq: 1,
+      thrownNormalSq: 2,
+      maxSq: 6,
+      isMelee: true,
+      isThrown: true,
+    };
+  }
+  if (/dagger|belati/i.test(n)) {
+    return {
+      damageDice: dice || "1d4",
+      damageType: type || "piercing",
+      rangeSummary: "Melee 1 sq · Thrown 2/6 sq (20/60 ft)",
+      properties: "Finesse, Light, Thrown",
+      normalSq: 1,
+      thrownNormalSq: 2,
+      maxSq: 6,
+      isMelee: true,
+      isThrown: true,
+    };
+  }
+  if (/javelin|lembing/i.test(n)) {
+    return {
+      damageDice: dice || "1d6",
+      damageType: type || "piercing",
+      rangeSummary: "Melee 1 sq · Thrown 3/12 sq (30/120 ft)",
+      properties: "Thrown (lempar > 3 sq = Disadvantage)",
+      normalSq: 1,
+      thrownNormalSq: 3,
+      maxSq: 12,
+      isMelee: true,
+      isThrown: true,
+    };
+  }
+  if (/spear|tombak/i.test(n)) {
+    return {
+      damageDice: dice || "1d6",
+      damageType: type || "piercing",
+      rangeSummary: "Melee 1 sq · Thrown 2/6 sq (20/60 ft)",
+      properties: "Thrown, Versatile (1d8)",
+      normalSq: 1,
+      thrownNormalSq: 2,
+      maxSq: 6,
+      isMelee: true,
+      isThrown: true,
+    };
+  }
+  if (/light\s*hammer/i.test(n)) {
+    return {
+      damageDice: dice || "1d4",
+      damageType: type || "bludgeoning",
+      rangeSummary: "Melee 1 sq · Thrown 2/6 sq (20/60 ft)",
+      properties: "Light, Thrown",
+      normalSq: 1,
+      thrownNormalSq: 2,
+      maxSq: 6,
+      isMelee: true,
+      isThrown: true,
+    };
+  }
+  if (/\bdart\b/i.test(n)) {
+    return {
+      damageDice: dice || "1d4",
+      damageType: type || "piercing",
+      rangeSummary: "Ranged 2/6 sq (20/60 ft)",
+      properties: "Finesse, Thrown",
+      normalSq: 2,
+      maxSq: 6,
+      isMelee: false,
+      isThrown: true,
+    };
+  }
+  if (/light\s*crossbow/i.test(n)) {
+    return {
+      damageDice: dice || "1d8",
+      damageType: type || "piercing",
+      rangeSummary: "Ranged 8/32 sq (80/320 ft)",
+      properties: "Ammunition (Bolts), Loading, Two-Handed",
+      normalSq: 8,
+      maxSq: 32,
+      isMelee: false,
+      isThrown: false,
+    };
+  }
+  if (/heavy\s*crossbow/i.test(n)) {
+    return {
+      damageDice: dice || "1d10",
+      damageType: type || "piercing",
+      rangeSummary: "Ranged 10/40 sq (100/400 ft)",
+      properties: "Ammunition (Bolts), Heavy, Loading, Two-Handed",
+      normalSq: 10,
+      maxSq: 40,
+      isMelee: false,
+      isThrown: false,
+    };
+  }
+  if (/hand\s*crossbow/i.test(n)) {
+    return {
+      damageDice: dice || "1d6",
+      damageType: type || "piercing",
+      rangeSummary: "Ranged 3/12 sq (30/120 ft)",
+      properties: "Ammunition (Bolts), Light, Loading",
+      normalSq: 3,
+      maxSq: 12,
+      isMelee: false,
+      isThrown: false,
+    };
+  }
+  if (/longbow/i.test(n)) {
+    return {
+      damageDice: dice || "1d8",
+      damageType: type || "piercing",
+      rangeSummary: "Ranged 15/60 sq (150/600 ft)",
+      properties: "Ammunition (Arrows), Heavy, Two-Handed",
+      normalSq: 15,
+      maxSq: 60,
+      isMelee: false,
+      isThrown: false,
+    };
+  }
+  if (/shortbow|\bbow\b|busur/i.test(n)) {
+    return {
+      damageDice: dice || "1d6",
+      damageType: type || "piercing",
+      rangeSummary: "Ranged 8/32 sq (80/320 ft)",
+      properties: "Ammunition (Arrows), Two-Handed",
+      normalSq: 8,
+      maxSq: 32,
+      isMelee: false,
+      isThrown: false,
+    };
+  }
+  if (/sling/i.test(n)) {
+    return {
+      damageDice: dice || "1d4",
+      damageType: type || "bludgeoning",
+      rangeSummary: "Ranged 3/12 sq (30/120 ft)",
+      properties: "Ammunition",
+      normalSq: 3,
+      maxSq: 12,
+      isMelee: false,
+      isThrown: false,
+    };
+  }
+  if (/glaive|halberd|pike|whip|lance/i.test(n)) {
+    return {
+      damageDice: dice || "1d10",
+      damageType: type || "slashing",
+      rangeSummary: "Reach 2 sq (10 ft)",
+      properties: "Reach, Melee",
+      normalSq: 2,
+      maxSq: 2,
+      isMelee: true,
+      isThrown: false,
+    };
+  }
+  if (params.isRanged) {
+    return {
+      damageDice: dice || "1d6",
+      damageType: type || "piercing",
+      rangeSummary: "Ranged 8/16 sq (80/160 ft)",
+      properties: "Ranged",
+      normalSq: 8,
+      maxSq: 16,
+      isMelee: false,
+      isThrown: false,
+    };
+  }
+
+  const propParts: string[] = ["Melee"];
+  if (params.isFinesse || /rapier|shortsword|scimitar/i.test(n)) {
+    propParts.push("Finesse");
+  }
+  if (/longsword|battleaxe|warhammer|quarterstaff/i.test(n)) {
+    propParts.push("Versatile");
+  }
+  if (/greatsword|greataxe|maul/i.test(n)) {
+    propParts.push("Heavy, Two-Handed");
+  }
+  return {
+    damageDice: dice || (/unarmed|tangan kosong/i.test(n) ? "1d4" : "1d8"),
+    damageType:
+      type ||
+      (/mace|club|staff|hammer|maul|unarmed|tangan kosong/i.test(n)
+        ? "bludgeoning"
+        : /rapier|shortsword|pike|lance/i.test(n)
+          ? "piercing"
+          : "slashing"),
+    rangeSummary: "Melee 1 sq (5–10 ft)",
+    properties: propParts.join(", "),
+    normalSq: 1,
+    maxSq: 1,
+    isMelee: true,
+    isThrown: false,
+  };
+}
+
+/**
+ * Classifies 16×9 Chebyshev distance (`max(|dx|, |dy|)`) for DM request approval rows:
+ * - 🟢 Masuk Jangkauan (`in_range`)
+ * - 🟡 Thrown / Jarak Jauh (Dis) (`long_range`)
+ * - 🔴 Di Luar Jangkauan (`out_of_range`)
+ */
+export function evaluateDmRequestRangeBadge(
+  distanceSq: number | null,
+  spec: Pick<WeaponDmInspection, "normalSq" | "thrownNormalSq" | "maxSq" | "isThrown">,
+): { status: DmRequestRangeStatus; label: string } {
+  if (distanceSq === null || !Number.isFinite(distanceSq)) {
+    return { status: "unknown", label: "Jarak belum di peta" };
+  }
+  if (distanceSq <= spec.normalSq) {
+    return {
+      status: "in_range",
+      label: `🟢 Masuk Jangkauan (${distanceSq} sq)`,
+    };
+  }
+  if (spec.thrownNormalSq && distanceSq <= spec.thrownNormalSq) {
+    return {
+      status: "long_range",
+      label: `🟡 Thrown (${distanceSq} sq)`,
+    };
+  }
+  if (distanceSq <= spec.maxSq) {
+    return {
+      status: "long_range",
+      label: spec.isThrown
+        ? `🟡 Thrown / Jarak Jauh (Dis) (${distanceSq} sq)`
+        : `🟡 Jarak Jauh (Dis) (${distanceSq} sq)`,
+    };
+  }
+  return {
+    status: "out_of_range",
+    label: `🔴 Di Luar Jangkauan (${distanceSq} sq > ${spec.maxSq} sq)`,
+  };
+}

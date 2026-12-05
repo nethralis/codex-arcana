@@ -68,6 +68,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  inspectWeaponForDmRequest,
+  type DmRequestRangeStatus,
+} from "@/game/rules/grid-units";
 import { cn } from "@/lib/utils";
 
 interface DmActionHubProps {
@@ -330,6 +339,25 @@ export function DmActionHub({
             spellId: typeof meta.spellId === "string" ? meta.spellId : undefined,
             spellLevel:
               typeof meta.spellLevel === "number" ? meta.spellLevel : 0,
+            damageDice:
+              typeof meta.damageDice === "string" ? meta.damageDice : null,
+            damageType:
+              typeof meta.damageType === "string" ? meta.damageType : null,
+            rangeSummary:
+              typeof meta.rangeSummary === "string" ? meta.rangeSummary : null,
+            propertiesText:
+              typeof meta.propertiesText === "string" ? meta.propertiesText : null,
+            distanceSq:
+              typeof meta.distanceSq === "number" ? meta.distanceSq : null,
+            rangeStatus:
+              meta.rangeStatus === "in_range" ||
+              meta.rangeStatus === "long_range" ||
+              meta.rangeStatus === "out_of_range" ||
+              meta.rangeStatus === "unknown"
+                ? (meta.rangeStatus as DmRequestRangeStatus)
+                : "unknown",
+            rangeBadgeLabel:
+              typeof meta.rangeBadgeLabel === "string" ? meta.rangeBadgeLabel : null,
             createdAt:
               typeof meta.createdAt === "string"
                 ? meta.createdAt
@@ -454,6 +482,25 @@ export function DmActionHub({
               typeof meta.inventoryItemId === "string"
                 ? meta.inventoryItemId
                 : null,
+            damageDice:
+              typeof meta.damageDice === "string" ? meta.damageDice : null,
+            damageType:
+              typeof meta.damageType === "string" ? meta.damageType : null,
+            rangeSummary:
+              typeof meta.rangeSummary === "string" ? meta.rangeSummary : null,
+            propertiesText:
+              typeof meta.propertiesText === "string" ? meta.propertiesText : null,
+            distanceSq:
+              typeof meta.distanceSq === "number" ? meta.distanceSq : null,
+            rangeStatus:
+              meta.rangeStatus === "in_range" ||
+              meta.rangeStatus === "long_range" ||
+              meta.rangeStatus === "out_of_range" ||
+              meta.rangeStatus === "unknown"
+                ? (meta.rangeStatus as DmRequestRangeStatus)
+                : "unknown",
+            rangeBadgeLabel:
+              typeof meta.rangeBadgeLabel === "string" ? meta.rangeBadgeLabel : null,
             createdAt:
               typeof meta.createdAt === "string"
                 ? meta.createdAt
@@ -782,9 +829,10 @@ export function DmActionHub({
   }
 
   const hasActiveHandout = Boolean(effectiveHandout && effectiveHandout.is_active);
+  const totalIncomingRequests =
+    campaignProposals.length + campaignAttackRequests.length;
   const badgeCount =
-    campaignProposals.length +
-    campaignAttackRequests.length +
+    totalIncomingRequests +
     pendingSkillChecks.length +
     (hasActiveHandout ? 1 : 0);
 
@@ -863,6 +911,18 @@ export function DmActionHub({
                     <div className="space-y-1.5">
                       {campaignAttackRequests.map((req) => {
                         const busy = resolvingAttackId === req.requestId;
+                        const fallbackInspect = inspectWeaponForDmRequest({
+                          weaponName: req.weaponName,
+                          damageDice: req.damageDice,
+                          damageType: req.damageType,
+                        });
+                        const dmgDice = req.damageDice || fallbackInspect.damageDice;
+                        const dmgType = req.damageType || fallbackInspect.damageType;
+                        const rangeInfo = req.rangeSummary || fallbackInspect.rangeSummary;
+                        const propsInfo = req.propertiesText || fallbackInspect.properties;
+                        const status = req.rangeStatus ?? "unknown";
+                        const badgeText = req.rangeBadgeLabel;
+
                         return (
                           <div
                             key={req.requestId}
@@ -876,8 +936,60 @@ export function DmActionHub({
                               <strong className="text-crimson-soft">
                                 {req.targetName}
                               </strong>{" "}
-                              pakai <strong>{req.weaponName}</strong>
+                              pakai{" "}
+                              <Popover>
+                                <PopoverTrigger asChild>
+                                  <button
+                                    type="button"
+                                    className="inline font-semibold text-gold-bright underline decoration-dotted decoration-gold/80 underline-offset-4 hover:text-gold"
+                                  >
+                                    {req.weaponName}
+                                  </button>
+                                </PopoverTrigger>
+                                <PopoverContent
+                                  side="top"
+                                  align="start"
+                                  className="w-64 border-gold/50 bg-obsidian p-2.5 text-xs text-parchment space-y-1"
+                                >
+                                  <p className="font-display font-bold text-gold-bright">
+                                    ⚔️ {req.weaponName}
+                                  </p>
+                                  <p className="font-mono text-[11px] text-parchment">
+                                    Damage:{" "}
+                                    <span className="font-bold text-gold-bright">
+                                      {dmgDice}
+                                    </span>{" "}
+                                    <span className="capitalize text-ink-secondary">
+                                      ({dmgType})
+                                    </span>
+                                  </p>
+                                  <p className="text-[11px] text-sky-200">
+                                    Jangkauan: <strong>{rangeInfo}</strong>
+                                  </p>
+                                  {propsInfo && (
+                                    <p className="text-[10.5px] text-ink-secondary">
+                                      Sifat: {propsInfo}
+                                    </p>
+                                  )}
+                                </PopoverContent>
+                              </Popover>
                             </p>
+                            {badgeText && status !== "unknown" && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span
+                                  className={cn(
+                                    "inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold",
+                                    status === "in_range"
+                                      ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                                      : status === "long_range"
+                                        ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                                        : "border-crimson-soft/60 bg-crimson-rpg/25 text-red-200",
+                                  )}
+                                >
+                                  {badgeText}
+                                </span>
+                              </div>
+                            )}
                             <div className="flex flex-wrap items-center gap-1">
                               <Button
                                 type="button"
@@ -946,25 +1058,86 @@ export function DmActionHub({
                     <div className="space-y-1.5">
                       {campaignProposals.map((prop) => {
                         const busy = resolvingProposalId === prop.id;
+                        const isSpellLike =
+                          prop.kind === "spell" || prop.kind === "cantrip";
+                        const propStatus = prop.rangeStatus ?? "unknown";
                         return (
                           <div
                             key={prop.id}
                             className="rounded-md border border-gold/40 bg-abyss/90 p-2 space-y-1.5"
                           >
                             <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
+                              <div className="min-w-0 space-y-1">
                                 <p className="font-semibold text-parchment truncate">
                                   {prop.characterName}
                                 </p>
-                                <p className="text-[11px] text-gold-bright truncate">
+                                <p className="text-[11px] text-gold-bright">
                                   Ajukan{" "}
                                   {prop.kind === "skill"
                                     ? "Skill"
                                     : prop.kind === "cantrip"
                                       ? "Cantrip"
                                       : `Spell Lv ${prop.spellLevel ?? 1}`}
-                                  : <strong>{prop.label}</strong>
+                                  :{" "}
+                                  {isSpellLike ? (
+                                    <Popover>
+                                      <PopoverTrigger asChild>
+                                        <button
+                                          type="button"
+                                          className="inline font-semibold text-sky-300 underline decoration-dotted decoration-sky-300/80 underline-offset-4 hover:text-sky-200"
+                                        >
+                                          {prop.label}
+                                        </button>
+                                      </PopoverTrigger>
+                                      <PopoverContent
+                                        side="top"
+                                        align="start"
+                                        className="w-64 border-sky-400/50 bg-obsidian p-2.5 text-xs text-parchment space-y-1"
+                                      >
+                                        <p className="font-display font-bold text-sky-300">
+                                          ✨ {prop.label}
+                                        </p>
+                                        {prop.damageDice && (
+                                          <p className="font-mono text-[11px] text-parchment">
+                                            Efek / Damage:{" "}
+                                            <span className="font-bold text-gold-bright">
+                                              {prop.damageDice}
+                                            </span>
+                                            {prop.damageType
+                                              ? ` (${prop.damageType})`
+                                              : ""}
+                                          </p>
+                                        )}
+                                        {prop.rangeSummary && (
+                                          <p className="text-[11px] text-sky-200">
+                                            Jangkauan: <strong>{prop.rangeSummary}</strong>
+                                          </p>
+                                        )}
+                                        {prop.propertiesText && (
+                                          <p className="text-[10.5px] text-ink-secondary">
+                                            Sifat: {prop.propertiesText}
+                                          </p>
+                                        )}
+                                      </PopoverContent>
+                                    </Popover>
+                                  ) : (
+                                    <strong>{prop.label}</strong>
+                                  )}
                                 </p>
+                                {prop.rangeBadgeLabel && propStatus !== "unknown" && (
+                                  <span
+                                    className={cn(
+                                      "inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold",
+                                      propStatus === "in_range"
+                                        ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                                        : propStatus === "long_range"
+                                          ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                                          : "border-crimson-soft/60 bg-crimson-rpg/25 text-red-200",
+                                    )}
+                                  >
+                                    {prop.rangeBadgeLabel}
+                                  </span>
+                                )}
                               </div>
                               <span className="font-mono text-[10px] text-ink-muted shrink-0">
                                 {formatShortTime(prop.createdAt)}
@@ -1282,14 +1455,20 @@ export function DmActionHub({
         {/* Bottom of DM Stack: 👑 Aksi DM FAB */}
         <button
           type="button"
-          onClick={() => setHubOpen((prev) => !prev)}
+          onClick={() => {
+            const nextOpen = !hubOpen;
+            setHubOpen(nextOpen);
+            if (nextOpen && totalIncomingRequests > 0) {
+              setActiveTab("controls");
+            }
+          }}
           aria-expanded={hubOpen}
           aria-label="Pusat Kontrol Aksi DM"
           className={cn(
             "relative flex h-12 max-w-[82vw] items-center gap-2 rounded-full border-2 px-4 shadow-[0_8px_28px_rgba(0,0,0,0.75)] transition-all active:scale-95",
             hubOpen
               ? "border-gold-bright bg-gold text-abyss font-bold"
-              : campaignProposals.length > 0
+              : totalIncomingRequests > 0
                 ? "border-gold-bright bg-gradient-to-r from-[#31230f] via-obsidian to-[#19202e] text-gold-bright font-semibold"
                 : "border-gold/55 bg-obsidian/95 text-gold-bright hover:border-gold-bright font-medium",
           )}
@@ -1297,14 +1476,14 @@ export function DmActionHub({
           <Crown
             className={cn(
               "size-4 shrink-0",
-              campaignProposals.length > 0 && !hubOpen && "animate-pulse",
+              totalIncomingRequests > 0 && !hubOpen && "animate-pulse",
             )}
           />
           <span className="truncate text-xs">
             {hubOpen
               ? "Tutup"
-              : campaignProposals.length > 0
-                ? `Aksi DM · ${campaignProposals.length} Ajuan`
+              : totalIncomingRequests > 0
+                ? `Aksi DM · ${totalIncomingRequests} Ajuan`
                 : "Aksi DM"}
           </span>
           {badgeCount > 0 && (

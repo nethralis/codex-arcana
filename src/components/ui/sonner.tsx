@@ -71,6 +71,9 @@ const Toaster = ({ toastOptions, style, className, ...props }: ToasterProps) => 
     <Sonner
       theme="dark"
       duration={4500}
+      position="top-right"
+      offset={{ top: 64, right: 16 }}
+      mobileOffset={{ top: 56, right: 12, left: 12 }}
       className={`toaster group ${className ?? ""}`}
       icons={{
         success: <CircleCheckIcon className="size-4 text-emerald-soft" />,

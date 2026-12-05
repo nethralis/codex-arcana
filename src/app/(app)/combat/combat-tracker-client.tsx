@@ -59,7 +59,6 @@ import {
   requestPlayerAttackApprovalAction,
   rerollMonsterInitiativesAction,
   resolveAttackAction,
-  respondPlayerAttackApprovalAction,
   restoreCombatTurnSnapshotAction,
   rollCombatDeathSaveAction,
   rollMonsterSpellSaveAction,
@@ -122,10 +121,7 @@ import {
 } from "@/components/skill-checks/dm-skill-check-dialog";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
-import {
-  useCombatAttackApprovalStore,
-  type PendingAttackApproval,
-} from "@/stores/combat-attack-approval-store";
+import { useCombatAttackApprovalStore } from "@/stores/combat-attack-approval-store";
 import { useBossVictoryStore } from "@/stores/boss-victory-store";
 import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
 import { useI18n } from "@/lib/i18n/use-i18n";
@@ -443,38 +439,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       }
 
       if (eventType === "combat" && source === "attack_requested" && meta) {
-        if (data.isDm && data.activeCampaignId) {
-          const reqId = typeof meta.requestId === "string" ? meta.requestId : null;
-          const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
-          const attackerId = typeof meta.attackerId === "string" ? meta.attackerId : null;
-          const targetId = typeof meta.targetId === "string" ? meta.targetId : null;
-          const requesterUserId =
-            typeof meta.requesterUserId === "string" ? meta.requesterUserId : null;
-          if (reqId && encId && attackerId && targetId && requesterUserId) {
-            useCombatAttackApprovalStore.getState().addPendingRequest({
-              requestId: reqId,
-              campaignId: data.activeCampaignId,
-              encounterId: encId,
-              requesterUserId,
-              attackerId,
-              attackerName:
-                typeof meta.attackerName === "string" ? meta.attackerName : "Pemain",
-              targetId,
-              targetName:
-                typeof meta.targetName === "string" ? meta.targetName : "Target",
-              weaponName:
-                typeof meta.weaponName === "string" ? meta.weaponName : "Serangan",
-              inventoryItemId:
-                typeof meta.inventoryItemId === "string"
-                  ? meta.inventoryItemId
-                  : null,
-              createdAt:
-                typeof meta.createdAt === "string"
-                  ? meta.createdAt
-                  : new Date().toISOString(),
-            });
-          }
-        }
+        // Centralized inside global 👑 Aksi DM (`dm-action-hub.tsx`) — no stacked banner on /combat!
         return;
       }
 
@@ -897,7 +862,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     useState<DmSkillCheckTarget | null>(null);
   const [rewardsDialogOpen, setRewardsDialogOpen] = useState(false);
 
-  // DM Attack Approval Toggle (Default ON) & Pending Requests
+  // DM Attack Approval Toggle (Default ON; incoming requests are centralized in 👑 Aksi DM)
   const requireDmApproval = useCombatAttackApprovalStore((s) =>
     data.activeCampaignId
       ? (s.requireDmApprovalByCampaign[data.activeCampaignId] ?? true)
@@ -905,24 +870,6 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   );
   const setRequireDmApproval = useCombatAttackApprovalStore(
     (s) => s.setRequireDmApproval,
-  );
-  const allPendingAttackRequests = useCombatAttackApprovalStore(
-    (s) => s.pendingRequests,
-  );
-  const removePendingAttackRequest = useCombatAttackApprovalStore(
-    (s) => s.removePendingRequest,
-  );
-  const activeAttackRequests = useMemo(
-    () =>
-      activeEncounter
-        ? allPendingAttackRequests.filter(
-            (r) => r.encounterId === activeEncounter.id,
-          )
-        : [],
-    [allPendingAttackRequests, activeEncounter],
-  );
-  const [resolvingAttackReqId, setResolvingAttackReqId] = useState<string | null>(
-    null,
   );
 
   const allMonstersDefeated = useMemo(() => {
@@ -2269,43 +2216,6 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     partyCharMap,
   ]);
 
-  async function handleRespondAttackRequest(
-    req: PendingAttackApproval,
-    decision: "approve" | "reject",
-    rollMode: RollMode = "normal",
-  ) {
-    if (!data.activeCampaignId) return;
-    setResolvingAttackReqId(req.requestId);
-    try {
-      const res = await respondPlayerAttackApprovalAction({
-        campaignId: data.activeCampaignId,
-        encounterId: req.encounterId,
-        requestId: req.requestId,
-        decision,
-        rollMode,
-        requesterUserId: req.requesterUserId,
-        attackerId: req.attackerId,
-        attackerName: req.attackerName,
-        targetId: req.targetId,
-        targetName: req.targetName,
-        weaponName: req.weaponName,
-        inventoryItemId: req.inventoryItemId,
-      });
-      if (!res.ok) {
-        toast.error(res.error ?? "Gagal memproses izin serang.");
-        return;
-      }
-      removePendingAttackRequest(req.requestId);
-      toast.success(
-        decision === "approve"
-          ? `✅ Izin serang ${req.attackerName} (${rollMode}) diberikan!`
-          : `❌ Ajuan serang ${req.attackerName} ditolak.`,
-      );
-    } finally {
-      setResolvingAttackReqId(null);
-    }
-  }
-
   const activeEncounterLogs = useMemo(() => {
     if (!activeEncounter) return [];
     return data.combatLogs.filter(
@@ -3000,97 +2910,6 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                         • {entry.summary}
                       </p>
                     ))}
-                  </div>
-                </div>
-              )}
-
-              {/* DM Live Player Attack Approval Queue (1-Click Normal / Adv / Dis / Reject) */}
-              {data.isDm && activeAttackRequests.length > 0 && (
-                <div className="rounded-md border-2 border-gold/70 bg-gradient-to-r from-[#2e200e] via-obsidian to-[#231216] p-3 space-y-2 shadow-lg">
-                  <p className="text-xs font-bold uppercase tracking-wider text-gold-bright flex items-center gap-1.5">
-                    <Swords className="size-4 text-crimson-soft animate-pulse" />
-                    Permintaan Izin Serang Pemain ({activeAttackRequests.length})
-                  </p>
-                  <div className="space-y-2">
-                    {activeAttackRequests.map((req) => {
-                      const busy = resolvingAttackReqId === req.requestId;
-                      return (
-                        <div
-                          key={req.requestId}
-                          className="flex flex-col gap-2 rounded border border-gold/40 bg-abyss/90 px-3 py-2 sm:flex-row sm:items-center sm:justify-between text-xs"
-                        >
-                          <p className="text-parchment">
-                            <strong className="text-gold-bright">
-                              {req.attackerName}
-                            </strong>{" "}
-                            ingin serang{" "}
-                            <strong className="text-crimson-soft">
-                              {req.targetName}
-                            </strong>{" "}
-                            pakai <strong>{req.weaponName}</strong>
-                          </p>
-                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                            <Button
-                              type="button"
-                              size="xs"
-                              disabled={busy}
-                              onClick={() =>
-                                void handleRespondAttackRequest(
-                                  req,
-                                  "approve",
-                                  "normal",
-                                )
-                              }
-                              className="bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90"
-                            >
-                              ✅ Izinkan (Normal)
-                            </Button>
-                            <Button
-                              type="button"
-                              size="xs"
-                              disabled={busy}
-                              onClick={() =>
-                                void handleRespondAttackRequest(
-                                  req,
-                                  "approve",
-                                  "advantage",
-                                )
-                              }
-                              className="bg-gold text-abyss font-bold hover:bg-gold-bright"
-                            >
-                              ✅ Adv
-                            </Button>
-                            <Button
-                              type="button"
-                              size="xs"
-                              disabled={busy}
-                              onClick={() =>
-                                void handleRespondAttackRequest(
-                                  req,
-                                  "approve",
-                                  "disadvantage",
-                                )
-                              }
-                              className="bg-amber-600 text-parchment font-bold hover:bg-amber-500"
-                            >
-                              ✅ Dis
-                            </Button>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="outline"
-                              disabled={busy}
-                              onClick={() =>
-                                void handleRespondAttackRequest(req, "reject")
-                              }
-                              className="border-crimson-rpg/60 bg-crimson-rpg/15 text-crimson-soft hover:bg-crimson-rpg/30"
-                            >
-                              ❌ Tolak
-                            </Button>
-                          </div>
-                        </div>
-                      );
-                    })}
                   </div>
                 </div>
               )}

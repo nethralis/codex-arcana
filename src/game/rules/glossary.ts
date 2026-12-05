@@ -117,6 +117,36 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
       en: "1 sq (1 square) = 10 ft (e.g. 30 ft = 3 sq, 35 ft = 4 sq, Dash = 6 sq).",
     },
   },
+  fase_formasi: {
+    key: "fase_formasi",
+    title: {
+      id: "Fase Formasi (Marching Order)",
+      en: "Formation Phase (Marching Order)",
+    },
+    summary: {
+      id: "Digunakan saat kondisi non-ambush atau sebelum masuk ruangan/dungeon agar party dapat mengatur posisi awal (Marching Order) dan persiapan sebelum Roll Initiative.",
+      en: "Used in non-ambush situations or before entering a room/dungeon so the party can arrange starting positions (Marching Order) and prepare before rolling Initiative.",
+    },
+    rule: {
+      id: "Selama Fase Formasi terbuka, pemain bebas menggeser tokennya sendiri di Battle Map tanpa batas gerak dan tanpa menunggu giliran.",
+      en: "While Formation Phase is open, players can freely drag their own tokens on the Battle Map without movement limits or turn order.",
+    },
+  },
+  formation_phase: {
+    key: "formation_phase",
+    title: {
+      id: "Fase Formasi (Marching Order)",
+      en: "Formation Phase (Marching Order)",
+    },
+    summary: {
+      id: "Digunakan saat kondisi non-ambush atau sebelum masuk ruangan/dungeon agar party dapat mengatur posisi awal (Marching Order) dan persiapan sebelum Roll Initiative.",
+      en: "Used in non-ambush situations or before entering a room/dungeon so the party can arrange starting positions (Marching Order) and prepare before rolling Initiative.",
+    },
+    rule: {
+      id: "Selama Fase Formasi terbuka, pemain bebas menggeser tokennya sendiri di Battle Map tanpa batas gerak dan tanpa menunggu giliran.",
+      en: "While Formation Phase is open, players can freely drag their own tokens on the Battle Map without movement limits or turn order.",
+    },
+  },
   proficiency: {
     key: "proficiency",
     title: { id: "PB (Proficiency Bonus)", en: "Proficiency Bonus (PB)" },

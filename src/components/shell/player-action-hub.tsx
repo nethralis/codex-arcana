@@ -198,38 +198,65 @@ export function PlayerActionHub({
   const openDiceDrawer = useUiStore((s) => s.openDiceDrawer);
   const landscapeContainer = useLandscapePortalStore((s) => s.container);
 
-  // Bright "⚔️ GILIRAN KAMU!" Banner + Phone Vibration (navigator.vibrate([120, 60, 120]))
-  const [myTurnBanner, setMyTurnBanner] = useState<{
-    characterName: string;
-    encounterName: string | null;
+  // Unified Center Banner for High-Priority Combat Events (Anti-Double: no duplicate Sonner toast!)
+  const [centerBanner, setCenterBanner] = useState<{
+    title: string;
+    subtitle: string;
+    tone: "turn" | "combat_start" | "formation";
   } | null>(null);
-  const myTurnBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const centerBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const triggerMyTurnAlert = useCallback(
-    (charName: string, encName: string | null) => {
-      try {
-        if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-          navigator.vibrate([120, 60, 120]);
+  const showCenterBanner = useCallback(
+    (
+      banner: {
+        title: string;
+        subtitle: string;
+        tone: "turn" | "combat_start" | "formation";
+      },
+      vibrate = false,
+    ) => {
+      if (vibrate) {
+        try {
+          if (
+            typeof navigator !== "undefined" &&
+            typeof navigator.vibrate === "function"
+          ) {
+            navigator.vibrate([120, 60, 120]);
+          }
+        } catch {
+          // Ignore on unsupported browsers (iOS Safari)
         }
-      } catch {
-        // Ignore on unsupported browsers (iOS Safari)
       }
-      setMyTurnBanner({ characterName: charName, encounterName: encName });
-      if (myTurnBannerTimerRef.current) {
-        clearTimeout(myTurnBannerTimerRef.current);
+      setCenterBanner(banner);
+      if (centerBannerTimerRef.current) {
+        clearTimeout(centerBannerTimerRef.current);
       }
-      myTurnBannerTimerRef.current = setTimeout(() => {
-        setMyTurnBanner(null);
-        myTurnBannerTimerRef.current = null;
+      centerBannerTimerRef.current = setTimeout(() => {
+        setCenterBanner(null);
+        centerBannerTimerRef.current = null;
       }, 4500);
     },
     [],
   );
 
+  const triggerMyTurnAlert = useCallback(
+    (charName: string, encName: string | null) => {
+      showCenterBanner(
+        {
+          title: "⚔️ GILIRAN KAMU!",
+          subtitle: encName ? `${charName} · ${encName}` : charName,
+          tone: "turn",
+        },
+        true,
+      );
+    },
+    [showCenterBanner],
+  );
+
   useEffect(() => {
     return () => {
-      if (myTurnBannerTimerRef.current) {
-        clearTimeout(myTurnBannerTimerRef.current);
+      if (centerBannerTimerRef.current) {
+        clearTimeout(centerBannerTimerRef.current);
       }
     };
   }, []);
@@ -491,10 +518,12 @@ export function PlayerActionHub({
           typeof meta.activeTurnName === "string" ? meta.activeTurnName : null;
 
         if (phase === "prep") {
-          toast.info(
-            `🛡️ Fase Persiapan — Atur Formasi! (${encName}) Geser tokenmu di Battle Map sebelum ronde 1 dimulai.`,
-            { id: "combat-phase-live", duration: 5000 },
-          );
+          // Center banner ONLY — no duplicate Sonner toast!
+          showCenterBanner({
+            title: "🛡️ FASE FORMASI!",
+            subtitle: `${encName} — Geser tokenmu untuk atur posisi awal`,
+            tone: "formation",
+          });
           setLiveState((prev) => ({
             campaignId,
             shopOpen: prev?.shopOpen ?? initialShopOpen,
@@ -514,13 +543,9 @@ export function PlayerActionHub({
         } else if (phase === "initiative") {
           toast.info(
             `🎲 Roll Initiative Party! Lempar 1d20 + DEX untuk menentukan urutan giliran di ${encName}.`,
-            { id: "combat-phase-live", duration: 5000 },
+            { id: "combat-phase-live", duration: 4500 },
           );
         } else if (phase === "active") {
-          toast.success(
-            `⚔️ PERTARUNGAN DIMULAI! (${encName}) Token hanya bisa digeser saat giliran aktifmu.`,
-            { id: "combat-phase-live", duration: 5000 },
-          );
           setLiveState((prev) => ({
             campaignId,
             shopOpen: prev?.shopOpen ?? initialShopOpen,
@@ -541,8 +566,17 @@ export function PlayerActionHub({
             activePlayerCharacter: prev?.activePlayerCharacter ?? initialCharacter,
           }));
           const myChar = effectiveCharacter;
+          // Center banner ONLY (no duplicate Sonner toast!)
           if (myChar && nextTurnCharId && nextTurnCharId === myChar.id) {
-            triggerMyTurnAlert(myChar.name, encName);
+            triggerMyTurnAlert(myChar.name, `Pertarungan Dimulai · ${encName}`);
+          } else {
+            showCenterBanner({
+              title: "⚔️ PERTARUNGAN DIMULAI!",
+              subtitle: nextTurnName
+                ? `${encName} · Giliran pertama: ${nextTurnName}`
+                : encName,
+              tone: "combat_start",
+            });
           }
         }
         void fetchLive({ force: true });
@@ -1193,40 +1227,55 @@ export function PlayerActionHub({
       )}
 
       {/* 4. UNIFIED ANTI-COLLISION VERTICAL STACK FOR PLAYER (Top -> Bottom: Soft Refresh -> Avatar -> Aksi) */}
-      {/* Bright "⚔️ GILIRAN KAMU!" Notification Banner (Landscape-Portal Safe + Haptic Vibration) */}
-      {myTurnBanner &&
+      {/* Unified High-Priority Center Banner (⚔️ GILIRAN KAMU! / ⚔️ PERTARUNGAN DIMULAI! / 🛡️ FASE FORMASI! — No Duplicate Toast) */}
+      {centerBanner &&
         (() => {
-          const turnBannerEl = (
+          const bannerEl = (
             <div
               role="alert"
               aria-live="assertive"
               className={cn(
-                "pointer-events-auto flex items-center justify-between gap-3 rounded-xl border-2 border-gold-bright bg-gradient-to-r from-[#3a2809] via-[#1c2a1a] to-[#2c1a0e] px-4 py-2.5 text-parchment shadow-[0_14px_45px_rgba(217,178,95,0.55)] backdrop-blur-md animate-in fade-in slide-in-from-top-3 duration-300",
+                "pointer-events-auto flex items-center justify-between gap-3 rounded-xl border-2 px-4 py-2.5 text-parchment backdrop-blur-md animate-in fade-in slide-in-from-top-3 duration-300",
+                centerBanner.tone === "formation"
+                  ? "border-amber-400/90 bg-gradient-to-r from-[#2e200b] via-obsidian to-[#181e2c] shadow-[0_14px_45px_rgba(245,158,11,0.35)]"
+                  : centerBanner.tone === "combat_start"
+                    ? "border-crimson-soft bg-gradient-to-r from-[#3a1218] via-obsidian to-[#2b1a0c] shadow-[0_14px_45px_rgba(220,38,38,0.45)]"
+                    : "border-gold-bright bg-gradient-to-r from-[#3a2809] via-[#1c2a1a] to-[#2c1a0e] shadow-[0_14px_45px_rgba(217,178,95,0.55)]",
                 landscapeContainer
                   ? "absolute top-12 left-1/2 -translate-x-1/2 z-[82] max-w-[82%] px-3 py-1.5"
                   : "fixed top-[calc(4rem+env(safe-area-inset-top,0px))] left-1/2 -translate-x-1/2 z-[60] w-[min(92vw,26rem)]",
               )}
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-full border border-gold-bright bg-gold text-abyss shadow">
-                  <Swords className="size-4" />
+                <span
+                  className={cn(
+                    "flex size-8 shrink-0 items-center justify-center rounded-full border shadow",
+                    centerBanner.tone === "formation"
+                      ? "border-amber-300 bg-amber-400 text-abyss"
+                      : centerBanner.tone === "combat_start"
+                        ? "border-crimson-soft bg-crimson-rpg text-parchment"
+                        : "border-gold-bright bg-gold text-abyss",
+                  )}
+                >
+                  {centerBanner.tone === "formation" ? (
+                    <Shield className="size-4" />
+                  ) : (
+                    <Swords className="size-4" />
+                  )}
                 </span>
                 <div className="min-w-0">
                   <p className="font-display text-sm font-black tracking-wider text-gold-bright">
-                    ⚔️ GILIRAN KAMU!
+                    {centerBanner.title}
                   </p>
                   <p className="truncate text-[11px] text-parchment/90">
-                    {myTurnBanner.characterName}
-                    {myTurnBanner.encounterName
-                      ? ` · ${myTurnBanner.encounterName}`
-                      : ""}
+                    {centerBanner.subtitle}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setMyTurnBanner(null)}
-                aria-label="Tutup banner giliran"
+                onClick={() => setCenterBanner(null)}
+                aria-label="Tutup banner"
                 className="rounded p-1 text-gold-bright/80 hover:bg-gold/15 hover:text-gold-bright shrink-0"
               >
                 <X className="size-4" />
@@ -1234,8 +1283,8 @@ export function PlayerActionHub({
             </div>
           );
           return landscapeContainer
-            ? createPortal(turnBannerEl, landscapeContainer)
-            : turnBannerEl;
+            ? createPortal(bannerEl, landscapeContainer)
+            : bannerEl;
         })()}
 
       <div className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">

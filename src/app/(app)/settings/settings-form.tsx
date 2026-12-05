@@ -33,7 +33,12 @@ export function SettingsForm({
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const { tooltipsEnabled, setTooltipsEnabled } = useTooltipPreferences();
+  const {
+    tooltipsEnabled,
+    setTooltipsEnabled,
+    glossaryEnabled,
+    setGlossaryEnabled,
+  } = useTooltipPreferences();
 
   const form = useForm<ProfileUpdateInput>({
     resolver: zodResolver(profileUpdateSchema),
@@ -204,6 +209,55 @@ export function SettingsForm({
                   checked
                     ? "Panduan Hover & Tekan-Tahan diaktifkan di seluruh aplikasi."
                     : "Mode Pro aktif — seluruh tooltip hover global dimatikan.",
+                );
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Dedicated GlossaryTerm Underline & Tooltip Toggle (DM & Players) */}
+        <div className="flex flex-col gap-3 border-t border-border/70 pt-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <BookOpen className="size-4 text-gold" />
+              <h3 className="font-display text-sm font-semibold text-parchment">
+                Garis Bawah &amp; Kamus Istilah D&amp;D (Glossary)
+              </h3>
+              <Badge
+                variant="outline"
+                className={
+                  glossaryEnabled
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[10px]"
+                    : "border-border bg-abyss text-ink-muted text-[10px]"
+                }
+              >
+                {glossaryEnabled ? "Aktif" : "Nonaktif"}
+              </Badge>
+            </div>
+            <p className="text-xs text-ink-secondary leading-relaxed max-w-2xl">
+              Tampilkan garis bawah titik-titik &amp; penjelasan otomatis untuk istilah D&amp;D seperti{" "}
+              <span className="text-parchment font-medium">AC, Fase Formasi, Advantage, Death Saves, sq</span>{" "}
+              untuk DM maupun Pemain. Jika dimatikan, teks tampil bersih tanpa garis bawah dan tanpa pop-up.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0 rounded-md border border-border bg-abyss/80 px-3 py-2">
+            <BookOpen className="size-3.5 text-gold" />
+            <Label
+              htmlFor="toggle-glossary-terms"
+              className="text-xs font-medium text-parchment cursor-pointer"
+            >
+              Garis Bawah Istilah D&amp;D
+            </Label>
+            <Switch
+              id="toggle-glossary-terms"
+              checked={glossaryEnabled}
+              onCheckedChange={(checked) => {
+                setGlossaryEnabled(checked);
+                toast.success(
+                  checked
+                    ? "Garis bawah & kamus istilah D&D diaktifkan."
+                    : "Garis bawah & kamus istilah D&D dinonaktifkan.",
                 );
               }}
             />

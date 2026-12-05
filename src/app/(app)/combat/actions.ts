@@ -218,6 +218,7 @@ const createEncounterSchema = z.object({
   campaignId: z.uuid(),
   name: z.string().trim().min(2, "Enter an encounter name").max(140),
   description: z.string().trim().max(4000).optional(),
+  useFormationPhase: z.boolean().optional().default(true),
   characterIds: z.array(z.uuid()).max(20),
   monsters: z
     .array(
@@ -229,7 +230,7 @@ const createEncounterSchema = z.object({
     .max(30),
 });
 
-export type CreateEncounterInput = z.infer<typeof createEncounterSchema>;
+export type CreateEncounterInput = z.input<typeof createEncounterSchema>;
 
 export async function createEncounterAction(
   input: CreateEncounterInput,
@@ -248,6 +249,8 @@ export async function createEncounterAction(
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "You must be signed in." };
 
+  const initialStatus: EncounterStatusEnum = d.useFormationPhase ? "prep" : "active";
+
   const { data: encounter, error: encErr } = await supabase
     .from("encounters")
     .insert({
@@ -255,7 +258,8 @@ export async function createEncounterAction(
       created_by: user.id,
       name: d.name,
       description: d.description || null,
-      status: "prep",
+      status: initialStatus,
+      is_visible_to_players: !d.useFormationPhase,
       round_number: 1,
       active_turn_index: 0,
     })
@@ -273,14 +277,15 @@ export async function createEncounterAction(
     [];
 
   if (d.characterIds.length > 0) {
+    const admin = createAdminSupabaseClient();
     const [charsRes, abilsRes] = await Promise.all([
-      supabase
+      admin
         .from("characters")
         .select(
-          "id, name, armor_class, hit_points_max, hit_points_current, hit_points_temp, speed",
+          "id, name, armor_class, hit_points_max, hit_points_current, hit_points_temp, speed, portrait_path",
         )
         .in("id", d.characterIds),
-      supabase
+      admin
         .from("character_abilities")
         .select("character_id, dex")
         .in("character_id", d.characterIds),
@@ -303,6 +308,7 @@ export async function createEncounterAction(
         hp_current: Math.max(0, c.hit_points_current),
         hp_temp: c.hit_points_temp,
         movement_max: c.speed,
+        token_image: c.portrait_path ?? null,
       });
     }
   }
@@ -1233,7 +1239,7 @@ export async function updateEncounterStatusAction(
     .select("id, campaign_id, name")
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
-  if (updatedEnc?.campaign_id && (status === "prep" || status === "active")) {
+  if (updatedEnc?.campaign_id) {
     let firstTurnCharId: string | null = null;
     let firstTurnCombId: string | null = null;
     let firstTurnName: string | null = null;
@@ -1261,6 +1267,8 @@ export async function updateEncounterStatusAction(
         phase: status,
         encounterId: updatedEnc.id,
         encounterName: updatedEnc.name,
+        roundNumber: status === "active" ? 1 : undefined,
+        activeTurnIndex: status === "active" ? 0 : undefined,
         activeTurnCombatantId: firstTurnCombId,
         activeTurnCharacterId: firstTurnCharId,
         activeTurnName: firstTurnName,

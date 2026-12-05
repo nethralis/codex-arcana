@@ -268,6 +268,63 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         return;
       }
 
+      // Live 0ms Encounter Phase / Status Sync (prep -> active -> completed) so BattleMapPanel never gets stuck!
+      if (
+        eventType === "combat" &&
+        (source === "phase_changed" || source === "status_changed") &&
+        meta
+      ) {
+        const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
+        const phase =
+          meta.phase === "prep" ||
+          meta.phase === "active" ||
+          meta.phase === "completed"
+            ? meta.phase
+            : null;
+        if (encId && phase) {
+          setLiveEncounterPatches((prev) => ({
+            ...prev,
+            [encId]: {
+              ...prev[encId],
+              status: phase,
+              ...(phase === "active"
+                ? {
+                    round_number:
+                      typeof meta.roundNumber === "number" ? meta.roundNumber : 1,
+                    active_turn_index:
+                      typeof meta.activeTurnIndex === "number"
+                        ? meta.activeTurnIndex
+                        : 0,
+                    ...(typeof meta.activeTurnCombatantId === "string"
+                      ? { activeTurnCombatantId: meta.activeTurnCombatantId }
+                      : {}),
+                  }
+                : {}),
+            },
+          }));
+          // Reset movement & actions optimistically when Combat starts Round 1
+          if (phase === "active") {
+            const targetEnc = data.encounters.find((e) => e.id === encId);
+            if (targetEnc) {
+              setLiveCombatantPatches((prev) => {
+                const next = { ...prev };
+                for (const c of targetEnc.combatants) {
+                  next[c.id] = {
+                    ...next[c.id],
+                    movement_used: 0,
+                    action_used: false,
+                    bonus_action_used: false,
+                    reaction_used: false,
+                  };
+                }
+                return next;
+              });
+            }
+          }
+          return;
+        }
+      }
+
       if (eventType === "combat" && source === "spell_save_cast" && meta) {
         if (typeof meta.summary === "string") {
           toast.info(meta.summary, { id: "combat-spell-save", duration: 5000 });
@@ -966,6 +1023,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const [builderOpen, setBuilderOpen] = useState(false);
   const [encName, setEncName] = useState("");
   const [encDesc, setEncDesc] = useState("");
+  const [useFormationPhase, setUseFormationPhase] = useState(true);
   const [pickedCharIds, setPickedCharIds] = useState<string[]>(() =>
     data.partyCharacters.map((c) => c.id),
   );
@@ -1384,6 +1442,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         campaignId: data.activeCampaignId!,
         name: encName,
         description: encDesc,
+        useFormationPhase,
         characterIds: pickedCharIds,
         monsters,
       });
@@ -1391,10 +1450,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         toast.error(res.error ?? "Gagal membuat encounter");
         return;
       }
-      toast.success(`Encounter "${encName}" dibuat beserta hasil Initiative`);
+      toast.success(
+        useFormationPhase
+          ? `Encounter "${encName}" dibuat dalam Fase Formasi`
+          : `Encounter "${encName}" langsung dimulai di Ronde 1!`,
+      );
       setSelectedEncId(res.data.id);
       setEncName("");
       setEncDesc("");
+      setUseFormationPhase(true);
       setMonsterQuantities({});
       setBuilderOpen(false);
       scheduleGlobalRouterRefresh(() => router.refresh());
@@ -4091,6 +4155,29 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 className="bg-surface border-border"
               />
             </div>
+
+            {/* Option: Use Formation Phase (Prep) vs Direct Active Combat (Ambush) */}
+            <label className="flex items-start gap-2.5 rounded-md border border-gold/30 bg-abyss/80 px-3 py-2.5 cursor-pointer hover:border-gold/55 transition-colors">
+              <input
+                type="checkbox"
+                checked={useFormationPhase}
+                onChange={(e) => setUseFormationPhase(e.target.checked)}
+                className="mt-0.5 size-4 accent-gold shrink-0"
+              />
+              <span className="min-w-0 space-y-0.5 text-xs">
+                <span className="block font-semibold text-parchment">
+                  🛡️ Gunakan{" "}
+                  <GlossaryTerm term="fase_formasi" className="text-gold-bright">
+                    Fase Formasi
+                  </GlossaryTerm>
+                </span>
+                <span className="block text-[11px] leading-snug text-ink-secondary">
+                  {useFormationPhase
+                    ? "Encounter dimulai di Fase Formasi agar party dapat mengatur posisi awal (Marching Order) sebelum DM menekan Mulai Pertarungan."
+                    : "Situasi Ambush / langsung tempur: encounter langsung dimulai di Ronde 1 (Aktif) tanpa Fase Formasi."}
+                </span>
+              </span>
+            </label>
 
             {/* Party PC Selection */}
             {data.partyCharacters.length > 0 && (

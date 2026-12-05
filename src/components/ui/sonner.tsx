@@ -22,7 +22,7 @@ const Toaster = ({ toastOptions, style, className, ...props }: ToasterProps) => 
     return createPortal(
       <div
         data-landscape-toaster-wrapper="true"
-        className="pointer-events-none absolute top-2 right-2 z-[75] h-auto w-[min(300px,46%)] max-w-[300px] bg-transparent"
+        className="pointer-events-none absolute top-2 right-2 z-[75] h-auto w-[min(275px,44%)] max-w-[275px] bg-transparent"
       >
         <Sonner
           theme="dark"
@@ -30,7 +30,7 @@ const Toaster = ({ toastOptions, style, className, ...props }: ToasterProps) => 
           position="top-right"
           offset={0}
           mobileOffset={0}
-          className={`toaster group pointer-events-none !static !inset-auto !m-0 !p-0 !h-auto !w-full !max-w-[300px] !bg-transparent !transform-none !z-auto ${className ?? ""}`}
+          className={`toaster group pointer-events-none !static !inset-auto !m-0 !p-0 !h-auto !w-full !max-w-[275px] !bg-transparent !transform-none !z-auto ${className ?? ""}`}
           icons={{
             success: <CircleCheckIcon className="size-3.5 shrink-0 text-emerald-soft" />,
             info: <InfoIcon className="size-3.5 shrink-0 text-gold" />,

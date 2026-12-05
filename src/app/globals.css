@@ -286,14 +286,24 @@
   left: auto !important;
   right: 0 !important;
   width: 100% !important;
-  max-width: 300px !important;
+  max-width: 275px !important;
   height: auto !important;
+  padding-right: 46px !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+  word-break: break-word !important;
   pointer-events: auto !important;
 }
 
 /* Sonner Toast Close Button: Move inside right side of toast with larger tap target */
 [data-sonner-toast] {
-  padding-right: 44px !important;
+  padding-right: 46px !important;
+  box-sizing: border-box !important;
+}
+
+[data-sonner-toast] [data-content] {
+  min-width: 0 !important;
+  overflow-wrap: anywhere !important;
 }
 
 [data-sonner-toast] [data-close-button] {

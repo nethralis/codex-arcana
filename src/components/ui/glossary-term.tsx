@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { getGlossaryEntry, type GlossaryBi } from "@/game/rules/glossary";
 import { useI18n } from "@/lib/i18n/use-i18n";
+import { useTooltipPreferences } from "@/components/ui/tooltip-preferences-provider";
 import {
   Popover,
   PopoverContent,
@@ -46,6 +47,7 @@ export function GlossaryTerm({
   align = "center",
 }: GlossaryTermProps) {
   const { locale } = useI18n();
+  const { glossaryEnabled } = useTooltipPreferences();
   const [open, setOpen] = useState(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -57,8 +59,8 @@ export function GlossaryTerm({
   const resolvedRule =
     pickBi(rule, locale) || (entry?.rule ? entry.rule[locale] : "");
 
-  if (!resolvedDesc) {
-    return <span className={className}>{children}</span>;
+  if (!glossaryEnabled || !resolvedDesc) {
+    return <span className={cn(className, "no-underline")}>{children}</span>;
   }
 
   function handlePointerEnter(e: React.PointerEvent<HTMLElement>) {

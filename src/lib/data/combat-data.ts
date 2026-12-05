@@ -192,13 +192,18 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
     };
   }
 
-  const [encRes, partyCharsRes, logsRes] = await Promise.all([
+  const admin = createAdminSupabaseClient();
+  const [encRes, membersRes, campCharsRes, logsRes] = await Promise.all([
     supabase
       .from("encounters")
       .select("*")
       .eq("campaign_id", activeCamp.id)
       .order("updated_at", { ascending: false }),
-    supabase
+    admin
+      .from("campaign_members")
+      .select("user_id, character_id")
+      .eq("campaign_id", activeCamp.id),
+    admin
       .from("characters")
       .select(
         "id, owner_id, name, level, class_name, species_slug, class_slug, portrait_path, appearance_config, armor_class, hit_points_max, hit_points_current, speed, spell_slots",
@@ -215,7 +220,28 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
   ]);
 
   const rawEncounters = encRes.data ?? [];
-  const rawParty = partyCharsRes.data ?? [];
+  const membersList = membersRes.data ?? [];
+  const campChars = campCharsRes.data ?? [];
+  const campCharIdSet = new Set(campChars.map((c) => c.id));
+  const extraLinkedCharIds = membersList
+    .map((m) => m.character_id)
+    .filter((id): id is string => typeof id === "string" && !campCharIdSet.has(id));
+
+  const extraCharsRes =
+    extraLinkedCharIds.length > 0
+      ? await admin
+          .from("characters")
+          .select(
+            "id, owner_id, name, level, class_name, species_slug, class_slug, portrait_path, appearance_config, armor_class, hit_points_max, hit_points_current, speed, spell_slots",
+          )
+          .in("id", extraLinkedCharIds)
+      : { data: [] as typeof campChars };
+
+  const rawParty = [...campChars, ...(extraCharsRes.data ?? [])].sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+  const myLinkedCharId =
+    membersList.find((m) => m.user_id === shell.profile.id)?.character_id ?? null;
 
   const [combatantsRes, abilRes, weaponsRes, charSpellsRes, srdSpells] =
     await Promise.all([
@@ -229,7 +255,7 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
             )
         : Promise.resolve({ data: [] as EncounterCombatantRow[] }),
       rawParty.length > 0
-        ? supabase
+        ? admin
             .from("character_abilities")
             .select("character_id, str, dex")
             .in(
@@ -240,7 +266,7 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
             data: [] as { character_id: string; str: number; dex: number }[],
           }),
       rawParty.length > 0
-        ? supabase
+        ? admin
             .from("character_inventory")
             .select(
               "id, character_id, name, category, quantity, equipped, damage_dice, damage_type, weapon_finesse, weapon_ranged, magic_bonus",
@@ -265,7 +291,7 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
             }[],
           }),
       rawParty.length > 0
-        ? supabase
+        ? admin
             .from("character_spells")
             .select("id, character_id, spell_id")
             .in(
@@ -441,9 +467,14 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
     activeCampaignRulesetId: activeCamp.ruleset_id,
     activeCampaignWorldMapPath: activeCamp.world_map_path ?? null,
     isDm: activeCamp.myRole === "dm",
-    ownedCharacterIds: partyCharacters
-      .filter((c) => c.owner_id === shell.profile.id)
-      .map((c) => c.id),
+    ownedCharacterIds: Array.from(
+      new Set([
+        ...partyCharacters
+          .filter((c) => c.owner_id === shell.profile.id)
+          .map((c) => c.id),
+        ...(myLinkedCharId ? [myLinkedCharId] : []),
+      ]),
+    ),
     partyCharacters,
     monsters: monsters ?? [],
     encounters,

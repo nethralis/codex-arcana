@@ -668,16 +668,16 @@ export function BattleMapPanel({
 
     const perm = getTokenMovePermission(comb);
     if (!perm.allowed) {
-      if (
-        !isDm &&
-        comb.character_id !== null &&
-        ownedCharSet.has(comb.character_id) &&
-        encounter.status === "active"
-      ) {
-        notifyMap(
-          `⏳ ${perm.reason ?? "Tunggu giliranmu untuk menggeser token."}`,
-          "info",
-        );
+      // Never return silently when a player attempts to drag a locked token — show clear feedback!
+      if (!isDm) {
+        const isMyToken =
+          comb.character_id !== null && ownedCharSet.has(comb.character_id);
+        if (isMyToken || comb.kind === "pc") {
+          notifyMap(
+            `⏳ ${perm.reason ?? "Token tidak dapat digeser saat ini."}`,
+            "info",
+          );
+        }
       }
       window.setTimeout(() => {
         suppressStageClickRef.current = false;
@@ -833,6 +833,8 @@ export function BattleMapPanel({
   }
 
   function handleViewportPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    // Never let parent viewport pan/zoom steal an active token drag
+    if (dragRef.current) return;
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     // 2-Finger Pinch-to-Zoom (100% client-side, 0% server requests)
@@ -1143,7 +1145,14 @@ export function BattleMapPanel({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/45 bg-gradient-to-r from-[#2c210e] via-obsidian to-[#141a24] px-3 py-2 text-xs">
           <div className="min-w-0 space-y-0.5">
             <p className="font-display font-bold text-amber-300 flex items-center gap-1.5">
-              🛡️ Fase Atur Formasi (Grid 16×9 · Snap-to-Grid Aktif)
+              🛡️{" "}
+              <GlossaryTerm term="fase_formasi" className="text-amber-200">
+                Fase Formasi
+              </GlossaryTerm>{" "}
+              —{" "}
+              {isDm
+                ? "Atur Posisi Awal (Grid 16×9)"
+                : "Geser tokenmu untuk atur posisi"}
             </p>
             <p className="text-[11px] text-ink-secondary">
               {isDm
@@ -2220,9 +2229,13 @@ export function BattleMapPanel({
                   </>
                 ) : (
                   <span className="text-[11px] font-medium text-amber-200 whitespace-nowrap">
-                    {encounter.status === "prep"
-                      ? "🛡️ Formasi (16×9)"
-                      : "Pertarungan Selesai"}
+                    {encounter.status === "prep" ? (
+                      <GlossaryTerm term="fase_formasi" className="text-amber-200">
+                        🛡️ Fase Formasi
+                      </GlossaryTerm>
+                    ) : (
+                      "Pertarungan Selesai"
+                    )}
                   </span>
                 )}
               </div>
@@ -2437,6 +2450,46 @@ export function BattleMapPanel({
                           })}
                       </>
                     )
+                  ) : encounter.status === "prep" ? (
+                    isDm ? (
+                      <div className="flex items-center gap-1.5 px-1">
+                        {onToggleVisibility && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={isPending}
+                            onClick={() =>
+                              onToggleVisibility(!encounter.is_visible_to_players)
+                            }
+                            className="h-7 border-gold/50 bg-abyss px-2 text-[10.5px] font-semibold text-gold-bright whitespace-nowrap"
+                          >
+                            {encounter.is_visible_to_players
+                              ? "🔒 Sembunyikan"
+                              : "👁️ Buka Formasi"}
+                          </Button>
+                        )}
+                        {onStartCombat && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            disabled={isPending}
+                            onClick={onStartCombat}
+                            className="h-7 bg-emerald-rpg px-2.5 text-[10.5px] font-bold text-parchment hover:bg-emerald-rpg/90 whitespace-nowrap"
+                          >
+                            ⚔️ Mulai Pertarungan
+                          </Button>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="px-2.5 py-1 text-[10.5px] font-semibold text-amber-200 whitespace-nowrap">
+                        🛡️ Fase Formasi — Geser tokenmu untuk atur posisi
+                      </span>
+                    )
+                  ) : encounter.status === "completed" ? (
+                    <span className="px-2 py-1 text-[10.5px] text-ink-secondary whitespace-nowrap">
+                      🏁 Pertarungan Selesai
+                    </span>
                   ) : (
                     <span className="px-2 py-1 text-[10.5px] text-ink-secondary whitespace-nowrap">
                       ⏳ Tunggu giliranmu…

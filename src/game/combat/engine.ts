@@ -105,25 +105,43 @@ export function advanceCombatTurn(state: CombatTurnState): CombatTurnState {
   };
 }
 
-/** Steps back to the previous combatant's turn without dropping below Round 1. */
+/**
+ * Steps back to the previous combatant's turn (Undo turn) without dropping below Round 1,
+ * AND resets the previous combatant's action economy (action, bonus, reaction, movement)
+ * so the player can immediately act and move again!
+ */
 export function previousCombatTurn(state: CombatTurnState): CombatTurnState {
   if (state.combatants.length === 0) return state;
 
+  let nextRound = state.roundNumber;
+  let nextIndex = state.activeTurnIndex;
+
   if (state.activeTurnIndex > 0) {
-    return {
-      ...state,
-      activeTurnIndex: state.activeTurnIndex - 1,
-    };
+    nextIndex = state.activeTurnIndex - 1;
+  } else if (state.roundNumber > 1) {
+    nextRound = state.roundNumber - 1;
+    nextIndex = state.combatants.length - 1;
+  } else {
+    // Already at Round 1, index 0 — still reset their action economy cleanly
+    nextIndex = 0;
   }
 
-  if (state.roundNumber <= 1) {
-    return state;
-  }
+  const updatedCombatants = state.combatants.map((c, idx) =>
+    idx === nextIndex
+      ? {
+          ...c,
+          actionUsed: false,
+          bonusActionUsed: false,
+          reactionUsed: false,
+          movementUsed: 0,
+        }
+      : c,
+  );
 
   return {
-    ...state,
-    roundNumber: state.roundNumber - 1,
-    activeTurnIndex: state.combatants.length - 1,
+    roundNumber: nextRound,
+    activeTurnIndex: nextIndex,
+    combatants: updatedCombatants,
   };
 }
 
@@ -417,6 +435,112 @@ export interface ResolveCombatAttackInput {
   targetAc: number;
   damageDice: string;
   mode?: RollMode;
+  /** Official D&D 5e rule: melee hit against a Paralyzed/Unconscious target is an automatic Critical Hit! */
+  autoCritOnHit?: boolean;
+}
+
+export interface ConditionAttackModifiers {
+  effectiveMode: RollMode;
+  autoCritOnHit: boolean;
+  reasons: string[];
+  consumeGuidingBolt: boolean;
+}
+
+const ATTACKER_DISADVANTAGE_CONDITIONS = new Set([
+  "poisoned",
+  "blinded",
+  "frightened",
+  "restrained",
+]);
+
+const TARGET_ADVANTAGE_CONDITIONS = new Set([
+  "stunned",
+  "paralyzed",
+  "restrained",
+  "blinded",
+  "guiding bolt",
+  "guiding_bolt",
+]);
+
+const INCAPACITATING_CONDITIONS = new Set([
+  "stunned",
+  "paralyzed",
+  "incapacitated",
+  "unconscious",
+  "petrified",
+]);
+
+/**
+ * Returns the incapacitating condition label if the combatant cannot take Actions/Reactions
+ * on their turn (Stunned, Paralyzed, Incapacitated, Unconscious, Petrified).
+ */
+export function getIncapacitatingCondition(
+  conditions: readonly string[] | null | undefined,
+): string | null {
+  for (const cond of conditions ?? []) {
+    if (INCAPACITATING_CONDITIONS.has(cond.trim().toLowerCase())) {
+      return cond;
+    }
+  }
+  return null;
+}
+
+/**
+ * Computes real D&D 5e mechanical Advantage / Disadvantage / Auto-Crit from active conditions:
+ * - Attacker Poisoned / Blinded / Frightened / Restrained -> Disadvantage
+ * - Target Stunned / Paralyzed / Restrained / Blinded / Guiding Bolt -> Advantage
+ * - Target Dodging -> Disadvantage
+ * - Melee attack vs Paralyzed target -> Automatic Critical Hit on hit!
+ * - Official 5e cancellation: if BOTH Advantage and Disadvantage apply -> Normal!
+ */
+export function computeConditionAttackModifiers(input: {
+  baseMode?: RollMode;
+  attackerConditions?: readonly string[] | null;
+  targetConditions?: readonly string[] | null;
+  isMelee?: boolean;
+}): ConditionAttackModifiers {
+  let hasAdv = input.baseMode === "advantage";
+  let hasDis = input.baseMode === "disadvantage";
+  const reasons: string[] = [];
+  let autoCritOnHit = false;
+  let consumeGuidingBolt = false;
+
+  for (const raw of input.attackerConditions ?? []) {
+    const key = raw.trim().toLowerCase();
+    if (ATTACKER_DISADVANTAGE_CONDITIONS.has(key)) {
+      hasDis = true;
+      reasons.push(`Pelaku ${raw} (Disadvantage)`);
+    }
+  }
+
+  for (const raw of input.targetConditions ?? []) {
+    const key = raw.trim().toLowerCase();
+    if (TARGET_ADVANTAGE_CONDITIONS.has(key)) {
+      hasAdv = true;
+      reasons.push(`Target ${raw} (Advantage)`);
+      if (key === "guiding bolt" || key === "guiding_bolt") {
+        consumeGuidingBolt = true;
+      }
+    }
+    if (key === "dodging") {
+      hasDis = true;
+      reasons.push("Target Dodging (Disadvantage)");
+    }
+    if (key === "paralyzed" && input.isMelee) {
+      autoCritOnHit = true;
+      reasons.push("Melee vs Paralyzed (Auto Crit!)");
+    }
+  }
+
+  const effectiveMode: RollMode =
+    hasAdv && hasDis ? "normal" : hasAdv ? "advantage" : hasDis ? "disadvantage" : "normal";
+
+  return {
+    effectiveMode,
+    autoCritOnHit,
+    reasons,
+    consumeGuidingBolt,
+  };
 }
 
 export interface CombatAttackResolution {
@@ -466,7 +590,7 @@ export function resolveCombatAttack(
   } else if (naturalD20 === 1) {
     outcome = "critical_miss";
   } else if (attackTotal >= targetAc) {
-    outcome = "hit";
+    outcome = input.autoCritOnHit ? "critical_hit" : "hit";
   } else {
     outcome = "miss";
   }

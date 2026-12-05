@@ -463,7 +463,7 @@ export function StoryAssetGalleryDialog({
         </DialogHeader>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-3">
           {/* TAB 1: NPC */}
           {activeTab === "npc" && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -605,25 +605,64 @@ export function StoryAssetGalleryDialog({
                       )}
 
                       <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-border/50">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          onClick={() =>
-                            setEditingKey(isEditing ? null : npc.key)
-                          }
-                          className="border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15"
-                        >
-                          {isEditing ? (
-                            <>
-                              <Check className="size-3" /> Selesai
-                            </>
-                          ) : (
-                            <>
-                              <Pencil className="size-3" /> Edit
-                            </>
-                          )}
-                        </Button>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() =>
+                              setEditingKey(isEditing ? null : npc.key)
+                            }
+                            className="border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15"
+                          >
+                            {isEditing ? (
+                              <>
+                                <Check className="size-3" /> Selesai
+                              </>
+                            ) : (
+                              <>
+                                <Pencil className="size-3" /> Edit
+                              </>
+                            )}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => {
+                              if (
+                                !window.confirm(
+                                  `Hapus NPC "${npc.name}" dari cerita ini?`,
+                                )
+                              ) {
+                                return;
+                              }
+                              onMutateStory(
+                                (prev) => {
+                                  const vis = prev.visuals[npc.sceneId];
+                                  if (!vis) return prev;
+                                  return {
+                                    ...prev,
+                                    visuals: {
+                                      ...prev.visuals,
+                                      [npc.sceneId]: {
+                                        ...vis,
+                                        inlinePortraits:
+                                          vis.inlinePortraits.filter(
+                                            (_p, idx) => idx !== npc.portraitIdx,
+                                          ),
+                                      },
+                                    },
+                                  };
+                                },
+                                { discrete: true },
+                              );
+                            }}
+                            className="text-crimson-soft hover:bg-crimson-rpg/20 px-1.5"
+                          >
+                            <Trash2 className="size-3" /> Hapus
+                          </Button>
+                        </div>
                         <TargetedHandoutButton
                           players={players}
                           isPending={
@@ -853,9 +892,16 @@ export function StoryAssetGalleryDialog({
                           </Button>
                           <Button
                             type="button"
-                            size="icon-xs"
+                            size="xs"
                             variant="ghost"
-                            onClick={() =>
+                            onClick={() => {
+                              if (
+                                !window.confirm(
+                                  `Hapus item "${entry.name}" dari cerita ini?`,
+                                )
+                              ) {
+                                return;
+                              }
                               onMutateStory(
                                 (prev) => {
                                   const vis = prev.visuals[entry.sceneId];
@@ -874,11 +920,11 @@ export function StoryAssetGalleryDialog({
                                   };
                                 },
                                 { discrete: true },
-                              )
-                            }
-                            className="text-crimson-soft hover:bg-crimson-rpg/20"
+                              );
+                            }}
+                            className="text-crimson-soft hover:bg-crimson-rpg/20 px-1.5"
                           >
-                            <Trash2 className="size-3" />
+                            <Trash2 className="size-3" /> Hapus
                           </Button>
                         </div>
 
@@ -1159,9 +1205,16 @@ export function StoryAssetGalleryDialog({
                               </Button>
                               <Button
                                 type="button"
-                                size="icon-xs"
+                                size="xs"
                                 variant="ghost"
-                                onClick={() =>
+                                onClick={() => {
+                                  if (
+                                    !window.confirm(
+                                      `Hapus satwa/companion "${entry.name}" dari cerita ini?`,
+                                    )
+                                  ) {
+                                    return;
+                                  }
                                   onMutateStory(
                                     (prev) => {
                                       const vis = prev.visuals[entry.sceneId];
@@ -1180,11 +1233,11 @@ export function StoryAssetGalleryDialog({
                                       };
                                     },
                                     { discrete: true },
-                                  )
-                                }
-                                className="text-crimson-soft"
+                                  );
+                                }}
+                                className="text-crimson-soft hover:bg-crimson-rpg/20 px-1.5"
                               >
-                                <Trash2 className="size-3" />
+                                <Trash2 className="size-3" /> Hapus
                               </Button>
                             </div>
                             <div className="flex items-center gap-1">
@@ -1530,26 +1583,61 @@ export function StoryAssetGalleryDialog({
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between gap-1.5 border-t border-border/50 pt-2">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() =>
-                          setEditingKey(isEditing ? null : sc.key)
-                        }
-                        className="border-gold/40 bg-obsidian text-gold-bright"
-                      >
-                        {isEditing ? (
-                          <>
-                            <Check className="size-3" /> Selesai
-                          </>
-                        ) : (
-                          <>
-                            <Pencil className="size-3" /> Edit
-                          </>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border/50 pt-2">
+                      <div className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() =>
+                            setEditingKey(isEditing ? null : sc.key)
+                          }
+                          className="border-gold/40 bg-obsidian text-gold-bright"
+                        >
+                          {isEditing ? (
+                            <>
+                              <Check className="size-3" /> Selesai
+                            </>
+                          ) : (
+                            <>
+                              <Pencil className="size-3" /> Edit
+                            </>
+                          )}
+                        </Button>
+                        {story.scenes.length > 1 && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => {
+                              if (
+                                !window.confirm(
+                                  `Hapus adegan "${sc.title}" dari galeri cerita ini?`,
+                                )
+                              ) {
+                                return;
+                              }
+                              onMutateStory(
+                                (prev) => {
+                                  const nextVisuals = { ...prev.visuals };
+                                  delete nextVisuals[sc.sceneId];
+                                  return {
+                                    ...prev,
+                                    scenes: prev.scenes.filter(
+                                      (s) => s.id !== sc.sceneId,
+                                    ),
+                                    visuals: nextVisuals,
+                                  };
+                                },
+                                { discrete: true },
+                              );
+                            }}
+                            className="text-crimson-soft hover:bg-crimson-rpg/20 px-1.5"
+                          >
+                            <Trash2 className="size-3" /> Hapus
+                          </Button>
                         )}
-                      </Button>
+                      </div>
                       <TargetedHandoutButton
                         players={players}
                         isPending={isProjecting && projectingKey === sc.key}

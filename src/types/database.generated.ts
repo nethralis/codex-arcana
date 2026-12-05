@@ -565,14 +565,14 @@ isOneToOne: false
                   ]
                 },"encounters": {
                   Row: {
-                    "active_turn_index": number,"battle_map_url": string | null,"campaign_id": string,"created_at": string,"created_by": string,"description": string | null,"id": string,"name": string,"round_number": number,"show_grid": boolean,"status": Database["public"]['Enums']["encounter_status"],"updated_at": string
+                    "active_turn_index": number,"battle_map_url": string | null,"campaign_id": string,"created_at": string,"created_by": string,"description": string | null,"id": string,"is_visible_to_players": boolean,"name": string,"round_number": number,"show_grid": boolean,"status": Database["public"]['Enums']["encounter_status"],"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "active_turn_index"?: number,"battle_map_url"?: string | null,"campaign_id": string,"created_at"?: string,"created_by": string,"description"?: string | null,"id"?: string,"name": string,"round_number"?: number,"show_grid"?: boolean,"status"?: Database["public"]['Enums']["encounter_status"],"updated_at"?: string
+                    "active_turn_index"?: number,"battle_map_url"?: string | null,"campaign_id": string,"created_at"?: string,"created_by": string,"description"?: string | null,"id"?: string,"is_visible_to_players"?: boolean,"name": string,"round_number"?: number,"show_grid"?: boolean,"status"?: Database["public"]['Enums']["encounter_status"],"updated_at"?: string
                   }
                   Update: {
-                    "active_turn_index"?: number,"battle_map_url"?: string | null,"campaign_id"?: string,"created_at"?: string,"created_by"?: string,"description"?: string | null,"id"?: string,"name"?: string,"round_number"?: number,"show_grid"?: boolean,"status"?: Database["public"]['Enums']["encounter_status"],"updated_at"?: string
+                    "active_turn_index"?: number,"battle_map_url"?: string | null,"campaign_id"?: string,"created_at"?: string,"created_by"?: string,"description"?: string | null,"id"?: string,"is_visible_to_players"?: boolean,"name"?: string,"round_number"?: number,"show_grid"?: boolean,"status"?: Database["public"]['Enums']["encounter_status"],"updated_at"?: string
                   }
                   Relationships: [
                     {

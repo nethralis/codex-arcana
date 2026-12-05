@@ -4,17 +4,30 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { roll } from "@/game/dice";
 import { abilityModifier } from "@/game/rules/core";
+import { spellAttackBonus, spellSaveDc } from "@/game/character/calculations";
 import {
   advanceCombatTurn,
   applyCombatantHpDelta,
   ATTACK_CONDITION_OPTIONS,
   computeAuthoritativePlayerAttack,
+  computeConditionAttackModifiers,
+  getIncapacitatingCondition,
   previousCombatTurn,
   resolveCombatAttack,
   sortCombatantsByInitiative,
   type CombatAttackResolution,
   type CombatantState,
 } from "@/game/combat/engine";
+import {
+  classifyCombatSpell,
+  type CombatSpellCategory,
+} from "@/game/combat/spell-mechanics";
+import {
+  chebyshevGridDistance,
+  feetToSquares,
+  percentToGridCell,
+  squaresToFeet,
+} from "@/game/rules/grid-units";
 import { getConditionSummary } from "@/game/rules/glossary";
 import {
   checkCarryCapacityForLoot,
@@ -604,7 +617,7 @@ export async function updateCombatantPositionAction(input: {
   combatantId: string;
   x: number;
   y: number;
-}): Promise<CombatActionResult> {
+}): Promise<CombatActionResult<{ movementUsed?: number }>> {
   const clampedX = Math.max(3, Math.min(97, Math.round(input.x * 100) / 100));
   const clampedY = Math.max(4, Math.min(96, Math.round(input.y * 100) / 100));
   const supabase = await createServerSupabaseClient();
@@ -613,16 +626,19 @@ export async function updateCombatantPositionAction(input: {
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
 
+  // Always use createAdminSupabaseClient() so full encounter_combatants (including is_hidden monsters)
+  // are sorted consistently against encounters.active_turn_index without off-by-one mismatches!
   const admin = createAdminSupabaseClient();
   const { data: comb } = await admin
     .from("encounter_combatants")
-    .select("id, encounter_id, campaign_id, kind, character_id")
+    .select(
+      "id, encounter_id, campaign_id, kind, character_id, token_x, token_y, movement_used, movement_max, conditions",
+    )
     .eq("id", input.combatantId)
     .maybeSingle();
 
   if (!comb) return { ok: false, error: "Token peserta tidak ditemukan." };
 
-  // Authorize: Campaign DM may move ANY token; Player may move ONLY their own PC token!
   const { data: membership } = await admin
     .from("campaign_members")
     .select("role")
@@ -635,8 +651,9 @@ export async function updateCombatantPositionAction(input: {
   }
 
   const isDm = membership.role === "dm";
+  let nextMovementUsed = comb.movement_used;
+
   if (!isDm) {
-    // Load encounter status & active turn to enforce official D&D 5e out-of-turn movement lock
     const [encRes, allCombsRes] = await Promise.all([
       admin
         .from("encounters")
@@ -683,11 +700,49 @@ export async function updateCombatantPositionAction(input: {
         error: moveCheck.reason ?? "Tunggu giliranmu untuk menggeser token.",
       };
     }
+
+    // Enforce Chebyshev grid movement limit during active combat (auto-doubled if Dashing!)
+    if (encRes.data?.status === "active") {
+      const incap = getIncapacitatingCondition(comb.conditions);
+      if (incap) {
+        return {
+          ok: false,
+          error: `Tidak bisa bergerak karena sedang ${incap}!`,
+        };
+      }
+      if (comb.token_x !== null && comb.token_y !== null) {
+        const originCell = percentToGridCell(Number(comb.token_x), Number(comb.token_y));
+        const destCell = percentToGridCell(clampedX, clampedY);
+        const movedSq = chebyshevGridDistance(originCell, destCell);
+        const isDashing = (comb.conditions ?? []).includes("Dashing");
+        const maxSq = feetToSquares(
+          isDashing ? comb.movement_max * 2 : comb.movement_max,
+        );
+        const usedSq = feetToSquares(comb.movement_used);
+        const remainingSq = Math.max(0, maxSq - usedSq);
+
+        if (movedSq > remainingSq) {
+          return {
+            ok: false,
+            error: `Melebihi batas gerak (sisa ${remainingSq} sq).`,
+          };
+        }
+        nextMovementUsed = comb.movement_used + squaresToFeet(movedSq);
+      }
+    }
   }
+
+  const updatePatch: Database["public"]["Tables"]["encounter_combatants"]["Update"] = {
+    token_x: clampedX,
+    token_y: clampedY,
+    ...(nextMovementUsed !== comb.movement_used
+      ? { movement_used: nextMovementUsed }
+      : {}),
+  };
 
   const { error } = await admin
     .from("encounter_combatants")
-    .update({ token_x: clampedX, token_y: clampedY })
+    .update(updatePatch)
     .eq("id", comb.id);
 
   if (error) return { ok: false, error: error.message };
@@ -697,8 +752,9 @@ export async function updateCombatantPositionAction(input: {
     encounterId: comb.encounter_id,
     x: clampedX,
     y: clampedY,
+    movementUsed: nextMovementUsed,
   });
-  return { ok: true };
+  return { ok: true, data: { movementUsed: nextMovementUsed } };
 }
 
 function nextCloneName(baseName: string, existingNames: string[]): string {
@@ -993,6 +1049,7 @@ export async function stepEncounterTurnAction(
   if (error) return { ok: false, error: error.message };
 
   let resetCombatantId: string | null = null;
+  const activeComb = nextState.combatants[nextState.activeTurnIndex] ?? null;
   if (direction === "next_round") {
     await supabase
       .from("encounter_combatants")
@@ -1003,8 +1060,8 @@ export async function stepEncounterTurnAction(
         movement_used: 0,
       })
       .eq("encounter_id", encounterId);
-  } else if (direction === "next") {
-    const activeComb = nextState.combatants[nextState.activeTurnIndex];
+  } else if (direction === "next" || direction === "prev") {
+    // Both Next Turn AND Prev Turn ("< Sebelum" Undo!) reset action economy & movement!
     if (activeComb) {
       resetCombatantId = activeComb.id;
       await supabase
@@ -1027,6 +1084,7 @@ export async function stepEncounterTurnAction(
       encounterId,
       roundNumber: nextState.roundNumber,
       activeTurnIndex: nextState.activeTurnIndex,
+      activeTurnCombatantId: activeComb?.id ?? null,
       resetAllActions: direction === "next_round",
       resetCombatantId,
     },
@@ -1294,6 +1352,7 @@ export async function resolveAttackAction(
   let effectiveAttackBonus = d.attackBonus;
   let effectiveDamageDice = d.damageDice.trim() || "1d4";
   let effectiveWeaponName: string | null = d.weaponName || null;
+  let isMeleeAttack = true;
 
   if (!isDm) {
     if (encounter.status !== "active") {
@@ -1302,14 +1361,26 @@ export async function resolveAttackAction(
         error: "Serangan pemain hanya dapat dilakukan saat pertarungan aktif.",
       };
     }
+    const incap = getIncapacitatingCondition(attacker.conditions);
+    if (incap) {
+      return {
+        ok: false,
+        error: `Tidak bisa beraksi karena sedang ${incap}!`,
+      };
+    }
     if (attacker.action_used) {
       return {
         ok: false,
         error: "Aksi giliranmu sudah terpakai! Tunggu giliran berikutnya.",
       };
     }
+    // Always fetch FULL combatants list via admin so hidden monsters never cause off-by-one turn rejection!
+    const { data: fullCombs } = await admin
+      .from("encounter_combatants")
+      .select("*")
+      .eq("encounter_id", d.encounterId);
     const sorted = sortCombatantsByInitiative(
-      combatants.map(rowToCombatantState),
+      (fullCombs ?? combatants).map(rowToCombatantState),
     );
     const activeTurn =
       sorted[Math.min(encounter.active_turn_index, Math.max(0, sorted.length - 1))];
@@ -1390,6 +1461,7 @@ export async function resolveAttackAction(
     effectiveAttackBonus = computedAttack.attackBonus;
     effectiveDamageDice = computedAttack.damageDice;
     effectiveWeaponName = computedAttack.weaponName;
+    isMeleeAttack = !chosenWeapon?.weapon_ranged;
 
     // Atomic conditional lock on action_used = false -> blocks rapid double-click multi-attack exploit!
     const { data: actionClaimed } = await admin
@@ -1408,13 +1480,22 @@ export async function resolveAttackAction(
     }
   }
 
+  // Apply official D&D 5e mechanical condition Advantage / Disadvantage / Melee Auto-Crit vs Paralyzed!
+  const condMods = computeConditionAttackModifiers({
+    baseMode: d.mode,
+    attackerConditions: attacker.conditions,
+    targetConditions: target.conditions,
+    isMelee: isMeleeAttack,
+  });
+
   let resolution: CombatAttackResolution;
   try {
     resolution = resolveCombatAttack({
       attackBonus: effectiveAttackBonus,
       targetAc: target.armor_class,
       damageDice: effectiveDamageDice,
-      mode: d.mode,
+      mode: condMods.effectiveMode,
+      autoCritOnHit: condMods.autoCritOnHit,
     });
   } catch (err) {
     return {
@@ -1438,6 +1519,17 @@ export async function resolveAttackAction(
   let targetConditions: string[] = Array.isArray(target.conditions)
     ? [...target.conditions]
     : [];
+
+  // Consume Guiding Bolt once the empowered attack has been made
+  if (condMods.consumeGuidingBolt) {
+    targetConditions = targetConditions.filter(
+      (c) => c.trim().toLowerCase() !== "guiding bolt",
+    );
+    await admin
+      .from("encounter_combatants")
+      .update({ conditions: targetConditions })
+      .eq("id", target.id);
+  }
 
   if (isDm && resolution.isHit && d.onHitCondition) {
     appliedCondition = d.onHitCondition;
@@ -2677,6 +2769,757 @@ export async function rollCombatDeathSaveAction(input: {
       hpCurrent: nextHp,
       stabilized: resolved.stabilized,
       dead: resolved.dead,
+      summary,
+    },
+  };
+}
+
+// =============================================================================
+// v1.7.0: Per-Encounter Player Visibility Toggle, 4-Type SRD Spell Combat Roll,
+//         & DM Quick Monster Saving Throw Roll
+// =============================================================================
+
+export async function toggleEncounterVisibilityAction(input: {
+  encounterId: string;
+  visible: boolean;
+}): Promise<CombatActionResult<{ isVisibleToPlayers: boolean }>> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: enc } = await admin
+    .from("encounters")
+    .select("id, campaign_id, name, status")
+    .eq("id", input.encounterId)
+    .maybeSingle();
+
+  if (!enc) return { ok: false, error: "Encounter tidak ditemukan." };
+
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", enc.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (membership?.role !== "dm") {
+    return {
+      ok: false,
+      error: "Hanya DM yang dapat mengatur visibilitas encounter ke pemain.",
+    };
+  }
+
+  const { error } = await admin
+    .from("encounters")
+    .update({ is_visible_to_players: input.visible })
+    .eq("id", enc.id);
+
+  if (error) return { ok: false, error: error.message };
+
+  if (input.visible && enc.status === "prep") {
+    await broadcastCampaignEventServer(enc.campaign_id, "combat", "phase_changed", {
+      phase: "prep",
+      encounterId: enc.id,
+      encounterName: enc.name,
+      isVisibleToPlayers: true,
+    });
+  } else {
+    await broadcastCampaignEventServer(
+      enc.campaign_id,
+      "combat",
+      "visibility_changed",
+      {
+        encounterId: enc.id,
+        isVisibleToPlayers: input.visible,
+      },
+    );
+  }
+
+  return { ok: true, data: { isVisibleToPlayers: input.visible } };
+}
+
+export interface CastCombatSpellResultData {
+  category: CombatSpellCategory;
+  spellName: string;
+  spellLevel: number;
+  casterName: string;
+  targetId: string | null;
+  targetName: string | null;
+  attackResolution: CombatAttackResolution | null;
+  healTotal: number | null;
+  healBreakdown: string | null;
+  saveDamageTotal: number | null;
+  saveDamageBreakdown: string | null;
+  spellSaveDc: number;
+  saveAbility: "str" | "dex" | "con" | "int" | "wis" | "cha" | null;
+  halfOnSave: boolean;
+  appliesCondition: string | null;
+  speedPenaltyFeet: number;
+  targetHpAfter: number | null;
+  targetConditions: string[];
+  conditionNotes: string[];
+  summary: string;
+}
+
+export async function castCombatSpellAction(input: {
+  campaignId: string;
+  encounterId: string;
+  casterCombatantId: string;
+  spellId: string;
+  targetCombatantId?: string | null;
+  rollMode?: "normal" | "advantage" | "disadvantage";
+}): Promise<CombatActionResult<CastCombatSpellResultData>> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const [memberRes, encRes, allCombsRes, spellRes] = await Promise.all([
+    admin
+      .from("campaign_members")
+      .select("role")
+      .eq("campaign_id", input.campaignId)
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    admin
+      .from("encounters")
+      .select("id, campaign_id, status, active_turn_index")
+      .eq("id", input.encounterId)
+      .maybeSingle(),
+    admin
+      .from("encounter_combatants")
+      .select("*")
+      .eq("encounter_id", input.encounterId),
+    admin.from("spells").select("*").eq("id", input.spellId).maybeSingle(),
+  ]);
+
+  if (!memberRes.data) return { ok: false, error: "Bukan anggota campaign ini." };
+  if (!encRes.data) return { ok: false, error: "Encounter tidak ditemukan." };
+  if (!spellRes.data) return { ok: false, error: "Mantra tidak ditemukan di database." };
+
+  const isDm = memberRes.data.role === "dm";
+  const allCombs = allCombsRes.data ?? [];
+  const caster = allCombs.find((c) => c.id === input.casterCombatantId);
+  if (!caster || !caster.character_id) {
+    return { ok: false, error: "Perapal mantra (PC) tidak ditemukan di encounter." };
+  }
+
+  const target = input.targetCombatantId
+    ? allCombs.find((c) => c.id === input.targetCombatantId) ?? null
+    : null;
+
+  // Verify character ownership, active turn (except Reaction spells), and incapacitation
+  const [charRes, abilRes] = await Promise.all([
+    admin
+      .from("characters")
+      .select("id, owner_id, name, level, spellcasting_ability, spell_slots")
+      .eq("id", caster.character_id)
+      .maybeSingle(),
+    admin
+      .from("character_abilities")
+      .select("str, dex, con, int, wis, cha")
+      .eq("character_id", caster.character_id)
+      .maybeSingle(),
+  ]);
+
+  if (!charRes.data) return { ok: false, error: "Data karakter tidak ditemukan." };
+  if (!isDm && charRes.data.owner_id !== user.id) {
+    return { ok: false, error: "Kamu hanya dapat merapal mantra karakter milikmu." };
+  }
+
+  const sp = spellRes.data;
+  const isReaction = /reaction|reaksi/i.test(sp.casting_time);
+  const isBonus = /bonus/i.test(sp.casting_time);
+
+  if (!isDm) {
+    const incap = getIncapacitatingCondition(caster.conditions);
+    if (incap) {
+      return {
+        ok: false,
+        error: `Tidak bisa merapal mantra karena sedang ${incap}!`,
+      };
+    }
+    if (encRes.data.status === "active" && !isReaction) {
+      const sorted = sortCombatantsByInitiative(allCombs.map(rowToCombatantState));
+      const activeTurn =
+        sorted[Math.min(encRes.data.active_turn_index, Math.max(0, sorted.length - 1))];
+      if (!activeTurn || activeTurn.id !== caster.id) {
+        return {
+          ok: false,
+          error: "Tunggu giliran aktifmu untuk merapal mantra ini (kecuali Reaction).",
+        };
+      }
+    }
+  }
+
+  // Spend 1 Spell Slot if level > 0
+  if (sp.level > 0) {
+    const slots = {
+      ...((charRes.data.spell_slots ?? {}) as Record<
+        string,
+        { max: number; used: number }
+      >),
+    };
+    const pool = slots[String(sp.level)];
+    if (pool && pool.used >= pool.max) {
+      return {
+        ok: false,
+        error: `Spell Slot Level ${sp.level} sudah habis!`,
+      };
+    }
+    if (pool) {
+      slots[String(sp.level)] = { max: pool.max, used: pool.used + 1 };
+      await admin
+        .from("characters")
+        .update({ spell_slots: slots as unknown as NonNullable<Json> })
+        .eq("id", charRes.data.id);
+      await broadcastCampaignEventServer(
+        input.campaignId,
+        "combat",
+        "slots_updated",
+        { characterId: charRes.data.id, spellSlots: slots },
+      );
+    }
+  }
+
+  // Compute caster's authoritative Spell Attack Bonus, Spell Mod, and Spell Save DC
+  const castAbilKey = (charRes.data.spellcasting_ability ?? "int") as
+    | "str"
+    | "dex"
+    | "con"
+    | "int"
+    | "wis"
+    | "cha";
+  const castScore = abilRes.data?.[castAbilKey] ?? 14;
+  const castMod = abilityModifier(castScore);
+  const atkBonus = spellAttackBonus(castScore, charRes.data.level);
+  const saveDc = spellSaveDc(castScore, charRes.data.level);
+
+  const profile = classifyCombatSpell({
+    name: sp.name,
+    slug: sp.slug,
+    level: sp.level,
+    rangeText: sp.range_text,
+    description: sp.description,
+    casterLevel: charRes.data.level,
+  });
+
+  // Mark caster action economy
+  const actionPatch: Database["public"]["Tables"]["encounter_combatants"]["Update"] =
+    isReaction
+      ? { reaction_used: true }
+      : isBonus
+        ? { bonus_action_used: true }
+        : { action_used: true };
+  if (sp.concentration) {
+    actionPatch.is_concentrating = true;
+  }
+  await admin
+    .from("encounter_combatants")
+    .update(actionPatch)
+    .eq("id", caster.id);
+
+  // ── 1. SPELL ATTACK ──
+  if (profile.category === "attack") {
+    if (!target) {
+      return { ok: false, error: "Pilih target musuh terlebih dahulu." };
+    }
+    const condMods = computeConditionAttackModifiers({
+      baseMode: input.rollMode ?? "normal",
+      attackerConditions: caster.conditions,
+      targetConditions: target.conditions,
+      isMelee: profile.isMelee,
+    });
+    const resolution = resolveCombatAttack({
+      attackBonus: atkBonus,
+      targetAc: target.armor_class,
+      damageDice: profile.diceFormula ?? "1d8",
+      mode: condMods.effectiveMode,
+      autoCritOnHit: condMods.autoCritOnHit,
+    });
+
+    let targetHpAfter = target.hp_current;
+    let targetConditions = [...(target.conditions ?? [])];
+    if (condMods.consumeGuidingBolt) {
+      targetConditions = targetConditions.filter(
+        (c) => c.trim().toLowerCase() !== "guiding bolt",
+      );
+    }
+
+    let nextMoveUsed = target.movement_used;
+    if (resolution.isHit) {
+      const hpRes = applyCombatantHpDelta(
+        rowToCombatantState(target),
+        -resolution.damageTotal,
+        { isCriticalHit: resolution.isCrit },
+      );
+      targetHpAfter = hpRes.hpCurrent;
+
+      if (profile.appliesCondition && !targetConditions.includes(profile.appliesCondition)) {
+        targetConditions.push(profile.appliesCondition);
+      }
+      if (profile.speedPenaltyFeet > 0) {
+        nextMoveUsed = Math.min(
+          target.movement_max,
+          target.movement_used + profile.speedPenaltyFeet,
+        );
+      }
+
+      await admin
+        .from("encounter_combatants")
+        .update({
+          hp_current: hpRes.hpCurrent,
+          hp_temp: hpRes.hpTemp,
+          is_concentrating: hpRes.isConcentrating,
+          death_save_successes: hpRes.deathSaveSuccesses,
+          death_save_failures: hpRes.deathSaveFailures,
+          conditions: targetConditions,
+          movement_used: nextMoveUsed,
+        })
+        .eq("id", target.id);
+
+      if (target.kind === "pc" && target.character_id) {
+        await syncPcCombatantToCharacter(target.character_id, {
+          hit_points_current: hpRes.hpCurrent,
+          hit_points_temp: hpRes.hpTemp,
+        });
+      }
+    } else if (condMods.consumeGuidingBolt) {
+      await admin
+        .from("encounter_combatants")
+        .update({ conditions: targetConditions })
+        .eq("id", target.id);
+    }
+
+    const effectTag = resolution.isHit
+      ? [
+          profile.appliesCondition ? `+${profile.appliesCondition}` : null,
+          profile.speedPenaltyFeet > 0
+            ? `-${feetToSquares(profile.speedPenaltyFeet)} sq gerak`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(", ")
+      : "";
+    const summary = `✨ ${caster.name} merapal ${sp.name} → ${target.name}: ${
+      resolution.isCrit
+        ? `CRITICAL HIT! -${resolution.damageTotal} HP`
+        : resolution.isHit
+          ? `KENA! -${resolution.damageTotal} HP`
+          : "MELESET!"
+    }${effectTag ? ` (${effectTag})` : ""} [d20=${resolution.naturalD20}+${atkBonus}=${resolution.attackTotal} vs AC ${target.armor_class}]`;
+
+    await admin.from("activity_log").insert({
+      campaign_id: input.campaignId,
+      actor_id: user.id,
+      verb: "combat.attack",
+      entity_type: "encounter",
+      entity_id: input.encounterId,
+      summary: summary.slice(0, 300),
+      visibility: target.is_hidden ? "dm" : "party",
+    });
+
+    await broadcastCampaignEventServer(
+      input.campaignId,
+      "combat",
+      "attack_resolved",
+      {
+        encounterId: input.encounterId,
+        attackerId: caster.id,
+        targetId: target.id,
+        outcome: resolution.outcome,
+        isHit: resolution.isHit,
+        isCrit: resolution.isCrit,
+        damageTotal: resolution.damageTotal,
+        summary,
+        hpCurrent: targetHpAfter,
+        conditions: targetConditions,
+      },
+    );
+
+    return {
+      ok: true,
+      data: {
+        category: "attack",
+        spellName: sp.name,
+        spellLevel: sp.level,
+        casterName: caster.name,
+        targetId: target.id,
+        targetName: target.name,
+        attackResolution: resolution,
+        healTotal: null,
+        healBreakdown: null,
+        saveDamageTotal: null,
+        saveDamageBreakdown: null,
+        spellSaveDc: saveDc,
+        saveAbility: null,
+        halfOnSave: false,
+        appliesCondition: resolution.isHit ? profile.appliesCondition : null,
+        speedPenaltyFeet: resolution.isHit ? profile.speedPenaltyFeet : 0,
+        targetHpAfter,
+        targetConditions,
+        conditionNotes: condMods.reasons,
+        summary,
+      },
+    };
+  }
+
+  // ── 2. SPELL HEAL ──
+  if (profile.category === "heal") {
+    const healTarget = target ?? caster;
+    const baseDice = profile.diceFormula ?? "1d8";
+    const healFormula =
+      profile.addsSpellMod && castMod !== 0
+        ? `${baseDice}${castMod >= 0 ? `+${castMod}` : castMod}`
+        : baseDice;
+    const rolled = roll(healFormula);
+    const healTotal = Math.max(1, rolled.total);
+
+    const hpRes = applyCombatantHpDelta(rowToCombatantState(healTarget), healTotal);
+    await admin
+      .from("encounter_combatants")
+      .update({
+        hp_current: hpRes.hpCurrent,
+        death_save_successes: hpRes.deathSaveSuccesses,
+        death_save_failures: hpRes.deathSaveFailures,
+      })
+      .eq("id", healTarget.id);
+
+    if (healTarget.kind === "pc" && healTarget.character_id) {
+      await syncPcCombatantToCharacter(healTarget.character_id, {
+        hit_points_current: hpRes.hpCurrent,
+        death_save_successes: hpRes.deathSaveSuccesses,
+        death_save_failures: hpRes.deathSaveFailures,
+      });
+    }
+
+    const summary = `💚 ${caster.name} merapal ${sp.name} pada ${healTarget.name}: pulih +${healTotal} HP (${rolled.breakdown}) → ${hpRes.hpCurrent}/${healTarget.hp_max} HP!`;
+
+    await admin.from("activity_log").insert({
+      campaign_id: input.campaignId,
+      actor_id: user.id,
+      verb: "combat.spell_heal",
+      entity_type: "encounter",
+      entity_id: input.encounterId,
+      summary: summary.slice(0, 300),
+      visibility: "party",
+    });
+
+    await broadcastCampaignEventServer(
+      input.campaignId,
+      "combat",
+      "fields_updated",
+      {
+        combatantId: healTarget.id,
+        encounterId: input.encounterId,
+        patch: {
+          hp_current: hpRes.hpCurrent,
+          death_save_successes: hpRes.deathSaveSuccesses,
+          death_save_failures: hpRes.deathSaveFailures,
+        },
+        toastSummary: summary,
+      },
+    );
+
+    return {
+      ok: true,
+      data: {
+        category: "heal",
+        spellName: sp.name,
+        spellLevel: sp.level,
+        casterName: caster.name,
+        targetId: healTarget.id,
+        targetName: healTarget.name,
+        attackResolution: null,
+        healTotal,
+        healBreakdown: rolled.breakdown,
+        saveDamageTotal: null,
+        saveDamageBreakdown: null,
+        spellSaveDc: saveDc,
+        saveAbility: null,
+        halfOnSave: false,
+        appliesCondition: null,
+        speedPenaltyFeet: 0,
+        targetHpAfter: hpRes.hpCurrent,
+        targetConditions: healTarget.conditions ?? [],
+        conditionNotes: [],
+        summary,
+      },
+    };
+  }
+
+  // ── 3. SPELL SAVING THROW ──
+  if (profile.category === "save") {
+    let saveDamageTotal: number | null = null;
+    let saveDamageBreakdown: string | null = null;
+    if (profile.diceFormula) {
+      const dmgRoll = roll(profile.diceFormula);
+      saveDamageTotal = Math.max(0, dmgRoll.total);
+      saveDamageBreakdown = dmgRoll.breakdown;
+    }
+
+    const saveAbLabel = (profile.saveAbility ?? "dex").toUpperCase();
+    const dmgPart =
+      saveDamageTotal !== null
+        ? ` · Damage ${saveDamageTotal} (${saveDamageBreakdown})${profile.halfOnSave ? " [Save=½]" : ""}`
+        : "";
+    const condPart = profile.appliesCondition
+      ? ` · Efek gagal: ${profile.appliesCondition}`
+      : "";
+    const targetPart = target ? ` ke ${target.name}` : "";
+    const summary = `🔥 ${caster.name} merapal ${sp.name}${targetPart}! Target wajib ${saveAbLabel} Save DC ${saveDc}${dmgPart}${condPart}`;
+
+    await admin.from("activity_log").insert({
+      campaign_id: input.campaignId,
+      actor_id: user.id,
+      verb: "combat.spell_save",
+      entity_type: "encounter",
+      entity_id: input.encounterId,
+      summary: summary.slice(0, 300),
+      visibility: "party",
+    });
+
+    await broadcastCampaignEventServer(
+      input.campaignId,
+      "combat",
+      "spell_save_cast",
+      {
+        encounterId: input.encounterId,
+        casterName: caster.name,
+        spellName: sp.name,
+        targetId: target?.id ?? null,
+        targetName: target?.name ?? null,
+        spellSaveDc: saveDc,
+        saveAbility: profile.saveAbility ?? "dex",
+        damageTotal: saveDamageTotal ?? 0,
+        halfOnSave: profile.halfOnSave,
+        appliesCondition: profile.appliesCondition,
+        summary,
+      },
+    );
+
+    return {
+      ok: true,
+      data: {
+        category: "save",
+        spellName: sp.name,
+        spellLevel: sp.level,
+        casterName: caster.name,
+        targetId: target?.id ?? null,
+        targetName: target?.name ?? null,
+        attackResolution: null,
+        healTotal: null,
+        healBreakdown: null,
+        saveDamageTotal,
+        saveDamageBreakdown,
+        spellSaveDc: saveDc,
+        saveAbility: profile.saveAbility ?? "dex",
+        halfOnSave: profile.halfOnSave,
+        appliesCondition: profile.appliesCondition,
+        speedPenaltyFeet: 0,
+        targetHpAfter: target?.hp_current ?? null,
+        targetConditions: target?.conditions ?? [],
+        conditionNotes: [],
+        summary,
+      },
+    };
+  }
+
+  // ── 4. SPELL UTILITY / BUFF ──
+  const targetPart = target ? ` pada ${target.name}` : "";
+  const summary = `✨ ${caster.name} mengaktifkan ${sp.name}${targetPart}!`;
+
+  await admin.from("activity_log").insert({
+    campaign_id: input.campaignId,
+    actor_id: user.id,
+    verb: "combat.spell_utility",
+    entity_type: "encounter",
+    entity_id: input.encounterId,
+    summary: summary.slice(0, 300),
+    visibility: "party",
+  });
+
+  await broadcastCampaignEventServer(
+    input.campaignId,
+    "combat",
+    "spell_cast",
+    {
+      encounterId: input.encounterId,
+      summary,
+    },
+  );
+
+  return {
+    ok: true,
+    data: {
+      category: "utility",
+      spellName: sp.name,
+      spellLevel: sp.level,
+      casterName: caster.name,
+      targetId: target?.id ?? null,
+      targetName: target?.name ?? null,
+      attackResolution: null,
+      healTotal: null,
+      healBreakdown: null,
+      saveDamageTotal: null,
+      saveDamageBreakdown: null,
+      spellSaveDc: saveDc,
+      saveAbility: null,
+      halfOnSave: false,
+      appliesCondition: null,
+      speedPenaltyFeet: 0,
+      targetHpAfter: target?.hp_current ?? null,
+      targetConditions: target?.conditions ?? [],
+      conditionNotes: [],
+      summary,
+    },
+  };
+}
+
+export async function rollMonsterSpellSaveAction(input: {
+  encounterId: string;
+  targetCombatantId: string;
+  spellName: string;
+  spellSaveDc: number;
+  saveAbility: "str" | "dex" | "con" | "int" | "wis" | "cha";
+  baseDamage: number;
+  halfOnSave: boolean;
+  appliesCondition?: string | null;
+}): Promise<
+  CombatActionResult<{
+    naturalD20: number;
+    saveMod: number;
+    saveTotal: number;
+    saved: boolean;
+    appliedDamage: number;
+    hpCurrent: number;
+    conditions: string[];
+    summary: string;
+  }>
+> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: target } = await admin
+    .from("encounter_combatants")
+    .select("*")
+    .eq("id", input.targetCombatantId)
+    .eq("encounter_id", input.encounterId)
+    .maybeSingle();
+
+  if (!target) return { ok: false, error: "Target tidak ditemukan." };
+
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", target.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (membership?.role !== "dm") {
+    return { ok: false, error: "Hanya DM yang dapat melempar Saving Throw musuh." };
+  }
+
+  let saveMod = input.saveAbility === "dex" ? target.dex_tiebreaker : 0;
+  if (target.monster_id) {
+    const { data: mon } = await admin
+      .from("monsters")
+      .select("str, dex, con, int, wis, cha")
+      .eq("id", target.monster_id)
+      .maybeSingle();
+    if (mon) {
+      saveMod = abilityModifier(mon[input.saveAbility] ?? 10);
+    }
+  }
+
+  const naturalD20 = roll("1d20").total;
+  const saveTotal = naturalD20 + saveMod;
+  const saved = saveTotal >= input.spellSaveDc;
+  const appliedDamage = saved
+    ? input.halfOnSave
+      ? Math.floor(Math.max(0, input.baseDamage) / 2)
+      : 0
+    : Math.max(0, input.baseDamage);
+
+  let nextConditions = [...(target.conditions ?? [])];
+  if (!saved && input.appliesCondition && !nextConditions.includes(input.appliesCondition)) {
+    nextConditions = [...nextConditions, input.appliesCondition];
+  }
+
+  const hpRes =
+    appliedDamage > 0
+      ? applyCombatantHpDelta(rowToCombatantState(target), -appliedDamage)
+      : {
+          hpCurrent: target.hp_current,
+          hpTemp: target.hp_temp,
+          isConcentrating: target.is_concentrating,
+          deathSaveSuccesses: target.death_save_successes,
+          deathSaveFailures: target.death_save_failures,
+        };
+
+  await admin
+    .from("encounter_combatants")
+    .update({
+      hp_current: hpRes.hpCurrent,
+      hp_temp: hpRes.hpTemp,
+      is_concentrating: hpRes.isConcentrating,
+      conditions: nextConditions,
+    })
+    .eq("id", target.id);
+
+  const sign = saveMod >= 0 ? "+" : "";
+  const summary = `🎲 ${target.name} ${input.saveAbility.toUpperCase()} Save vs ${input.spellName} (DC ${input.spellSaveDc}): d20=${naturalD20}${sign}${saveMod}=${saveTotal} → ${
+    saved ? "BERHASIL" : "GAGAL"
+  }${appliedDamage > 0 ? ` (-${appliedDamage} HP)` : ""}${
+    !saved && input.appliesCondition ? ` + ${input.appliesCondition}` : ""
+  }`;
+
+  await admin.from("activity_log").insert({
+    campaign_id: target.campaign_id,
+    actor_id: user.id,
+    verb: "combat.spell_save_result",
+    entity_type: "encounter",
+    entity_id: input.encounterId,
+    summary: summary.slice(0, 300),
+    visibility: target.is_hidden ? "dm" : "party",
+  });
+
+  await broadcastCampaignEventServer(
+    target.campaign_id,
+    "combat",
+    "fields_updated",
+    {
+      combatantId: target.id,
+      encounterId: input.encounterId,
+      patch: {
+        hp_current: hpRes.hpCurrent,
+        hp_temp: hpRes.hpTemp,
+        is_concentrating: hpRes.isConcentrating,
+        conditions: nextConditions,
+      },
+      toastSummary: summary,
+    },
+  );
+
+  return {
+    ok: true,
+    data: {
+      naturalD20,
+      saveMod,
+      saveTotal,
+      saved,
+      appliedDamage,
+      hpCurrent: hpRes.hpCurrent,
+      conditions: nextConditions,
       summary,
     },
   };

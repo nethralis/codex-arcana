@@ -46,6 +46,7 @@ import {
   addMonsterToEncounterAction,
   addPartyToEncounterAction,
   applyCombatantHpAction,
+  castCombatSpellAction,
   createEncounterAction,
   deleteEncounterAction,
   dmAdjustCharacterSpellSlotAction,
@@ -59,8 +60,10 @@ import {
   resolveAttackAction,
   respondPlayerAttackApprovalAction,
   rollCombatDeathSaveAction,
+  rollMonsterSpellSaveAction,
   setCombatAttackApprovalModeAction,
   stepEncounterTurnAction,
+  toggleEncounterVisibilityAction,
   updateCombatantFieldsAction,
   updateCombatantPositionAction,
   updateEncounterMapAction,
@@ -75,11 +78,18 @@ import {
   formatChallengeRating,
   formatEnemyHealthForPlayer,
   getFilteredAttackTargets,
+  getIncapacitatingCondition,
+  sortCombatantsByInitiative,
   suggestMonsterAttackCondition,
   type AttackConditionOption,
 } from "@/game/combat/engine";
+import { classifyCombatSpell } from "@/game/combat/spell-mechanics";
 import { getConditionSummary } from "@/game/rules/glossary";
-import { feetToSquares } from "@/game/rules/grid-units";
+import {
+  feetToSquares,
+  getSpellRangeSquares,
+  getWeaponRangeSquares,
+} from "@/game/rules/grid-units";
 import {
   COMBAT_BASIC_ACTIONS,
   type CombatBasicActionType,
@@ -175,13 +185,73 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         const cid = typeof meta.combatantId === "string" ? meta.combatantId : null;
         const x = typeof meta.x === "number" ? meta.x : null;
         const y = typeof meta.y === "number" ? meta.y : null;
+        const movementUsed =
+          typeof meta.movementUsed === "number" ? meta.movementUsed : undefined;
         if (cid && x !== null && y !== null) {
           setLiveCombatantPatches((prev) => ({
             ...prev,
-            [cid]: { ...prev[cid], token_x: x, token_y: y },
+            [cid]: {
+              ...prev[cid],
+              token_x: x,
+              token_y: y,
+              ...(movementUsed !== undefined ? { movement_used: movementUsed } : {}),
+            },
           }));
           return;
         }
+      }
+
+      if (eventType === "combat" && source === "visibility_changed" && meta) {
+        const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
+        if (encId && typeof meta.isVisibleToPlayers === "boolean") {
+          setLiveEncounterPatches((prev) => ({
+            ...prev,
+            [encId]: {
+              ...prev[encId],
+              is_visible_to_players: meta.isVisibleToPlayers as boolean,
+            },
+          }));
+        }
+        return;
+      }
+
+      if (eventType === "combat" && source === "spell_save_cast" && meta) {
+        if (typeof meta.summary === "string") {
+          toast.info(meta.summary, { id: "combat-spell-save", duration: 5000 });
+        }
+        if (
+          data.isDm &&
+          typeof meta.encounterId === "string" &&
+          typeof meta.spellName === "string" &&
+          typeof meta.spellSaveDc === "number"
+        ) {
+          setPendingSpellSave({
+            encounterId: meta.encounterId,
+            casterName:
+              typeof meta.casterName === "string" ? meta.casterName : "Pemain",
+            spellName: meta.spellName,
+            spellSaveDc: meta.spellSaveDc,
+            saveAbility:
+              meta.saveAbility === "str" ||
+              meta.saveAbility === "dex" ||
+              meta.saveAbility === "con" ||
+              meta.saveAbility === "int" ||
+              meta.saveAbility === "wis" ||
+              meta.saveAbility === "cha"
+                ? meta.saveAbility
+                : "dex",
+            baseDamage:
+              typeof meta.damageTotal === "number" ? meta.damageTotal : 0,
+            halfOnSave: Boolean(meta.halfOnSave),
+            appliesCondition:
+              typeof meta.appliesCondition === "string"
+                ? meta.appliesCondition
+                : null,
+            suggestedTargetId:
+              typeof meta.targetId === "string" ? meta.targetId : null,
+          });
+        }
+        return;
       }
 
       if (eventType === "combat" && source === "hp_updated" && meta) {
@@ -480,6 +550,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
               ...prev[encId],
               round_number: meta.roundNumber as number,
               active_turn_index: meta.activeTurnIndex as number,
+              ...(typeof meta.activeTurnCombatantId === "string"
+                ? { activeTurnCombatantId: meta.activeTurnCombatantId }
+                : {}),
             },
           }));
           const resetId =
@@ -588,19 +661,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     const hasCombPatches = Object.keys(liveCombatantPatches).length > 0;
     const hasRemoved = removedCombatantIds.size > 0;
     if (!encPatch && !hasCombPatches && !hasRemoved) return rawActiveEncounter;
-    const patchedCombatants = rawActiveEncounter.combatants
-      .filter((c) => !removedCombatantIds.has(c.id))
-      .map((c) => {
-        const patch = liveCombatantPatches[c.id];
-        return patch ? { ...c, ...patch } : c;
-      })
-      .sort((a, b) => {
-        if (b.initiative !== a.initiative) return b.initiative - a.initiative;
-        if (b.dex_tiebreaker !== a.dex_tiebreaker) {
-          return b.dex_tiebreaker - a.dex_tiebreaker;
-        }
-        return a.name.localeCompare(b.name);
-      });
+    const patchedCombatants = sortCombatantsByInitiative(
+      rawActiveEncounter.combatants
+        .filter((c) => !removedCombatantIds.has(c.id))
+        .map((c) => {
+          const patch = liveCombatantPatches[c.id];
+          const merged = patch ? { ...c, ...patch } : c;
+          return { ...merged, dexTiebreaker: merged.dex_tiebreaker };
+        }),
+    );
     return {
       ...rawActiveEncounter,
       ...encPatch,
@@ -616,6 +685,24 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const [liveSpellSlots, setLiveSpellSlots] = useState<
     Record<string, Record<string, { max: number; used: number }>>
   >({});
+
+  // Combat Spell Modal state (4-type SRD auto-roll: Attack / Heal / Save / Utility)
+  const [spellCaster, setSpellCaster] =
+    useState<EncounterCombatantRow | null>(null);
+  const [selectedSpellId, setSelectedSpellId] = useState<string>("");
+  const [spellTargetId, setSpellTargetId] = useState<string>("");
+  const [spellRollMode, setSpellRollMode] = useState<RollMode>("normal");
+  const [pendingSpellSave, setPendingSpellSave] = useState<{
+    encounterId: string;
+    casterName: string;
+    spellName: string;
+    spellSaveDc: number;
+    saveAbility: "str" | "dex" | "con" | "int" | "wis" | "cha";
+    baseDamage: number;
+    halfOnSave: boolean;
+    appliesCondition: string | null;
+    suggestedTargetId: string | null;
+  } | null>(null);
 
   // Map party characters by id so PC combatants display their pixel-art portraits
   const partyCharMap = useMemo(
@@ -858,6 +945,16 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       if (!res.ok) {
         toast.error(res.error ?? "Gagal menyimpan posisi token.");
         scheduleGlobalRouterRefresh(() => router.refresh());
+        return;
+      }
+      if (typeof res.data?.movementUsed === "number") {
+        setLiveCombatantPatches((prev) => ({
+          ...prev,
+          [combatantId]: {
+            ...prev[combatantId],
+            movement_used: res.data!.movementUsed!,
+          },
+        }));
       }
     });
   }
@@ -1077,6 +1174,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       nextIdx = 0;
     }
 
+    const targetComb = activeEncounter.combatants[nextIdx] ?? null;
     // 0ms Optimistic turn & action economy reset (zero router.refresh()!)
     setLiveEncounterPatches((prev) => ({
       ...prev,
@@ -1084,6 +1182,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         ...prev[activeEncounter.id],
         round_number: nextRound,
         active_turn_index: nextIdx,
+        activeTurnCombatantId: targetComb?.id ?? null,
       },
     }));
     if (direction === "next_round") {
@@ -1100,13 +1199,13 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         }
         return next;
       });
-    } else if (direction === "next") {
-      const activeComb = activeEncounter.combatants[nextIdx];
-      if (activeComb) {
+    } else if (direction === "next" || direction === "prev") {
+      // Undo ("< Sebelum") also resets action economy & movement optimistically!
+      if (targetComb) {
         setLiveCombatantPatches((prev) => ({
           ...prev,
-          [activeComb.id]: {
-            ...prev[activeComb.id],
+          [targetComb.id]: {
+            ...prev[targetComb.id],
             action_used: false,
             bonus_action_used: false,
             reaction_used: false,
@@ -1575,6 +1674,243 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       toast.info(d.summary, { id: "death-save-live", duration: 5000 });
     });
   }
+
+  function handleToggleEncounterVisibility(visible: boolean) {
+    if (!activeEncounter) return;
+    const encId = activeEncounter.id;
+    setLiveEncounterPatches((prev) => ({
+      ...prev,
+      [encId]: { ...prev[encId], is_visible_to_players: visible },
+    }));
+    startTransition(async () => {
+      const res = await toggleEncounterVisibilityAction({
+        encounterId: encId,
+        visible,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal mengubah visibilitas encounter.");
+        setLiveEncounterPatches((prev) => ({
+          ...prev,
+          [encId]: { ...prev[encId], is_visible_to_players: !visible },
+        }));
+        return;
+      }
+      toast.success(
+        visible
+          ? "👁️ Fase Persiapan dibuka ke pemain — pop-up Atur Formasi terkirim!"
+          : "🔒 Encounter disembunyikan kembali dari pemain.",
+        { id: "enc-vis-toggle", duration: 4500 },
+      );
+    });
+  }
+
+  function openSpellDialog(
+    caster: EncounterCombatantRow,
+    preselectedTargetId?: string,
+  ) {
+    if (!activeEncounter || !caster.character_id) return;
+    const pc = partyCharMap.get(caster.character_id);
+    if (!pc || pc.spells.length === 0) {
+      toast.info(`${caster.name} belum memiliki mantra di Spellbook.`);
+      return;
+    }
+    const firstSpell = pc.spells[0]!;
+    const profile = classifyCombatSpell({
+      name: firstSpell.name,
+      slug: firstSpell.slug,
+      level: firstSpell.level,
+      rangeText: firstSpell.rangeText,
+      description: firstSpell.description,
+      casterLevel: pc.level,
+    });
+    const { defaultTarget } = getFilteredAttackTargets(
+      caster,
+      activeEncounter.combatants,
+      data.isDm,
+    );
+    setSpellCaster(caster);
+    setSelectedSpellId(firstSpell.spellId);
+    setSpellRollMode("normal");
+    setSpellTargetId(
+      preselectedTargetId ??
+        (profile.category === "heal" ? caster.id : (defaultTarget?.id ?? "")),
+    );
+  }
+
+  function handleCastCombatSpell(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeEncounter || !data.activeCampaignId || !spellCaster || !selectedSpellId) {
+      return;
+    }
+    startTransition(async () => {
+      const res = await castCombatSpellAction({
+        campaignId: data.activeCampaignId!,
+        encounterId: activeEncounter.id,
+        casterCombatantId: spellCaster.id,
+        spellId: selectedSpellId,
+        targetCombatantId: spellTargetId || null,
+        rollMode: spellRollMode,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal merapal mantra.");
+        return;
+      }
+      const d = res.data;
+      setSpellCaster(null);
+
+      if (d.targetId && d.targetHpAfter !== null) {
+        setLiveCombatantPatches((prev) => ({
+          ...prev,
+          [d.targetId!]: {
+            ...prev[d.targetId!],
+            hp_current: d.targetHpAfter!,
+            conditions: d.targetConditions,
+          },
+        }));
+      }
+
+      // Show center-screen 3D Dice Overlay for Attack / Heal / Save spells!
+      if (d.category === "attack" && d.attackResolution) {
+        const r = d.attackResolution;
+        useDiceOverlayStore.getState().triggerRoll({
+          title: `${d.spellName} → ${d.targetName ?? "Target"}`,
+          subtitle: `${d.casterName}${d.conditionNotes.length > 0 ? ` · ${d.conditionNotes.join(", ")}` : ""}`,
+          naturalD20: r.naturalD20,
+          d20Rolls: r.d20Rolls,
+          mode: r.mode,
+          modifier: r.attackBonus,
+          total: r.attackTotal,
+          breakdown: r.isHit
+            ? `Damage: ${r.damageTotal} (${r.damageBreakdown ?? r.damageFormula})`
+            : `vs AC ${r.targetAc}`,
+          outcomeLabel: r.isCrit
+            ? `CRITICAL HIT! -${r.damageTotal} HP`
+            : r.isHit
+              ? `KENA! -${r.damageTotal} HP`
+              : "MELESET!",
+          outcomeTone: r.isCrit
+            ? "crit"
+            : r.isHit
+              ? "success"
+              : r.isFumble
+                ? "fumble"
+                : "fail",
+        });
+      } else if (d.category === "heal" && d.healTotal !== null) {
+        useDiceOverlayStore.getState().triggerRoll({
+          title: `💚 ${d.spellName} → ${d.targetName ?? d.casterName}`,
+          subtitle: d.casterName,
+          naturalD20: Math.min(20, d.healTotal),
+          modifier: 0,
+          total: d.healTotal,
+          breakdown: d.healBreakdown ?? `+${d.healTotal} HP`,
+          outcomeLabel: `PULIH +${d.healTotal} HP!`,
+          outcomeTone: "success",
+        });
+      } else if (d.category === "save") {
+        if (data.isDm) {
+          setPendingSpellSave({
+            encounterId: activeEncounter.id,
+            casterName: d.casterName,
+            spellName: d.spellName,
+            spellSaveDc: d.spellSaveDc,
+            saveAbility: d.saveAbility ?? "dex",
+            baseDamage: d.saveDamageTotal ?? 0,
+            halfOnSave: d.halfOnSave,
+            appliesCondition: d.appliesCondition,
+            suggestedTargetId: d.targetId,
+          });
+        }
+        toast.info(d.summary, { id: "combat-spell-save", duration: 5000 });
+      } else {
+        toast.success(d.summary, { id: "combat-spell-utility", duration: 4500 });
+      }
+    });
+  }
+
+  function handleRollMonsterSave(targetId: string) {
+    if (!pendingSpellSave) return;
+    startTransition(async () => {
+      const res = await rollMonsterSpellSaveAction({
+        encounterId: pendingSpellSave.encounterId,
+        targetCombatantId: targetId,
+        spellName: pendingSpellSave.spellName,
+        spellSaveDc: pendingSpellSave.spellSaveDc,
+        saveAbility: pendingSpellSave.saveAbility,
+        baseDamage: pendingSpellSave.baseDamage,
+        halfOnSave: pendingSpellSave.halfOnSave,
+        appliesCondition: pendingSpellSave.appliesCondition,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal melempar Saving Throw musuh.");
+        return;
+      }
+      const d = res.data;
+      setLiveCombatantPatches((prev) => ({
+        ...prev,
+        [targetId]: {
+          ...prev[targetId],
+          hp_current: d.hpCurrent,
+          conditions: d.conditions,
+        },
+      }));
+      useDiceOverlayStore.getState().triggerRoll({
+        title: `${pendingSpellSave.saveAbility.toUpperCase()} Save vs ${pendingSpellSave.spellName}`,
+        subtitle: `Spell Save DC ${pendingSpellSave.spellSaveDc}`,
+        naturalD20: d.naturalD20,
+        modifier: d.saveMod,
+        total: d.saveTotal,
+        outcomeLabel: d.saved
+          ? d.appliedDamage > 0
+            ? `BERHASIL (-${d.appliedDamage} HP ½)`
+            : "BERHASIL SAVE!"
+          : `GAGAL!${d.appliedDamage > 0 ? ` -${d.appliedDamage} HP` : ""}`,
+        outcomeTone: d.saved ? "success" : "fail",
+      });
+      toast.info(d.summary, { id: "monster-spell-save", duration: 5000 });
+    });
+  }
+
+  // Compute live tactical Attack / Spell Range Overlay on Battle Map (0% server load!)
+  const activeRangeOverlay = useMemo(() => {
+    if (attackAttacker) {
+      const pc = attackAttacker.character_id
+        ? partyCharMap.get(attackAttacker.character_id)
+        : null;
+      const chosenWeapon = pc?.weapons.find((w) => w.id === attackInventoryItemId);
+      const wName =
+        chosenWeapon?.name ??
+        attackWeaponName ??
+        pc?.unarmedAttack.weaponName ??
+        "Serangan Melee";
+      return {
+        originCombatantId: attackAttacker.id,
+        label: wName,
+        range: getWeaponRangeSquares(wName, chosenWeapon?.ranged),
+      };
+    }
+    if (spellCaster && selectedSpellId) {
+      const pc = spellCaster.character_id
+        ? partyCharMap.get(spellCaster.character_id)
+        : null;
+      const sp = pc?.spells.find((s) => s.spellId === selectedSpellId);
+      if (sp) {
+        return {
+          originCombatantId: spellCaster.id,
+          label: sp.name,
+          range: getSpellRangeSquares(sp.rangeText),
+        };
+      }
+    }
+    return null;
+  }, [
+    attackAttacker,
+    attackInventoryItemId,
+    attackWeaponName,
+    spellCaster,
+    selectedSpellId,
+    partyCharMap,
+  ]);
 
   async function handleRespondAttackRequest(
     req: PendingAttackApproval,
@@ -2403,7 +2739,62 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 </div>
               )}
 
-              {/* Interactive Visual Battle Map (Snap-to-Grid + Formation Phase + Live Sync) */}
+              {/* DM Quick Monster Saving Throw Panel (when a Spell Save is cast) */}
+              {data.isDm &&
+                pendingSpellSave &&
+                pendingSpellSave.encounterId === activeEncounter.id && (
+                  <div className="rounded-lg border border-amber-400/60 bg-gradient-to-r from-[#2c1a0e] via-obsidian to-[#191524] p-3 text-xs space-y-2 shadow-lg">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-display text-sm font-bold text-amber-300">
+                          🔥 Saving Throw Mantra: {pendingSpellSave.spellName} (DC{" "}
+                          {pendingSpellSave.spellSaveDc} ·{" "}
+                          {pendingSpellSave.saveAbility.toUpperCase()})
+                        </p>
+                        <p className="text-[11px] text-ink-secondary">
+                          Dirapal oleh {pendingSpellSave.casterName}
+                          {pendingSpellSave.baseDamage > 0
+                            ? ` · Damage: ${pendingSpellSave.baseDamage} HP${pendingSpellSave.halfOnSave ? " (Save = ½)" : ""}`
+                            : ""}
+                          {pendingSpellSave.appliesCondition
+                            ? ` · Efek gagal: ${pendingSpellSave.appliesCondition}`
+                            : ""}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPendingSpellSave(null)}
+                        className="rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
+                        aria-label="Tutup panel Saving Throw"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {activeEncounter.combatants
+                        .filter((c) => c.kind === "monster" && c.hp_current > 0)
+                        .map((mon) => (
+                          <Button
+                            key={mon.id}
+                            type="button"
+                            size="xs"
+                            disabled={isPending}
+                            onClick={() => handleRollMonsterSave(mon.id)}
+                            className={cn(
+                              "font-semibold",
+                              pendingSpellSave.suggestedTargetId === mon.id
+                                ? "bg-amber-400 text-abyss hover:bg-amber-300"
+                                : "border border-amber-400/50 bg-obsidian text-amber-200 hover:bg-amber-500/20",
+                            )}
+                          >
+                            🎲 Roll Save: {mon.name}
+                          </Button>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
+              {/* Interactive Visual Battle Map (Fixed 16×9 Grid + Chess Movement & Attack Range Highlights + Edge-to-Edge Fullscreen v2) */}
               <BattleMapPanel
                 key={activeEncounter.id}
                 encounter={activeEncounter}
@@ -2423,10 +2814,13 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 }}
                 onOpenAddCombatant={() => setAddCombOpen(true)}
                 onQuickAttack={openAttackDialog}
+                onQuickSpell={openSpellDialog}
                 onStartCombat={() => handleStatusToggle("active")}
+                onToggleVisibility={handleToggleEncounterVisibility}
                 onRequestPartyInitiative={handleRequestPartyInitiative}
                 onBasicAction={handleBasicAction}
                 onRollDeathSave={handleRollDeathSave}
+                activeRangeOverlay={activeRangeOverlay}
               />
 
               {/* Initiative Order Combatant List */}
@@ -2439,11 +2833,13 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   {activeEncounter.combatants.map((comb, idx) => {
                     const isTurn =
                       activeEncounter.status === "active" &&
-                      idx ===
-                        Math.min(
-                          activeEncounter.active_turn_index,
-                          activeEncounter.combatants.length - 1,
-                        );
+                      (activeEncounter.activeTurnCombatantId
+                        ? comb.id === activeEncounter.activeTurnCombatantId
+                        : idx ===
+                          Math.min(
+                            activeEncounter.active_turn_index,
+                            activeEncounter.combatants.length - 1,
+                          ));
                     const hpPct = Math.max(
                       0,
                       Math.min(
@@ -2627,12 +3023,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                             </div>
                           </div>
 
-                          {/* Right: Active-Turn Attack Button + Compact Expand Toggle */}
+                          {/* Right: Active-Turn Attack & Spell Buttons + Compact Expand Toggle */}
                           <div className="flex items-center justify-end gap-1.5 shrink-0">
                             {canAttackThisTurn && (
                               <ActionTooltip
                                 title="Serang Target Otomatis"
-                                content="Pilih musuh & dadu serangan — sistem otomatis menghitung 1d20 + Bonus vs AC (Hit, Miss, atau Critical Hit 2× dadu!)."
+                                content="Pilih musuh & dadu serangan — sistem otomatis menghitung 1d20 + Bonus vs AC (termasuk efek kondisi Advantage/Disadvantage & Auto-Crit vs Paralyzed!)."
                               >
                                 <Button
                                   type="button"
@@ -2645,6 +3041,22 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                 </Button>
                               </ActionTooltip>
                             )}
+                            {pc &&
+                              pc.spells.length > 0 &&
+                              (data.isDm ||
+                                (comb.character_id !== null &&
+                                  ownedCharSet.has(comb.character_id) &&
+                                  (isTurn || activeEncounter.status === "prep"))) && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  disabled={isPending}
+                                  onClick={() => openSpellDialog(comb)}
+                                  className="border border-sky-400/60 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35 font-semibold"
+                                >
+                                  <Sparkles className="size-3.5" /> Mantra
+                                </Button>
+                              )}
                             <Button
                               type="button"
                               size="xs"
@@ -3012,6 +3424,20 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                             </div>
                           </div>
                         )}
+
+                        {/* Incapacitated Warning Banner (Stunned / Paralyzed / Incapacitated) on Active Turn */}
+                        {isTurn &&
+                          (() => {
+                            const incap = getIncapacitatingCondition(
+                              comb.conditions,
+                            );
+                            if (!incap) return null;
+                            return (
+                              <div className="rounded border border-crimson-soft/70 bg-crimson-rpg/20 px-3 py-1.5 text-xs font-semibold text-red-100">
+                                ⚠️ Tidak bisa beraksi ({incap}) saat giliran ini!
+                              </div>
+                            );
+                          })()}
 
                         {/* 4 Official D&D 5e Basic Combat Actions on Active Turn (Dash / Dodge / Disengage / Help) */}
                         {isTurn &&
@@ -3892,6 +4318,188 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
               </form>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ✨ Combat Spell Auto-Roll Modal (4 SRD Types: Attack / Heal / Save / Utility) */}
+      <Dialog
+        open={Boolean(spellCaster)}
+        onOpenChange={(open) => {
+          if (!open) setSpellCaster(null);
+        }}
+      >
+        <DialogContent className="border-sky-400/50 bg-obsidian text-parchment sm:max-w-lg">
+          {spellCaster &&
+            activeEncounter &&
+            (() => {
+              const pc = spellCaster.character_id
+                ? partyCharMap.get(spellCaster.character_id)
+                : null;
+              const spells = pc?.spells ?? [];
+              const chosenSpell =
+                spells.find((s) => s.spellId === selectedSpellId) ??
+                spells[0] ??
+                null;
+              const profile = chosenSpell
+                ? classifyCombatSpell({
+                    name: chosenSpell.name,
+                    slug: chosenSpell.slug,
+                    level: chosenSpell.level,
+                    rangeText: chosenSpell.rangeText,
+                    description: chosenSpell.description,
+                    casterLevel: pc?.level ?? 1,
+                  })
+                : null;
+              const catLabel =
+                profile?.category === "attack"
+                  ? "⚔️ Spell Attack (1d20 + Spell Atk vs AC)"
+                  : profile?.category === "heal"
+                    ? "💚 Spell Heal (Auto-Roll HP + Sync Sheet)"
+                    : profile?.category === "save"
+                      ? `🔥 Saving Throw (${(profile.saveAbility ?? "dex").toUpperCase()} Save vs DC)`
+                      : "✨ Utilitas / Buff (Aktif Langsung)";
+              const targetList =
+                profile?.category === "heal"
+                  ? activeEncounter.combatants.filter(
+                      (c) => c.kind === "pc" || c.kind === "npc",
+                    )
+                  : activeEncounter.combatants.filter(
+                      (c) => c.id !== spellCaster.id && (data.isDm || !c.is_hidden),
+                    );
+
+              return (
+                <>
+                  <DialogHeader>
+                    <DialogTitle className="font-display text-lg text-sky-300 flex items-center gap-2">
+                      <Sparkles className="size-4 text-sky-400" />
+                      Rapal Mantra — {spellCaster.name}
+                    </DialogTitle>
+                    <DialogDescription className="text-xs text-ink-secondary">
+                      Pilih mantra &amp; target: dadu serangan, heal, damage, dan efek kondisi otomatis diproses sesuai aturan D&amp;D 5e.
+                    </DialogDescription>
+                  </DialogHeader>
+
+                  <form onSubmit={handleCastCombatSpell} className="space-y-3 text-xs">
+                    <div className="space-y-1">
+                      <Label className="text-xs text-parchment">Pilih Mantra</Label>
+                      <FantasySelect
+                        aria-label="Pilih mantra combat"
+                        value={chosenSpell?.spellId ?? ""}
+                        onValueChange={(nextId) => {
+                          setSelectedSpellId(nextId);
+                          const sp = spells.find((s) => s.spellId === nextId);
+                          if (sp) {
+                            const nextProf = classifyCombatSpell({
+                              name: sp.name,
+                              slug: sp.slug,
+                              level: sp.level,
+                              rangeText: sp.rangeText,
+                              description: sp.description,
+                              casterLevel: pc?.level ?? 1,
+                            });
+                            if (nextProf.category === "heal") {
+                              setSpellTargetId(spellCaster.id);
+                            }
+                          }
+                        }}
+                        options={spells.map((sp) => ({
+                          value: sp.spellId,
+                          label: `${sp.name} (${sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`} · ${getSpellRangeSquares(sp.rangeText).label})`,
+                        }))}
+                      />
+                    </div>
+
+                    {chosenSpell && profile && (
+                      <div className="rounded-md border border-sky-400/35 bg-abyss/85 p-2.5 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <Badge className="bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[10px]">
+                            {catLabel}
+                          </Badge>
+                          {profile.diceFormula && (
+                            <span className="font-mono text-[11px] font-bold text-gold-bright">
+                              Dadu: {profile.diceFormula}
+                              {profile.addsSpellMod ? " + Spell Mod" : ""}
+                            </span>
+                          )}
+                        </div>
+                        {profile.effectNoteId && (
+                          <p className="text-[11px] text-ink-secondary">
+                            {profile.effectNoteId}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {profile && profile.category !== "utility" && (
+                      <div className="space-y-1">
+                        <Label className="text-xs text-parchment">
+                          {profile.category === "heal"
+                            ? "Target Rekan / Diri Sendiri"
+                            : "Target Musuh"}
+                        </Label>
+                        <FantasySelect
+                          aria-label="Target mantra"
+                          value={spellTargetId}
+                          onValueChange={setSpellTargetId}
+                          options={targetList.map((c) => ({
+                            value: c.id,
+                            label: `${c.name}${c.kind === "pc" ? ` (HP ${c.hp_current}/${c.hp_max})` : ` (AC ${c.armor_class})`}`,
+                          }))}
+                        />
+                      </div>
+                    )}
+
+                    {profile?.category === "attack" && data.isDm && (
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(["normal", "advantage", "disadvantage"] as const).map(
+                          (m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => setSpellRollMode(m)}
+                              className={cn(
+                                "rounded border px-2 py-1 text-[11px] font-semibold capitalize",
+                                spellRollMode === m
+                                  ? "border-gold bg-gold text-abyss"
+                                  : "border-border bg-abyss text-ink-secondary",
+                              )}
+                            >
+                              {m}
+                            </button>
+                          ),
+                        )}
+                      </div>
+                    )}
+
+                    <DialogFooter className="gap-2 pt-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setSpellCaster(null)}
+                        className="border-border bg-surface"
+                      >
+                        Batal
+                      </Button>
+                      <Button
+                        type="submit"
+                        disabled={isPending || !chosenSpell}
+                        className="bg-sky-500 text-abyss font-bold hover:bg-sky-400"
+                      >
+                        {isPending && <Loader2 className="size-3.5 animate-spin" />}
+                        <Sparkles className="size-3.5" />
+                        {profile?.category === "attack"
+                          ? "Lempar Serangan Mantra!"
+                          : profile?.category === "heal"
+                            ? "Roll Heal & Pulihkan HP!"
+                            : profile?.category === "save"
+                              ? "Rapal & Roll Damage!"
+                              : "Aktifkan Mantra"}
+                      </Button>
+                    </DialogFooter>
+                  </form>
+                </>
+              );
+            })()}
         </DialogContent>
       </Dialog>
 

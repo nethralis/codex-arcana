@@ -4,7 +4,10 @@ import {
   getCachedSrdOfficialMonsters,
   getCachedSrdSpells,
 } from "./srd-cache";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  createAdminSupabaseClient,
+  createServerSupabaseClient,
+} from "@/lib/supabase/server";
 
 function mergeAndSortMonsters(
   official: MonsterRow[],
@@ -33,12 +36,15 @@ import type { SkillCheckRequestView } from "./skill-checks-data";
 
 export interface EncounterWithCombatants extends EncounterRow {
   combatants: EncounterCombatantRow[];
+  /** Authoritative active turn combatant ID computed against the FULL sorted list (including hidden monsters) to prevent off-by-one turn mismatches for players. */
+  activeTurnCombatantId?: string | null;
 }
 
 export interface PartyCombatWeapon {
   id: string;
   name: string;
   equipped: boolean;
+  ranged: boolean;
   toHitBonus: number;
   damageDice: string;
   damageType: string;
@@ -46,6 +52,7 @@ export interface PartyCombatWeapon {
 
 export interface PartyCombatSpell {
   id: string;
+  spellId: string;
   slug: string;
   name: string;
   level: number;
@@ -278,6 +285,7 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
     const arr = spellsByChar.get(cs.character_id) ?? [];
     arr.push({
       id: cs.id,
+      spellId: sp.id,
       slug: sp.slug,
       name: sp.name,
       level: sp.level,
@@ -325,6 +333,7 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
           id: w.id,
           name: w.name,
           equipped: w.equipped,
+          ranged: Boolean(w.weapon_ranged),
           toHitBonus: computed.attackBonus,
           damageDice: computed.damageDice,
           damageType: w.damage_type ?? "slashing",
@@ -359,6 +368,46 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
     combByEnc.set(row.encounter_id, list);
   }
 
+  // Authoritatively compute activeTurnCombatantId from FULL encounter_combatants (including is_hidden)
+  // so players never suffer an off-by-one turn mismatch when a hidden monster precedes them in initiative!
+  const activeTurnIdByEnc = new Map<string, string | null>();
+  if (rawEncounters.length > 0) {
+    const admin = createAdminSupabaseClient();
+    const { data: fullCombs } = await admin
+      .from("encounter_combatants")
+      .select("id, encounter_id, initiative, dex_tiebreaker, kind, name")
+      .in(
+        "encounter_id",
+        rawEncounters.map((e) => e.id),
+      );
+    const fullByEnc = new Map<
+      string,
+      Array<{
+        id: string;
+        initiative: number;
+        dexTiebreaker: number;
+        kind: EncounterCombatantRow["kind"];
+        name: string;
+      }>
+    >();
+    for (const row of fullCombs ?? []) {
+      const arr = fullByEnc.get(row.encounter_id) ?? [];
+      arr.push({
+        id: row.id,
+        initiative: row.initiative,
+        dexTiebreaker: row.dex_tiebreaker,
+        kind: row.kind,
+        name: row.name,
+      });
+      fullByEnc.set(row.encounter_id, arr);
+    }
+    for (const enc of rawEncounters) {
+      const fullSorted = sortCombatantsByInitiative(fullByEnc.get(enc.id) ?? []);
+      const idx = Math.min(enc.active_turn_index, Math.max(0, fullSorted.length - 1));
+      activeTurnIdByEnc.set(enc.id, fullSorted[idx]?.id ?? null);
+    }
+  }
+
   const encounters: EncounterWithCombatants[] = rawEncounters.map((enc) => {
     const sorted = sortCombatantsByInitiative(
       (combByEnc.get(enc.id) ?? []).map((c) => ({
@@ -369,6 +418,7 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
     return {
       ...enc,
       combatants: sorted,
+      activeTurnCombatantId: activeTurnIdByEnc.get(enc.id) ?? null,
     };
   });
 

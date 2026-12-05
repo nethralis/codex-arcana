@@ -3,6 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, ItemCategory, ItemRarity, Json } from "@/types/database";
 import { getShopForPack, type VillageShopCatalog } from "@/game/adventures/shops";
 import { getCachedSrdSpells } from "@/lib/data/srd-cache";
+import { createAdminSupabaseClient } from "@/lib/supabase/server";
+import { sortCombatantsByInitiative } from "@/game/combat/engine";
 
 export interface PlayerCharacterHudCompanion {
   name: string;
@@ -319,16 +321,15 @@ export async function getCampaignLiveExtras(
 
   let activeTurnCharacterId: string | null = null;
   if (activeEncRes.data?.id) {
-    const { data: combs } = await supabase
+    const admin = createAdminSupabaseClient();
+    const { data: combs } = await admin
       .from("encounter_combatants")
-      .select("id, character_id, initiative, dex_tiebreaker, name")
+      .select("id, character_id, initiative, dex_tiebreaker, kind, name")
       .eq("encounter_id", activeEncRes.data.id);
     if (combs && combs.length > 0) {
-      const sorted = [...combs].sort((a, b) => {
-        if (b.initiative !== a.initiative) return b.initiative - a.initiative;
-        if (b.dex_tiebreaker !== a.dex_tiebreaker) return b.dex_tiebreaker - a.dex_tiebreaker;
-        return a.name.localeCompare(b.name);
-      });
+      const sorted = sortCombatantsByInitiative(
+        combs.map((c) => ({ ...c, dexTiebreaker: c.dex_tiebreaker })),
+      );
       const idx = Math.min(
         activeEncRes.data.active_turn_index ?? 0,
         Math.max(0, sorted.length - 1),

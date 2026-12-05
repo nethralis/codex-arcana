@@ -37,6 +37,7 @@ import {
 import { resolvePlayerActionProposalAction } from "@/app/(app)/campaigns/live-action-actions";
 import { respondPlayerAttackApprovalAction } from "@/app/(app)/combat/actions";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import {
   useDmLiveFeedStore,
@@ -114,6 +115,7 @@ export function DmActionHub({
   const router = useRouter();
   const requestOpenGallery = useDmGalleryStore((s) => s.requestOpenGallery);
   const [hubOpen, setHubOpen] = useState(false);
+  useBodyScrollLock(hubOpen);
   const [activeTab, setActiveTab] = useState<DmHubTab>("controls");
   const [skillDialogOpen, setSkillDialogOpen] = useState(false);
   const [handoutPreviewOpen, setHandoutPreviewOpen] = useState(false);

@@ -30,6 +30,7 @@ import type { VillageShopCatalog } from "@/game/adventures/shops";
 import { formatCheckWithModifier } from "@/game/skills/check-engine";
 import { resolveSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { usePlayerHubStore } from "@/stores/player-hub-store";
@@ -104,6 +105,7 @@ export function PlayerActionHub({
 
   const [hubOpen, setHubOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  useBodyScrollLock(hubOpen);
   const [expandedSections, setExpandedSections] = useState<
     Record<HubSectionKey, boolean>
   >({

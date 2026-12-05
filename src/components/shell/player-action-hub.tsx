@@ -276,13 +276,34 @@ export function PlayerActionHub({
       // Live party spell cast notice ("Ash menggunakan Fire Bolt!")
       if (eventType === "combat" && source === "spell_cast" && meta) {
         if (typeof meta.summary === "string") {
-          toast.info(meta.summary, { id: "combat-spell-live", duration: 5000 });
+          toast.info(meta.summary, { id: "combat-spell-live", duration: 4500 });
         }
         void fetchLive({ force: false });
         return;
       }
 
-      // Live Animal Companion granted by DM -> 0ms instant Avatar HUD update + celebratory toast!
+      // Live Quest/NPC item granted by DM -> auto-dismissing toast + instant Tas refresh!
+      if (eventType === "character" && source === "item_granted" && meta) {
+        const recipients = Array.isArray(meta.recipients)
+          ? (meta.recipients as Array<{ userId?: string }>)
+          : [];
+        const isRecipient = recipients.some((r) => r?.userId === currentUserId);
+        if (isRecipient) {
+          const itemName =
+            typeof meta.itemName === "string" ? meta.itemName : "Item Baru";
+          const qty = typeof meta.quantity === "number" ? meta.quantity : 1;
+          const giver =
+            typeof meta.giverName === "string" ? meta.giverName : "DM";
+          toast.success(
+            `🎁 Kamu menerima ${qty}× ${itemName} dari ${giver}! (Masuk Tas · 📜 Quest)`,
+            { id: "item-granted-live", duration: 4500 },
+          );
+          void fetchLive({ force: true });
+        }
+        return;
+      }
+
+      // Live Animal Companion granted by DM -> 0ms instant Avatar HUD update + auto-dismissing toast!
       if (eventType === "character" && source === "companion_granted" && meta) {
         const targetUid =
           typeof meta.targetUserId === "string" ? meta.targetUserId : null;
@@ -295,7 +316,7 @@ export function PlayerActionHub({
             typeof meta.description === "string" ? meta.description : null;
           toast.success(
             `🐾 ${companionName} kini menjadi Companion setiamu! Lihat di Avatar HUD.`,
-            { id: "companion-granted-live", duration: 7000 },
+            { id: "companion-granted-live", duration: 4500 },
           );
           setLiveState((prev) => {
             const baseChar = prev?.activePlayerCharacter ?? initialCharacter;
@@ -403,6 +424,15 @@ export function PlayerActionHub({
     },
     refreshRouter: false,
   });
+
+  // Auto-dismiss Short / Long Rest notice after 4.5s so players never have to close it manually
+  useEffect(() => {
+    if (!restNotice) return;
+    const timer = setTimeout(() => {
+      setRestNotice(null);
+    }, 4500);
+    return () => clearTimeout(timer);
+  }, [restNotice]);
 
   function toggleSection(key: HubSectionKey) {
     setExpandedSections((prev) => ({ ...prev, [key]: !prev[key] }));

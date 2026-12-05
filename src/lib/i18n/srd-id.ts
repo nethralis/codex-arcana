@@ -1,26 +1,34 @@
 import type { Locale } from "./translations";
 
 const CASTING_TIME_ID: Record<string, string> = {
-  Action: "Aksi",
-  "Bonus Action": "Aksi Bonus",
-  Reaction: "Reaksi",
+  Action: "Action",
+  "1 action": "1 Action",
+  "Bonus Action": "Bonus Action",
+  "1 bonus action": "1 Bonus Action",
+  Reaction: "Reaction",
+  "1 reaction": "1 Reaction",
+  "1 minute": "1 menit",
+  "10 minutes": "10 menit",
+  "1 hour": "1 jam",
 };
 
 const RANGE_ID: Record<string, string> = {
-  Self: "Diri sendiri",
-  Touch: "Sentuhan",
-  "Self (15-ft cube)": "Diri sendiri (kubus 15 kaki)",
-  "Self (15-ft emanation)": "Diri sendiri (pancaran 15 kaki)",
-  "Self (30-ft aura)": "Diri sendiri (aura 30 kaki)",
-  "Self (60-ft cone)": "Diri sendiri (kerucut 60 kaki)",
+  Self: "Diri sendiri (Self)",
+  Touch: "Touch (Sentuhan)",
+  "Self (15-ft cube)": "Diri sendiri (kubus 15 ft)",
+  "Self (15-ft emanation)": "Diri sendiri (pancaran 15 ft)",
+  "Self (30-ft aura)": "Diri sendiri (aura 30 ft)",
+  "Self (60-ft cone)": "Diri sendiri (kerucut 60 ft)",
 };
 
 const DURATION_ID: Record<string, string> = {
   Instantaneous: "Seketika",
   "1 round": "1 ronde",
   "1 minute": "1 menit",
+  "10 minutes": "10 menit",
   "1 hour": "1 jam",
   "8 hours": "8 jam",
+  "24 hours": "24 jam",
   "Up to 1 minute": "Hingga 1 menit",
   "Up to 10 minutes": "Hingga 10 menit",
   "Up to 1 hour": "Hingga 1 jam",
@@ -191,153 +199,153 @@ const BACKGROUND_FEATURE_ID: Record<string, { name: string; desc: string }> = {
 
 const SPELL_ID: Record<string, { desc: string; higher?: string }> = {
   "eldritch-blast": {
-    desc: "Lontarkan berkas energi force yang menyambar. Lakukan serangan mantra jarak jauh ke satu makhluk atau objek dalam jangkauan; jika kena, target menerima 1d10 damage Force.",
+    desc: "Lontarkan berkas energi force yang menyambar. Lakukan Ranged Spell Attack ke satu makhluk atau objek dalam Range; jika kena, target menerima 1d10 damage Force.",
     higher: "Menciptakan berkas tambahan di level karakter lebih tinggi: 2 berkas di level 5, 3 di level 11, dan 4 di level 17.",
   },
   "fire-bolt": {
-    desc: "Luncurkan percikan api ke satu makhluk atau objek dalam jangkauan. Lakukan serangan mantra jarak jauh; jika kena, target menerima 1d10 damage Api.",
-    higher: "Damage meningkat +1d10 di level 5 (2d10), level 11 (3d10), dan level 17 (4d10).",
+    desc: "Luncurkan percikan api ke satu makhluk atau objek dalam Range. Lakukan Ranged Spell Attack; jika kena, target menerima 1d10 damage Fire.",
+    higher: "Damage bertambah +1d10 di level 5 (2d10), level 11 (3d10), dan level 17 (4d10).",
   },
   guidance: {
-    desc: "Sentuh satu makhluk yang bersedia dan pilih satu skill. Hingga mantra berakhir, makhluk tersebut menambahkan 1d4 pada cek atribut dengan skill tersebut.",
+    desc: "Sentuh (Touch) satu makhluk yang bersedia dan pilih satu skill. Selama Concentration aktif, makhluk tersebut menambahkan 1d4 pada cek skill tersebut.",
   },
   light: {
-    desc: "Sentuh satu objek berukuran Besar atau lebih kecil yang tidak dipegang musuh. Objek memancarkan Cahaya Terang radius 20 kaki dan Cahaya Redup 20 kaki tambahan.",
+    desc: "Sentuh (Touch) satu objek berukuran Besar atau lebih kecil yang tidak dipegang musuh. Objek memancarkan Cahaya Terang radius 20 ft dan Cahaya Redup 20 ft tambahan.",
   },
   "mage-hand": {
-    desc: "Tangan spektral melayang muncul di titik dalam jangkauan. Dapat memanipulasi benda, membuka pintu/peti tak terkunci, atau menuang botol (maks 10 lb); tidak bisa menyerang.",
+    desc: "Tangan spektral melayang muncul di titik dalam Range. Dapat memanipulasi benda, membuka pintu/peti tak terkunci, atau menuang botol (maks 10 lb); tidak bisa melakukan Attack.",
   },
   prestidigitation: {
     desc: "Melakukan trik sihir ringan: efek sensorik tak berbahaya, menyalakan/memadamkan lilin atau obor, membersihkan/mengotori benda, mengubah suhu/rasa, atau memunculkan pernak-pernik sesaat.",
   },
   "sacred-flame": {
-    desc: "Cahaya bak api turun menyambar makhluk yang terlihat dalam jangkauan. Target harus lolos Dexterity Save (mengabaikan perlindungan) atau menerima 1d8 damage Radiant.",
-    higher: "Damage meningkat +1d8 di level 5 (2d8), level 11 (3d8), dan level 17 (4d8).",
+    desc: "Cahaya bak api turun menyambar makhluk yang terlihat dalam Range. Target wajib lolos Dexterity Saving Throw (mengabaikan cover) atau menerima 1d8 damage Radiant.",
+    higher: "Damage bertambah +1d8 di level 5 (2d8), level 11 (3d8), dan level 17 (4d8).",
   },
   "vicious-mockery": {
-    desc: "Lontarkan rentetan ejekan bersuhir pada makhluk yang mendengarmu. Jika gagal Wisdom Save, target menerima 1d6 damage Psychic dan terkena Disadvantage pada serangan berikutnya.",
-    higher: "Damage meningkat +1d6 di level 5 (2d6), level 11 (3d6), dan level 17 (4d6).",
+    desc: "Lontarkan rentetan ejekan sihir pada makhluk yang mendengarmu. Jika gagal Wisdom Saving Throw, target menerima 1d6 damage Psychic dan terkena Disadvantage pada Attack berikutnya.",
+    higher: "Damage bertambah +1d6 di level 5 (2d6), level 11 (3d6), dan level 17 (4d6).",
   },
   bless: {
-    desc: "Berkati hingga tiga makhluk dalam jangkauan. Setiap kali target melakukan lemparan serangan atau saving throw sebelum mantra berakhir, tambahkan 1d4 pada hasilnya.",
-    higher: "Menambah 1 target ekstra untuk setiap level slot di atas level 1.",
+    desc: "Berkati hingga tiga makhluk dalam Range. Setiap kali target melakukan Attack atau Saving Throw sebelum mantra berakhir, tambahkan 1d4 pada hasilnya.",
+    higher: "Menambah 1 target ekstra untuk setiap level Spell Slot di atas level 1.",
   },
   "cure-wounds": {
-    desc: "Makhluk yang kamu sentuh memulihkan HP sebesar 2d8 + modifier atribut sihir milikmu.",
-    higher: "Pemulihan bertambah +2d8 untuk setiap level slot di atas level 1.",
+    desc: "Makhluk yang kamu sentuh (Touch) mendapatkan Heal dan memulihkan Hit Points sebesar 2d8 + modifier kemampuan sihirmu.",
+    higher: "Jumlah Heal bertambah +2d8 untuk setiap level Spell Slot di atas level 1.",
   },
   "detect-magic": {
-    desc: "Merasakan keberadaan efek sihir dalam radius 30 kaki dan dapat menggunakan aksi Magic untuk mengenali aura serta aliran sihirnya.",
+    desc: "Merasakan keberadaan efek sihir dalam Range 30 ft dan dapat menggunakan Action untuk mengenali aura serta aliran sihirnya.",
   },
   "faerie-fire": {
-    desc: "Objek dan makhluk di dalam kubus 20 kaki diselimuti cahaya biru, hijau, atau ungu jika gagal Dexterity Save. Serangan ke target mendapat Advantage dan target tidak bisa menikmati status Invisible.",
+    desc: "Objek dan makhluk di dalam kubus 20 ft diselimuti cahaya biru, hijau, atau ungu jika gagal Dexterity Saving Throw. Attack terhadap target mendapat Advantage dan target tidak bisa memanfaatkan status Invisible.",
   },
   "guiding-bolt": {
-    desc: "Kilatan cahaya suci melesat ke arah makhluk. Lakukan serangan mantra jarak jauh; jika kena, target menerima 4d6 damage Radiant dan serangan berikutnya padanya mendapat Advantage.",
-    higher: "Damage bertambah +1d6 untuk setiap level slot di atas level 1.",
+    desc: "Kilatan cahaya suci melesat ke arah makhluk. Lakukan Ranged Spell Attack; jika kena, target menerima 4d6 damage Radiant dan Attack berikutnya ke target mendapat Advantage.",
+    higher: "Damage bertambah +1d6 untuk setiap level Spell Slot di atas level 1.",
   },
   "healing-word": {
-    desc: "Satu makhluk pilihanmu yang terlihat dalam jangkauan memulihkan HP sebesar 2d4 + modifier atribut sihir milikmu.",
-    higher: "Pemulihan bertambah +2d4 untuk setiap level slot di atas level 1.",
+    desc: "Satu makhluk pilihanmu yang terlihat dalam Range mendapatkan Heal dan memulihkan Hit Points sebesar 2d4 + modifier kemampuan sihirmu.",
+    higher: "Jumlah Heal bertambah +2d4 untuk setiap level Spell Slot di atas level 1.",
   },
   hex: {
-    desc: "Kutuk satu makhluk dalam jangkauan: berikan tambahan 1d6 damage Necrotic setiap kali seranganmu mengenainya, serta berikan Disadvantage pada cek atribut yang kamu pilih.",
-    higher: "Durasi menjadi 4 jam dengan slot level 2, 8 jam di level 3–4, atau 24 jam di level 5+.",
+    desc: "Kutuk satu makhluk dalam Range: berikan tambahan 1d6 damage Necrotic setiap kali Attack-mu mengenainya, serta berikan Disadvantage pada cek ability yang kamu pilih.",
+    higher: "Durasi menjadi 4 jam dengan Spell Slot level 2, 8 jam di level 3–4, atau 24 jam di level 5+.",
   },
   "hunters-mark": {
-    desc: "Tandai mangsa secara mistis dalam jangkauan. Berikan tambahan 1d6 damage Force tiap kali seranganmu mengenainya, serta Advantage pada cek Perception/Survival untuk melacaknya.",
-    higher: "Durasi hingga 8 jam dengan slot level 3–4, atau 24 jam dengan slot level 5+.",
+    desc: "Tandai mangsa secara mistis dalam Range. Berikan tambahan 1d6 damage Force tiap kali Attack-mu mengenainya, serta Advantage pada cek Perception/Survival untuk melacaknya.",
+    higher: "Durasi hingga 8 jam dengan Spell Slot level 3–4, atau 24 jam dengan Spell Slot level 5+.",
   },
   "mage-armor": {
-    desc: "Sentuh satu makhluk tanpa zirah yang bersedia; Armor Class dasarnya menjadi 13 + modifier DEX hingga mantra berakhir atau ia mengenakan zirah.",
+    desc: "Sentuh (Touch) satu makhluk tanpa zirah yang bersedia; Armor Class (AC) dasarnya menjadi 13 + modifier DEX hingga mantra berakhir atau ia mengenakan zirah.",
   },
   "magic-missile": {
-    desc: "Menciptakan tiga panah cahaya force yang otomatis mengenai makhluk pilihanmu yang terlihat dalam jangkauan, masing-masing menghasilkan 1d4 + 1 damage Force.",
-    higher: "Menambah 1 panah sihir ekstra untuk setiap level slot di atas level 1.",
+    desc: "Menciptakan tiga panah cahaya force yang otomatis mengenai makhluk pilihanmu yang terlihat dalam Range, masing-masing menghasilkan 1d4 + 1 damage Force.",
+    higher: "Menambah 1 panah sihir ekstra untuk setiap level Spell Slot di atas level 1.",
   },
   "shield-spell": {
-    desc: "Reaksi saat terkena serangan atau menjadi target Magic Missile: mendapat bonus +5 AC (termasuk terhadap serangan pemicu) dan kebal terhadap Magic Missile hingga awal giliranmu berikutnya.",
+    desc: "Reaction saat terkena Attack atau menjadi target Magic Missile: mendapat bonus +5 AC (termasuk terhadap serangan pemicu) dan kebal terhadap Magic Missile hingga awal giliranmu berikutnya.",
   },
   sleep: {
-    desc: "Makhluk pilihanmu dalam bola radius 5 kaki harus lolos Wisdom Save atau menjadi Incapacitated hingga akhir giliran berikutnya, lalu tertidur (Unconscious) jika gagal save kedua.",
+    desc: "Makhluk pilihanmu dalam bola radius 5 ft harus lolos Wisdom Saving Throw atau menjadi Incapacitated hingga akhir giliran berikutnya, lalu tertidur (Unconscious) jika gagal Saving Throw kedua.",
   },
   thunderwave: {
-    desc: "Gelombang kejut menyapu kubus 15 kaki. Makhluk di dalamnya melakukan Constitution Save; jika gagal menerima 2d8 damage Petir dan terdorong 10 kaki, atau setengah damage jika berhasil.",
-    higher: "Damage bertambah +1d8 untuk setiap level slot di atas level 1.",
+    desc: "Gelombang kejut menyapu kubus 15 ft. Makhluk di dalamnya melakukan Constitution Saving Throw; jika gagal menerima 2d8 damage Thunder dan terdorong 10 ft, atau setengah damage jika berhasil.",
+    higher: "Damage bertambah +1d8 untuk setiap level Spell Slot di atas level 1.",
   },
   "hold-person": {
-    desc: "Pilih satu Humanoid yang terlihat dalam jangkauan. Target harus lolos Wisdom Save atau lumpuh (Paralyzed) selama durasi (mengulang save di akhir tiap gilirannya).",
-    higher: "Menambah 1 target Humanoid ekstra untuk setiap level slot di atas level 2.",
+    desc: "Pilih satu Humanoid yang terlihat dalam Range. Target harus lolos Wisdom Saving Throw atau lumpuh (Paralyzed) selama durasi (mengulang Saving Throw di akhir tiap gilirannya).",
+    higher: "Menambah 1 target Humanoid ekstra untuk setiap level Spell Slot di atas level 2.",
   },
   invisibility: {
-    desc: "Makhluk yang disentuh menjadi Tak Terlihat (Invisible) hingga mantra berakhir. Efek langsung berakhir jika target menyerang, memberi damage, atau merapal mantra.",
-    higher: "Menambah 1 target ekstra untuk setiap level slot di atas level 2.",
+    desc: "Makhluk yang kamu sentuh (Touch) menjadi Invisible hingga mantra berakhir. Efek langsung berakhir jika target melakukan Attack, memberi damage, atau merapal mantra.",
+    higher: "Menambah 1 target ekstra untuk setiap level Spell Slot di atas level 2.",
   },
   "lesser-restoration": {
-    desc: "Sentuh satu makhluk dan akhiri satu kondisi padanya: Blinded, Deafened, Paralyzed, atau Poisoned.",
+    desc: "Sentuh (Touch) satu makhluk untuk menyembuhkan (Heal) satu kondisi padanya: Blinded, Deafened, Paralyzed, atau Poisoned.",
   },
   "misty-step": {
-    desc: "Diselimuti kabut perak sesaat, kamu berteleportasi hingga 30 kaki ke ruang kosong yang terlihat.",
+    desc: "Diselimuti kabut perak sesaat, kamu berteleportasi hingga 30 ft ke ruang kosong yang terlihat.",
   },
   "scorching-ray": {
-    desc: "Lontarkan tiga berkas api ke target dalam jangkauan. Lakukan serangan mantra jarak jauh untuk tiap berkas; jika kena, menghasilkan 2d6 damage Api.",
-    higher: "Menambah 1 berkas api ekstra untuk setiap level slot di atas level 2.",
+    desc: "Lontarkan tiga berkas api ke target dalam Range. Lakukan Ranged Spell Attack untuk tiap berkas; jika kena, menghasilkan 2d6 damage Fire.",
+    higher: "Menambah 1 berkas api ekstra untuk setiap level Spell Slot di atas level 2.",
   },
   shatter: {
-    desc: "Ledakan dentingan keras meletus dalam bola radius 10 kaki. Makhluk melakukan Constitution Save; menerima 3d8 damage Petir jika gagal atau setengahnya jika berhasil.",
-    higher: "Damage bertambah +1d8 untuk setiap level slot di atas level 2.",
+    desc: "Ledakan dentingan keras meletus dalam bola radius 10 ft. Makhluk melakukan Constitution Saving Throw; menerima 3d8 damage Thunder jika gagal atau setengahnya jika berhasil.",
+    higher: "Damage bertambah +1d8 untuk setiap level Spell Slot di atas level 2.",
   },
   "spiritual-weapon": {
-    desc: "Menciptakan senjata spektral melayang yang menyerang secara jarak dekat saat dirapal dan sebagai Aksi Bonus di giliran berikutnya, memberi 1d8 + modifier sihir damage Force.",
-    higher: "Damage bertambah +1d8 untuk setiap level slot di atas level 2.",
+    desc: "Menciptakan senjata spektral melayang yang melakukan Melee Spell Attack saat dirapal dan sebagai Bonus Action di giliran berikutnya, memberi 1d8 + modifier sihir damage Force.",
+    higher: "Damage bertambah +1d8 untuk setiap level Spell Slot di atas level 2.",
   },
   web: {
-    desc: "Memunculkan jaring lengket tebal memenuhi kubus 20 kaki sebagai Medan Sulit yang mengaburkan pandangan dan mengikat (Restrained) makhluk yang gagal Dexterity Save.",
+    desc: "Memunculkan jaring lengket tebal memenuhi kubus 20 ft sebagai Medan Sulit yang mengaburkan pandangan dan mengikat (Restrained) makhluk yang gagal Dexterity Saving Throw.",
   },
   counterspell: {
-    desc: "Reaksi saat melihat makhluk dalam 60 kaki merapal mantra: target melakukan Constitution Save; jika gagal, mantra musuh buyar tanpa efek (slot tidak hangus).",
+    desc: "Reaction saat melihat makhluk dalam Range 60 ft merapal mantra: target melakukan Constitution Saving Throw; jika gagal, mantra musuh buyar tanpa efek (Spell Slot musuh tidak hangus).",
   },
   "dispel-magic": {
-    desc: "Pilih satu makhluk, objek, atau efek sihir dalam jangkauan. Mantra level 3 ke bawah langsung berakhir; untuk level lebih tinggi, lakukan cek atribut sihir (DC 10 + level mantra).",
-    higher: "Otomatis mengakhiri mantra yang levelnya kurang dari atau sama dengan slot yang dipakai.",
+    desc: "Pilih satu makhluk, objek, atau efek sihir dalam Range. Mantra level 3 ke bawah langsung berakhir; untuk level lebih tinggi, lakukan cek kemampuan sihir (DC 10 + level mantra).",
+    higher: "Otomatis mengakhiri mantra yang levelnya kurang dari atau sama dengan Spell Slot yang dipakai.",
   },
   fireball: {
-    desc: "Kilatan terang melesat dari jarimu ke titik tujuan dan meledak menjadi bola api radius 20 kaki. Makhluk melakukan Dexterity Save, menerima 8d6 damage Api jika gagal atau setengah jika berhasil.",
-    higher: "Damage bertambah +1d6 untuk setiap level slot di atas level 3.",
+    desc: "Kilatan terang melesat dari jarimu ke titik tujuan dan meledak menjadi bola api radius 20 ft. Makhluk melakukan Dexterity Saving Throw, menerima 8d6 damage Fire jika gagal atau setengah jika berhasil.",
+    higher: "Damage bertambah +1d6 untuk setiap level Spell Slot di atas level 3.",
   },
   fly: {
-    desc: "Sentuh satu makhluk bersedia; selama durasi, target memperoleh kecepatan terbang 60 kaki dan dapat melayang di tempat.",
-    higher: "Menambah 1 target ekstra untuk setiap level slot di atas level 3.",
+    desc: "Sentuh (Touch) satu makhluk bersedia; selama Concentration bertahan, target memperoleh kecepatan terbang (Fly Speed) 60 ft dan dapat melayang di tempat.",
+    higher: "Menambah 1 target ekstra untuk setiap level Spell Slot di atas level 3.",
   },
   haste: {
-    desc: "Kecepatan target berlipat ganda, mendapat +2 AC, Advantage Dexterity Save, serta 1 aksi tambahan tiap giliran (serangan senjata, Dash, Disengage, Hide, atau Utilize). Target lemas 1 giliran saat efek selesai.",
+    desc: "Kecepatan target berlipat ganda, mendapat +2 AC, Advantage Dexterity Saving Throw, serta 1 Action tambahan tiap giliran (1 Weapon Attack, Dash, Disengage, Hide, atau Utilize). Target lemas 1 giliran saat efek selesai.",
   },
   "hypnotic-pattern": {
-    desc: "Menenun pola warna memutar di kubus 30 kaki. Makhluk yang melihatnya melakukan Wisdom Save; jika gagal menjadi Charmed, Incapacitated, dan Kecepatan 0 hingga diguncang atau diserang.",
+    desc: "Menenun pola warna memutar di kubus 30 ft. Makhluk yang melihatnya melakukan Wisdom Saving Throw; jika gagal menjadi Charmed, Incapacitated, dan Speed 0 hingga diguncang atau terkena damage.",
   },
   revivify: {
-    desc: "Sentuh satu makhluk yang baru tewas dalam 1 menit terakhir. Makhluk tersebut hidup kembali dengan 1 HP.",
+    desc: "Sentuh (Touch) satu makhluk yang baru tewas dalam 1 menit terakhir. Makhluk tersebut hidup kembali dengan 1 Hit Point.",
   },
   "spirit-guardians": {
-    desc: "Roh pelindung mengelilingimu dalam pancaran 15 kaki, memotong setengah kecepatan musuh dan memberi 3d8 damage Radiant/Necrotic jika gagal Wisdom Save (setengah jika berhasil).",
-    higher: "Damage bertambah +1d8 untuk setiap level slot di atas level 3.",
+    desc: "Roh pelindung mengelilingimu dalam pancaran 15 ft, memotong setengah kecepatan musuh dan memberi 3d8 damage Radiant atau Necrotic jika gagal Wisdom Saving Throw (setengah jika berhasil).",
+    higher: "Damage bertambah +1d8 untuk setiap level Spell Slot di atas level 3.",
   },
   banishment: {
-    desc: "Berusaha membuang satu makhluk yang terlihat ke alam dimensi aman (atau alam asalnya) jika gagal Charisma Save.",
-    higher: "Menambah 1 target ekstra untuk setiap level slot di atas level 4.",
+    desc: "Berusaha membuang satu makhluk yang terlihat ke alam dimensi aman (atau alam asalnya) jika gagal Charisma Saving Throw.",
+    higher: "Menambah 1 target ekstra untuk setiap level Spell Slot di atas level 4.",
   },
   "dimension-door": {
-    desc: "Teleportasi dirimu beserta hingga satu sekutu bersedia (ukuran Sedang atau lebih kecil) dalam jarak 5 kaki menuju titik mana pun hingga 500 kaki.",
+    desc: "Teleportasi dirimu beserta hingga satu sekutu bersedia (ukuran Medium atau lebih kecil) dalam jarak 5 ft menuju titik mana pun hingga Range 500 ft.",
   },
   polymorph: {
-    desc: "Mengubah makhluk dalam jangkauan (Wisdom Save jika menolak) menjadi Binatang Buas dengan CR tidak melebihi level/CR target, memberikan Temp HP sebesar HP binatang tersebut.",
+    desc: "Mengubah makhluk dalam Range (Wisdom Saving Throw jika menolak) menjadi Beast dengan CR tidak melebihi level/CR target, memberikan Temp Hit Points sebesar HP Beast tersebut.",
   },
   "cone-of-cold": {
-    desc: "Hembusan udara beku menyembur dalam kerucut 60 kaki. Tiap makhluk melakukan Constitution Save, menerima 8d8 damage Es jika gagal atau setengah jika berhasil.",
-    higher: "Damage bertambah +1d8 untuk setiap level slot di atas level 5.",
+    desc: "Hembusan udara beku menyembur dalam kerucut 60 ft. Tiap makhluk melakukan Constitution Saving Throw, menerima 8d8 damage Cold jika gagal atau setengah jika berhasil.",
+    higher: "Damage bertambah +1d8 untuk setiap level Spell Slot di atas level 5.",
   },
   "greater-restoration": {
-    desc: "Alirkan energi positif pada makhluk yang disentuh untuk menghapus 1 tingkat Kelelahan, Charmed, Petrified, kutukan, atau pengurangan atribut/HP maksimal.",
+    desc: "Alirkan energi positif pada makhluk yang disentuh (Touch) untuk menghapus 1 tingkat Exhaustion, Charmed, Petrified, kutukan, atau pengurangan ability/maksimum Hit Points.",
   },
 };
 
@@ -411,7 +419,7 @@ export function translateCastingTime(raw: string, locale: Locale): string {
 export function translateRangeText(raw: string, locale: Locale): string {
   if (locale !== "id") return raw;
   if (RANGE_ID[raw]) return RANGE_ID[raw];
-  return raw.replace(/\bfeet\b/gi, "kaki").replace(/\bft\.?/gi, "kaki");
+  return raw.replace(/\bfeet\b/gi, "ft");
 }
 
 export function translateDuration(raw: string, locale: Locale): string {
@@ -488,13 +496,37 @@ export function translateBackgroundFeature(
   );
 }
 
+function translateSpellFallbackId(raw: string): string {
+  return raw
+    .replace(/Healing increases by (\S+) for each spell slot level above (\d+)\.?/gi, "Jumlah Heal bertambah +$1 untuk setiap level Spell Slot di atas level $2.")
+    .replace(/Damage increases by (\S+) for each spell slot level above (\d+)\.?/gi, "Damage bertambah +$1 untuk setiap level Spell Slot di atas level $2.")
+    .replace(/Target one additional (\w+) for each spell slot level above (\d+)\.?/gi, "Menambah 1 target $1 ekstra untuk setiap level Spell Slot di atas level $2.")
+    .replace(/A creature you touch regains Hit Points equal to/gi, "Makhluk yang kamu sentuh (Touch) mendapatkan Heal dan memulihkan Hit Points sebesar")
+    .replace(/your spellcasting ability modifier/gi, "modifier kemampuan sihirmu")
+    .replace(/within range/gi, "dalam Range")
+    .replace(/on a failed (\w+) saving throw/gi, "jika gagal $1 Saving Throw")
+    .replace(/must succeed on a (\w+) saving throw/gi, "wajib lolos $1 Saving Throw")
+    .replace(/for each spell slot level above (\d+)/gi, "untuk setiap level Spell Slot di atas level $1");
+}
+
+function normalizeSpellLookupKey(slugOrName: string): string {
+  return slugOrName
+    .trim()
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 export function translateSpellDesc(
   slug: string,
   fallback: string,
   locale: Locale,
 ): string {
   if (locale !== "id") return fallback;
-  return SPELL_ID[slug]?.desc ?? fallback;
+  const entry = SPELL_ID[slug] ?? SPELL_ID[normalizeSpellLookupKey(slug)];
+  if (entry?.desc) return entry.desc;
+  return translateSpellFallbackId(fallback);
 }
 
 export function translateSpellHigherLevel(
@@ -504,7 +536,9 @@ export function translateSpellHigherLevel(
 ): string | null {
   if (!fallback) return null;
   if (locale !== "id") return fallback;
-  return SPELL_ID[slug]?.higher ?? fallback;
+  const entry = SPELL_ID[slug] ?? SPELL_ID[normalizeSpellLookupKey(slug)];
+  if (entry?.higher) return entry.higher;
+  return translateSpellFallbackId(fallback);
 }
 
 export function translateItemDesc(

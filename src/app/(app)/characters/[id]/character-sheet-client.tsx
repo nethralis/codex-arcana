@@ -42,6 +42,11 @@ import {
   isRulesetId,
 } from "@/game/rulesets";
 import {
+  SKILL_SORT_OPTIONS,
+  sortSkillItems,
+  type SkillSortMode,
+} from "@/game/skills/skill-sort";
+import {
   abilityModifier,
   formatModifier,
   proficiencyBonus,
@@ -187,6 +192,7 @@ export function CharacterSheetClient({
     propSig: string;
     map: Map<string, SkillProficiencyLevel>;
   } | null>(null);
+  const [skillSort, setSkillSort] = useState<SkillSortMode>("highest");
 
   const condPropSig = `${character.active_conditions.join(",")}|${character.death_save_successes}:${character.death_save_failures}`;
   const [condOverride, setCondOverride] = useState<{
@@ -1281,29 +1287,54 @@ export function CharacterSheetClient({
               </section>
             </div>
 
-            {/* Right: Skills + Passive Perception */}
+            {/* Right: Skills + Quick Sort + Passive Perception */}
             <section className="rounded-md border border-border bg-abyss/50 p-4 space-y-3 lg:col-span-7">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-parchment">
                   Skills
                 </h2>
-                <span className="inline-flex items-center gap-1 font-mono text-xs text-gold">
-                  <Eye className="size-3.5" />{" "}
-                  <GlossaryTerm term="passive_perception">
-                    Passive {passPerc}
-                  </GlossaryTerm>
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center rounded-md border border-border bg-obsidian p-0.5 text-[10.5px]">
+                    {SKILL_SORT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSkillSort(opt.id)}
+                        className={cn(
+                          "rounded px-2 py-0.5 font-semibold transition-colors",
+                          skillSort === opt.id
+                            ? "bg-gold text-abyss"
+                            : "text-ink-secondary hover:text-parchment",
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="inline-flex items-center gap-1 font-mono text-xs text-gold">
+                    <Eye className="size-3.5" />{" "}
+                    <GlossaryTerm term="passive_perception">
+                      Passive {passPerc}
+                    </GlossaryTerm>
+                  </span>
+                </div>
               </div>
 
               <ul className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-                {ruleset.skills.map((sk) => {
-                  const prof = (skillMap.get(sk.key) ??
-                    "none") as SkillProficiencyLevel;
-                  const mod = skillModifier(
-                    liveAbilities[sk.ability],
-                    character.level,
-                    prof,
-                  );
+                {sortSkillItems(
+                  ruleset.skills.map((sk) => {
+                    const prof = (skillMap.get(sk.key) ??
+                      "none") as SkillProficiencyLevel;
+                    const modifier = skillModifier(
+                      liveAbilities[sk.ability],
+                      character.level,
+                      prof,
+                    );
+                    return { ...sk, prof, modifier };
+                  }),
+                  skillSort,
+                ).map((sk) => {
+                  const { prof, modifier: mod } = sk;
                   return (
                     <li
                       key={sk.key}

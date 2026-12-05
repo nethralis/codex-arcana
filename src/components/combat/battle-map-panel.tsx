@@ -54,7 +54,28 @@ interface BattleMapPanelProps {
   onDuplicateCombatant: (comb: EncounterCombatantRow) => void;
   onDeleteCombatant: (comb: EncounterCombatantRow) => void;
   onOpenAddCombatant: () => void;
-  onQuickAttack?: (comb: EncounterCombatantRow) => void;
+  onQuickAttack?: (
+    attacker: EncounterCombatantRow,
+    preselectedTargetId?: string,
+  ) => void;
+}
+
+/** Formats a compact token label (max 12 chars by default) for mobile & fullscreen readability. */
+export function formatCompactTokenName(name: string, maxLen = 12): string {
+  const clean = name.trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+
+/** Computes smart edge-aware placement for the floating token action popover so it never clips. */
+export function computeTokenPopoverPlacement(
+  xPct: number,
+  yPct: number,
+): { vertical: "above" | "below"; horizontal: "left" | "center" | "right" } {
+  return {
+    vertical: yPct > 55 ? "above" : "below",
+    horizontal: xPct < 26 ? "left" : xPct > 74 ? "right" : "center",
+  };
 }
 
 type TokenScaleMode = "small" | "normal" | "large";
@@ -247,11 +268,20 @@ export function BattleMapPanel({
     [encounter.combatants, isDm],
   );
 
-  const activeTurnId =
+  const activeTurnCombatant =
     encounter.status === "active" && encounter.combatants.length > 0
       ? encounter.combatants[
           Math.min(encounter.active_turn_index, encounter.combatants.length - 1)
-        ]?.id ?? null
+        ] ?? null
+      : null;
+  const activeTurnId = activeTurnCombatant?.id ?? null;
+
+  const myActiveTurnCombatant =
+    !isDm &&
+    activeTurnCombatant &&
+    activeTurnCombatant.character_id !== null &&
+    ownedCharSet.has(activeTurnCombatant.character_id)
+      ? activeTurnCombatant
       : null;
 
   const selectedCombatant =
@@ -402,8 +432,8 @@ export function BattleMapPanel({
         "rounded-lg border border-gold/35 bg-abyss/90 shadow-xl overflow-hidden",
         expanded
           ? cssRotated
-            ? "fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rotate-90 w-[100dvh] h-[100dvw] z-50 flex flex-col rounded-none border-0 bg-obsidian"
-            : "fixed inset-0 sm:inset-4 z-50 flex flex-col bg-obsidian sm:rounded-lg"
+            ? "fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rotate-90 w-[100dvh] h-[100dvw] z-[45] flex flex-col rounded-none border-0 bg-obsidian"
+            : "fixed inset-0 sm:inset-4 z-[45] flex flex-col bg-obsidian sm:rounded-lg"
           : "relative isolate z-0",
       )}
     >
@@ -839,139 +869,292 @@ export function BattleMapPanel({
                   />
                 </div>
 
-                {/* Hide long name pill on mobile (<640px) — full name shows in selected bottom bar! */}
+                {/* Compact Name Label Below Every Token (Mobile, Desktop, Fullscreen & Landscape) */}
                 <span
+                  title={comb.name}
                   className={cn(
-                    "hidden sm:inline-block mt-0.5 max-w-[96px] truncate rounded px-1.5 py-0.2 text-[9.5px] font-semibold shadow backdrop-blur-xs",
+                    "inline-block mt-0.5 max-w-[74px] sm:max-w-[96px] truncate rounded px-1 sm:px-1.5 py-0 text-[9px] sm:text-[9.5px] leading-tight font-semibold shadow backdrop-blur-xs",
                     isTurn
                       ? "bg-gold text-abyss"
-                      : "bg-abyss/85 text-parchment border border-border/70",
+                      : "bg-abyss/80 text-parchment border border-border/60",
                   )}
                 >
-                  {comb.name}
+                  <span className="sm:hidden">
+                    {formatCompactTokenName(comb.name, 12)}
+                  </span>
+                  <span className="hidden sm:inline">{comb.name}</span>
                 </span>
               </div>
             );
           })}
+
+          {/* Floating Edge-Aware Action Popover Card Right Near Tapped Token */}
+          {selectedCombatant &&
+            (() => {
+              const selPos =
+                selectedCombatant.id === draggingId
+                  ? (localPositions[selectedCombatant.id] ??
+                    computeDefaultTokenPos(selectedCombatant, visibleCombatants))
+                  : computeDefaultTokenPos(selectedCombatant, visibleCombatants);
+              const placement = computeTokenPopoverPlacement(selPos.x, selPos.y);
+              const selHpPct = Math.max(
+                0,
+                Math.min(
+                  100,
+                  Math.round(
+                    (selectedCombatant.hp_current /
+                      Math.max(1, selectedCombatant.hp_max)) *
+                      100,
+                  ),
+                ),
+              );
+              const isEnemyForPlayer =
+                !isDm && selectedCombatant.kind === "monster";
+              const enemyHealth = formatEnemyHealthForPlayer(
+                selectedCombatant.hp_current,
+                selectedCombatant.hp_max,
+              );
+              const canPlayerAttackEnemy =
+                isEnemyForPlayer &&
+                Boolean(onQuickAttack) &&
+                Boolean(myActiveTurnCombatant) &&
+                !myActiveTurnCombatant?.action_used &&
+                selectedCombatant.hp_current > 0;
+              const isMyOwnActiveToken =
+                !isDm &&
+                Boolean(onQuickAttack) &&
+                Boolean(myActiveTurnCombatant) &&
+                myActiveTurnCombatant?.id === selectedCombatant.id &&
+                !myActiveTurnCombatant?.action_used;
+
+              return (
+                <div
+                  role="dialog"
+                  aria-label={`Aksi token ${selectedCombatant.name}`}
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  style={{
+                    left: `${selPos.x}%`,
+                    top: `${selPos.y}%`,
+                  }}
+                  className={cn(
+                    "absolute z-40 w-52 sm:w-60 rounded-lg border border-gold/60 bg-obsidian/96 p-2.5 text-xs shadow-[0_14px_40px_rgba(0,0,0,0.92)] backdrop-blur-md space-y-2",
+                    placement.vertical === "above"
+                      ? "-translate-y-[calc(100%+1.75rem)]"
+                      : "translate-y-7",
+                    placement.horizontal === "left"
+                      ? "-translate-x-[12%]"
+                      : placement.horizontal === "right"
+                        ? "-translate-x-[88%]"
+                        : "-translate-x-1/2",
+                  )}
+                >
+                  {/* Header: Name + Close */}
+                  <div className="flex items-start justify-between gap-1.5">
+                    <div className="min-w-0">
+                      <p className="font-display text-xs font-bold text-gold-bright truncate">
+                        {selectedCombatant.name}
+                      </p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1 font-mono text-[10px]">
+                        <Badge
+                          variant="outline"
+                          className="border-gold/35 bg-abyss px-1 py-0 text-[9.5px] text-gold"
+                        >
+                          <Shield className="mr-0.5 size-2.5" /> AC{" "}
+                          {selectedCombatant.armor_class}
+                        </Badge>
+                        {isDm && (
+                          <span className="text-ink-muted">
+                            Init {selectedCombatant.initiative}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTokenId(null)}
+                      aria-label="Tutup popover token"
+                      className="rounded p-0.5 text-ink-muted hover:bg-surface hover:text-parchment shrink-0"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
+
+                  {/* HP Display: Exact for DM/Allies, Visual Bar + % & Status (no literal numbers) for Player tapping Enemy */}
+                  {isEnemyForPlayer ? (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-semibold text-parchment">
+                          {enemyHealth.label}
+                        </span>
+                        <span className="font-mono text-gold-bright">
+                          {selHpPct}%
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full border border-border bg-abyss">
+                        <div
+                          className={cn(
+                            "h-full transition-all",
+                            selHpPct > 50
+                              ? "bg-amber-400"
+                              : selHpPct > 25
+                                ? "bg-orange-500"
+                                : "bg-crimson-rpg",
+                          )}
+                          style={{ width: `${selHpPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between font-mono text-[10px]">
+                        <span className="text-ink-secondary">HP</span>
+                        <span className="font-bold text-parchment">
+                          {selectedCombatant.hp_current}/
+                          {selectedCombatant.hp_max}
+                          {selectedCombatant.hp_temp > 0
+                            ? ` (+${selectedCombatant.hp_temp})`
+                            : ""}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full border border-border bg-abyss">
+                        <div
+                          className={cn(
+                            "h-full transition-all",
+                            selHpPct > 35
+                              ? "bg-emerald-400"
+                              : "bg-crimson-soft",
+                          )}
+                          style={{ width: `${selHpPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Active Conditions (if any) */}
+                  {(selectedCombatant.conditions ?? []).length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {(selectedCombatant.conditions ?? []).map((cond) => (
+                        <Badge
+                          key={cond}
+                          className="border border-crimson-soft/60 bg-crimson-rpg/25 px-1 py-0 text-[9px] text-parchment"
+                        >
+                          {cond}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Action Buttons */}
+                  {isDm ? (
+                    <div className="grid grid-cols-2 gap-1 pt-0.5 border-t border-border/60">
+                      {onQuickAttack && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={isPending}
+                          onClick={() => {
+                            onQuickAttack(selectedCombatant);
+                            setSelectedTokenId(null);
+                          }}
+                          className="bg-gold text-abyss font-semibold hover:bg-gold-bright text-[10.5px] h-7"
+                        >
+                          <Crosshair className="size-3" /> Serang
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={isPending}
+                        onClick={() => {
+                          onEditCombatant(selectedCombatant);
+                          setSelectedTokenId(null);
+                        }}
+                        className="border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15 text-[10.5px] h-7"
+                      >
+                        <Pencil className="size-3" /> Edit
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={isPending}
+                        onClick={() => {
+                          onDuplicateCombatant(selectedCombatant);
+                          setSelectedTokenId(null);
+                        }}
+                        className="border-sky-400/40 bg-abyss text-sky-300 hover:bg-sky-500/15 text-[10.5px] h-7"
+                      >
+                        <CopyPlus className="size-3" /> Duplikat
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={isPending}
+                        onClick={() => {
+                          onDeleteCombatant(selectedCombatant);
+                          setSelectedTokenId(null);
+                        }}
+                        className="border-crimson-rpg/45 bg-abyss text-crimson-soft hover:bg-crimson-rpg/15 text-[10.5px] h-7"
+                      >
+                        <Trash2 className="size-3" /> Hapus
+                      </Button>
+                    </div>
+                  ) : isEnemyForPlayer ? (
+                    <div className="pt-0.5 border-t border-border/60">
+                      {canPlayerAttackEnemy && myActiveTurnCombatant ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={isPending}
+                          onClick={() => {
+                            onQuickAttack?.(
+                              myActiveTurnCombatant,
+                              selectedCombatant.id,
+                            );
+                            setSelectedTokenId(null);
+                          }}
+                          className="w-full bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 text-[11px] h-7"
+                        >
+                          ⚔️ Serang {formatCompactTokenName(selectedCombatant.name, 14)}
+                        </Button>
+                      ) : selectedCombatant.hp_current <= 0 ? (
+                        <p className="text-center text-[10px] text-ink-muted">
+                          Musuh sudah tumbang.
+                        </p>
+                      ) : myActiveTurnCombatant?.action_used ? (
+                        <p className="text-center text-[10px] text-ink-muted">
+                          Action giliranmu sudah terpakai.
+                        </p>
+                      ) : (
+                        <p className="text-center text-[10px] text-ink-muted">
+                          Tombol Serang aktif saat giliranmu.
+                        </p>
+                      )}
+                    </div>
+                  ) : isMyOwnActiveToken && myActiveTurnCombatant ? (
+                    <div className="pt-0.5 border-t border-border/60">
+                      <Button
+                        type="button"
+                        size="xs"
+                        disabled={isPending}
+                        onClick={() => {
+                          onQuickAttack?.(myActiveTurnCombatant);
+                          setSelectedTokenId(null);
+                        }}
+                        className="w-full bg-gold text-abyss font-bold hover:bg-gold-bright text-[11px] h-7"
+                      >
+                        ⚔️ Serang Musuh
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })()}
         </div>
       </div>
-
-      {/* Selected Token Quick Action Bar */}
-      {selectedCombatant && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gold/30 bg-obsidian px-3 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="font-display font-semibold text-gold-bright truncate">
-              {selectedCombatant.name}
-            </span>
-            <Badge
-              variant="outline"
-              className="border-border bg-abyss font-mono text-[10px] text-parchment"
-            >
-              {!isDm && selectedCombatant.kind === "monster"
-                ? formatEnemyHealthForPlayer(
-                    selectedCombatant.hp_current,
-                    selectedCombatant.hp_max,
-                  ).label
-                : `HP ${selectedCombatant.hp_current}/${selectedCombatant.hp_max}`}
-            </Badge>
-            <Badge
-              variant="outline"
-              className="border-gold/35 bg-abyss font-mono text-[10px] text-gold"
-            >
-              <Shield className="mr-1 size-2.5" /> AC {selectedCombatant.armor_class}
-            </Badge>
-            <span className="font-mono text-[10px] text-ink-muted">
-              Init {selectedCombatant.initiative}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {onQuickAttack &&
-              selectedCombatant.id === activeTurnId &&
-              (isDm ||
-                (!selectedCombatant.action_used &&
-                  selectedCombatant.character_id !== null &&
-                  ownedCharSet.has(selectedCombatant.character_id))) && (
-                <Button
-                  type="button"
-                  size="xs"
-                  disabled={isPending}
-                  onClick={() => onQuickAttack(selectedCombatant)}
-                  className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
-                >
-                  <Crosshair className="size-3" /> Serang
-                </Button>
-              )}
-
-            {isDm && (
-              <>
-                <ActionTooltip
-                  content={{
-                    id: "Edit nama, HP, AC, Inisiatif, gambar token, dan ukuran peserta ini",
-                    en: "Edit name, HP, AC, Initiative, token image, and size",
-                  }}
-                >
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={isPending}
-                    onClick={() => onEditCombatant(selectedCombatant)}
-                    className="border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15"
-                  >
-                    <Pencil className="size-3" /> Edit
-                  </Button>
-                </ActionTooltip>
-
-                <ActionTooltip
-                  content={{
-                    id: "Duplikat 1-klik (mis. Goblin #1 → Goblin #2) lengkap dengan token & stat",
-                    en: "1-click clone combatant with token & stats",
-                  }}
-                >
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={isPending}
-                    onClick={() => onDuplicateCombatant(selectedCombatant)}
-                    className="border-sky-400/40 bg-abyss text-sky-300 hover:bg-sky-500/15"
-                  >
-                    <CopyPlus className="size-3" /> Duplikat
-                  </Button>
-                </ActionTooltip>
-
-                <ActionTooltip
-                  content={{
-                    id: "Hapus peserta ini dari Battle Map & encounter",
-                    en: "Remove combatant from Battle Map & encounter",
-                  }}
-                >
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={isPending}
-                    onClick={() => onDeleteCombatant(selectedCombatant)}
-                    className="border-crimson-rpg/45 bg-abyss text-crimson-soft hover:bg-crimson-rpg/15"
-                  >
-                    <Trash2 className="size-3" /> Hapus
-                  </Button>
-                </ActionTooltip>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setSelectedTokenId(null)}
-              aria-label="Tutup bar aksi token"
-              className="ml-1 rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
-            >
-              <X className="size-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

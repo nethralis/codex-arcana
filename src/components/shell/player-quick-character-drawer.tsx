@@ -35,6 +35,11 @@ import {
 import { isUnpackablePack } from "@/game/items/equipment-packs";
 import { isQuestInventoryItem } from "@/game/items/quest-tag";
 import {
+  SKILL_SORT_OPTIONS,
+  sortSkillItems,
+  type SkillSortMode,
+} from "@/game/skills/skill-sort";
+import {
   castCharacterSpellInCombatAction,
   submitPlayerActionProposalAction,
 } from "@/app/(app)/campaigns/live-action-actions";
@@ -42,6 +47,8 @@ import { unpackInventoryPackAction } from "@/app/(app)/characters/actions";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
+import { useI18n } from "@/lib/i18n/use-i18n";
+import { translateCastingTime, translateRangeText } from "@/lib/i18n/srd-id";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -96,7 +103,9 @@ export function PlayerQuickCharacterDrawer({
   onTriggerPendingCheck,
   onRefreshLive,
 }: PlayerQuickCharacterDrawerProps) {
+  const { locale } = useI18n();
   const [tab, setTab] = useState<DrawerTab>("summary");
+  const [skillSort, setSkillSort] = useState<SkillSortMode>("highest");
   const [invFilter, setInvFilter] = useState<"all" | "quest">("all");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -114,6 +123,19 @@ export function PlayerQuickCharacterDrawer({
     () => new Map((character.skills ?? []).map((s) => [s.skillKey, s])),
     [character.skills],
   );
+
+  const sortedSkills = useMemo(() => {
+    const computed = SKILL_LIST.map(({ key, name, ability }) => {
+      const state = skillMap.get(key);
+      const prof = Boolean(state?.proficient);
+      const exp = Boolean(state?.expertise);
+      const modifier =
+        abilityModifier(character.abilities[ability] ?? 10) +
+        (exp ? pb * 2 : prof ? pb : 0);
+      return { key, name, ability, prof, exp, modifier };
+    });
+    return sortSkillItems(computed, skillSort);
+  }, [skillMap, character.abilities, pb, skillSort]);
 
   const pendingBySkillKey = useMemo(() => {
     const map = new Map<string, SkillCheckRequestView>();
@@ -252,7 +274,7 @@ export function PlayerQuickCharacterDrawer({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[95vw] max-w-lg max-h-[88dvh] overflow-hidden border-gold/50 bg-obsidian p-0 text-parchment flex flex-col shadow-[0_24px_70px_rgba(0,0,0,0.92)]">
+      <DialogContent className="w-[95vw] max-w-lg h-[78dvh] max-h-[640px] overflow-hidden border-gold/50 bg-obsidian p-0 text-parchment flex flex-col shadow-[0_24px_70px_rgba(0,0,0,0.92)]">
         {/* Top Character Header with Compact Remaining Spell Slot Badge */}
         <DialogHeader className="border-b border-border bg-gradient-to-r from-[#241e13] via-obsidian to-[#141923] px-4 py-3 text-left shrink-0">
           <div className="flex items-center gap-3 pr-7">
@@ -344,8 +366,8 @@ export function PlayerQuickCharacterDrawer({
           </div>
         </DialogHeader>
 
-        {/* Smooth Internal Scrollable Tab Body */}
-        <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-4 text-xs">
+        {/* Smooth Internal Scrollable Tab Body (Fixed Modal Height — Anti-Jump across tabs) */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4 text-xs">
           {/* TAB 1: RINGKAS */}
           {tab === "summary" && (
             <>
@@ -496,90 +518,116 @@ export function PlayerQuickCharacterDrawer({
             </>
           )}
 
-          {/* TAB 2: SKILLS (18 Skills with GlossaryTerm + Quest Ajukan Pakai / Active DM Check) */}
+          {/* TAB 2: SKILLS (18 Skills with Quick Sort + GlossaryTerm + Quest Ajukan Pakai / Active DM Check) */}
           {tab === "skills" && (
             <div className="space-y-2.5">
+              {/* Quick Skill Sort Bar: Tertinggi (+) | Per Ability | A-Z */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                  Urutkan Skills:
+                </span>
+                <div className="inline-flex items-center rounded-md border border-border bg-abyss p-0.5 text-[10.5px]">
+                  {SKILL_SORT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSkillSort(opt.id)}
+                      className={cn(
+                        "rounded px-2 py-0.5 font-semibold transition-colors",
+                        skillSort === opt.id
+                          ? "bg-gold text-abyss"
+                          : "text-ink-secondary hover:text-parchment",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <p className="rounded border border-gold/25 bg-gold/5 px-2.5 py-1.5 text-[11px] text-ink-secondary">
                 Ketuk nama skill bergaris titik untuk melihat kegunaannya, atau klik{" "}
                 <strong className="text-gold-bright">Ajukan Pakai</strong> untuk meminta izin Cek Skill ke DM.
               </p>
 
               <div className="divide-y divide-border/60 rounded-md border border-border bg-abyss/75">
-                {SKILL_LIST.map(({ key, name: label, ability: ab }) => {
-                  const state = skillMap.get(key);
-                  const prof = Boolean(state?.proficient);
-                  const exp = Boolean(state?.expertise);
-                  const total =
-                    abilityModifier(character.abilities[ab] ?? 10) +
-                    (exp ? pb * 2 : prof ? pb : 0);
+                {sortedSkills.map((item, idx) => {
+                  const { key, name: label, ability: ab, prof, exp, modifier: total } = item;
+                  const showAbilityGroupHeader =
+                    skillSort === "ability" &&
+                    (idx === 0 || sortedSkills[idx - 1]?.ability !== ab);
                   const pendingReq = pendingBySkillKey.get(key);
                   const busy = busyKey === `skill:${key}`;
 
                   return (
-                    <div
-                      key={key}
-                      className="flex items-center justify-between gap-2 px-2.5 py-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={cn(
-                              "font-mono text-xs font-bold w-7",
-                              prof || exp ? "text-gold-bright" : "text-parchment",
-                            )}
-                          >
-                            {formatModifier(total)}
-                          </span>
-                          <GlossaryTerm
-                            term={key}
-                            className="truncate font-medium text-parchment"
-                          >
-                            {label}
-                          </GlossaryTerm>
-                          {exp ? (
-                            <GlossaryTerm term="expertise" className="no-underline">
-                              <Badge className="bg-gold/20 text-gold-bright border border-gold/40 px-1 py-0 text-[9px]">
-                                ★
-                              </Badge>
-                            </GlossaryTerm>
-                          ) : prof ? (
-                            <span className="text-[10px] text-gold">●</span>
-                          ) : null}
-                        </div>
-                        <p className="pl-8 text-[10px] uppercase text-ink-muted">
+                    <div key={key}>
+                      {showAbilityGroupHeader && (
+                        <div className="bg-obsidian/90 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-gold border-b border-border/50">
                           <GlossaryTerm term={ab}>{ab.toUpperCase()}</GlossaryTerm>
-                        </p>
-                      </div>
-
-                      {pendingReq ? (
-                        <Button
-                          type="button"
-                          size="xs"
-                          onClick={() => {
-                            onOpenChange(false);
-                            onTriggerPendingCheck(pendingReq);
-                          }}
-                          className="shrink-0 bg-gold text-abyss font-bold hover:bg-gold-bright"
-                        >
-                          <Dices className="size-3" /> Lempar!
-                        </Button>
-                      ) : (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => void handleProposeSkill(key, label)}
-                          className="shrink-0 border-border bg-obsidian text-ink-secondary hover:border-gold/50 hover:text-gold-bright"
-                        >
-                          {busy ? (
-                            <Loader2 className="size-3 animate-spin" />
-                          ) : (
-                            <Send className="size-3" />
-                          )}
-                          Ajukan Pakai
-                        </Button>
+                        </div>
                       )}
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={cn(
+                                "font-mono text-xs font-bold w-7",
+                                prof || exp ? "text-gold-bright" : "text-parchment",
+                              )}
+                            >
+                              {formatModifier(total)}
+                            </span>
+                            <GlossaryTerm
+                              term={key}
+                              className="truncate font-medium text-parchment"
+                            >
+                              {label}
+                            </GlossaryTerm>
+                            {exp ? (
+                              <GlossaryTerm term="expertise" className="no-underline">
+                                <Badge className="bg-gold/20 text-gold-bright border border-gold/40 px-1 py-0 text-[9px]">
+                                  ★
+                                </Badge>
+                              </GlossaryTerm>
+                            ) : prof ? (
+                              <span className="text-[10px] text-gold">●</span>
+                            ) : null}
+                          </div>
+                          <p className="pl-8 text-[10px] uppercase text-ink-muted">
+                            <GlossaryTerm term={ab}>{ab.toUpperCase()}</GlossaryTerm>
+                          </p>
+                        </div>
+
+                        {pendingReq ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            onClick={() => {
+                              onOpenChange(false);
+                              onTriggerPendingCheck(pendingReq);
+                            }}
+                            className="shrink-0 bg-gold text-abyss font-bold hover:bg-gold-bright"
+                          >
+                            <Dices className="size-3" /> Lempar!
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() => void handleProposeSkill(key, label)}
+                            className="shrink-0 border-border bg-obsidian text-ink-secondary hover:border-gold/50 hover:text-gold-bright"
+                          >
+                            {busy ? (
+                              <Loader2 className="size-3 animate-spin" />
+                            ) : (
+                              <Send className="size-3" />
+                            )}
+                            Ajukan Pakai
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -683,7 +731,8 @@ export function PlayerQuickCharacterDrawer({
                               {sp.name}
                             </p>
                             <p className="truncate text-[10px] text-ink-muted">
-                              {sp.castingTime} · {sp.rangeText}
+                              {translateCastingTime(sp.castingTime, locale)} ·{" "}
+                              {translateRangeText(sp.rangeText, locale)}
                             </p>
                           </div>
                           <Button
@@ -743,8 +792,9 @@ export function PlayerQuickCharacterDrawer({
                               </Badge>
                             </div>
                             <p className="truncate text-[10px] text-ink-muted">
-                              {sp.castingTime} · {sp.rangeText}
-                              {sp.concentration ? " · Kons." : ""}
+                              {translateCastingTime(sp.castingTime, locale)} ·{" "}
+                              {translateRangeText(sp.rangeText, locale)}
+                              {sp.concentration ? " · Concentration" : ""}
                             </p>
                           </div>
                           <Button

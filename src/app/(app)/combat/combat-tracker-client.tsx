@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -426,6 +426,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const [attackInventoryItemId, setAttackInventoryItemId] = useState<string>("");
   const [lastAttackResult, setLastAttackResult] =
     useState<ResolveAttackActionData | null>(null);
+
+  // Auto-dismiss Combat Attack Outcome banner after 4.5s (full history remains in Combat Log & 👑 Aksi DM)
+  useEffect(() => {
+    if (!lastAttackResult) return;
+    const timer = setTimeout(() => {
+      setLastAttackResult(null);
+    }, 4500);
+    return () => clearTimeout(timer);
+  }, [lastAttackResult]);
 
   // DM-Approved Skill Check modal state
   const [skillCheckOpen, setSkillCheckOpen] = useState(false);
@@ -964,15 +973,22 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     });
   }
 
-  function openAttackDialog(attacker: EncounterCombatantRow) {
+  function openAttackDialog(
+    attacker: EncounterCombatantRow,
+    preselectedTargetId?: string,
+  ) {
     if (!activeEncounter) return;
-    const { defaultTarget } = getFilteredAttackTargets(
+    const { targets, defaultTarget } = getFilteredAttackTargets(
       attacker,
       activeEncounter.combatants,
       data.isDm,
     );
+    const chosenTargetId =
+      preselectedTargetId && targets.some((t) => t.id === preselectedTargetId)
+        ? preselectedTargetId
+        : (defaultTarget?.id ?? "");
     setAttackAttacker(attacker);
-    setAttackTargetId(defaultTarget?.id ?? "");
+    setAttackTargetId(chosenTargetId);
     setAttackMode("normal");
     setAttackWeaponName("");
     const mSlug = attacker.monster_id

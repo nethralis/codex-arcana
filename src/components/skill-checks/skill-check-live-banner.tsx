@@ -30,6 +30,10 @@ interface SkillCheckLiveBannerProps {
   requests: SkillCheckRequestView[];
 }
 
+function getStaleCheckCutoffMs(): number {
+  return Date.now() - 15_000;
+}
+
 export function SkillCheckLiveBanner({
   campaignId,
   currentUserId,
@@ -38,7 +42,17 @@ export function SkillCheckLiveBanner({
 }: SkillCheckLiveBannerProps) {
   const [isPending, startTransition] = useTransition();
   const [rollingId, setRollingId] = useState<string | null>(null);
-  const [dismissedResultIds, setDismissedResultIds] = useState<string[]>([]);
+  // Seed already-old completed checks (>15s ago) as dismissed so stale results don't re-pop on navigation
+  const [dismissedResultIds, setDismissedResultIds] = useState<string[]>(() => {
+    const cutoff = getStaleCheckCutoffMs();
+    return requests
+      .filter((r) => {
+        if (r.status !== "completed" || r.roll_total === null) return false;
+        const ts = Date.parse(r.resolved_at ?? r.created_at ?? "");
+        return Number.isFinite(ts) && ts < cutoff;
+      })
+      .map((r) => r.id);
+  });
 
   // Live override fetched directly from `/api/campaign-live` on Realtime push (<500ms)
   const [liveOverride, setLiveOverride] = useState<{
@@ -117,17 +131,30 @@ export function SkillCheckLiveBanner({
     return completed[0] ?? null;
   }, [effectiveRequests, dismissedResultIds]);
 
-  // Auto-dismiss floating skill check result toast after 5 seconds (history remains in `👑 Aksi DM`)
+  // Auto-dismiss floating skill check result toast after 4.5s (and mark all current completed IDs seen so old ones don't cycle back)
   const latestCompletedId = latestCompleted?.id ?? null;
+  const allCompletedIdsKey = useMemo(
+    () =>
+      effectiveRequests
+        .filter((r) => r.status === "completed" && r.roll_total !== null)
+        .map((r) => r.id)
+        .join(","),
+    [effectiveRequests],
+  );
   useEffect(() => {
     if (!latestCompletedId) return;
+    const idsToDismiss = allCompletedIdsKey
+      ? allCompletedIdsKey.split(",")
+      : [latestCompletedId];
     const timer = setTimeout(() => {
-      setDismissedResultIds((prev) =>
-        prev.includes(latestCompletedId) ? prev : [...prev, latestCompletedId],
-      );
-    }, 5000);
+      setDismissedResultIds((prev) => {
+        const next = new Set(prev);
+        for (const id of idsToDismiss) next.add(id);
+        return Array.from(next);
+      });
+    }, 4500);
     return () => clearTimeout(timer);
-  }, [latestCompletedId]);
+  }, [latestCompletedId, allCompletedIdsKey]);
 
   if (!campaignId) return null;
   if (pendingForMe.length === 0 && !latestCompleted) return null;
@@ -364,9 +391,14 @@ export function SkillCheckLiveBanner({
           <button
             type="button"
             aria-label="Tutup hasil cek skill"
-            onClick={() =>
-              setDismissedResultIds((prev) => [...prev, latestCompleted.id])
-            }
+            onClick={() => {
+              const idsToDismiss = allCompletedIdsKey
+                ? allCompletedIdsKey.split(",")
+                : [latestCompleted.id];
+              setDismissedResultIds((prev) =>
+                Array.from(new Set([...prev, ...idsToDismiss])),
+              );
+            }}
             className="absolute top-2 right-2 rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
           >
             <X className="size-3.5" />

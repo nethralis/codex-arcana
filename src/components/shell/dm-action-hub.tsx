@@ -234,7 +234,26 @@ export function DmActionHub({
     debounceMs: 120,
     refreshRouter: false,
     onUpdate: (eventType, source, meta) => {
-      // 0. Live Companion Granted -> record into Riwayat Live
+      // 0. Live Companion or Item Granted -> record into Riwayat Live
+      if (eventType === "character" && source === "item_granted" && meta) {
+        const itemName =
+          typeof meta.itemName === "string" ? meta.itemName : "Item";
+        const qty = typeof meta.quantity === "number" ? meta.quantity : 1;
+        const giver =
+          typeof meta.giverName === "string" ? meta.giverName : "DM";
+        pushLog({
+          id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          campaignId,
+          category: "system",
+          actor: giver,
+          summary: `${giver} memberikan ${qty}× ${itemName} (📜 Quest) ke party.`,
+          badge: "Item",
+          tone: "success",
+          createdAt: new Date().toISOString(),
+        });
+        return;
+      }
+
       if (eventType === "character" && source === "companion_granted" && meta) {
         const compName =
           typeof meta.companionName === "string"
@@ -293,7 +312,7 @@ export function DmActionHub({
           addProposal(proposal);
           toast.info(`Ajuan Pemain: ${characterName} ingin memakai ${label}`, {
             id: `proposal-${id}`,
-            duration: 6000,
+            duration: 4500,
           });
         }
         return;
@@ -367,7 +386,7 @@ export function DmActionHub({
           tone: "info",
           createdAt: new Date().toISOString(),
         });
-        toast.info(summary, { id: "combat-spell-live", duration: 5000 });
+        toast.info(summary, { id: "combat-spell-live", duration: 4500 });
         return;
       }
 

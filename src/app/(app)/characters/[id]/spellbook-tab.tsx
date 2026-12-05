@@ -31,6 +31,14 @@ import {
   type SpellSlotsMap,
 } from "@/game/character/calculations";
 import { useUiStore } from "@/stores/ui-store";
+import { useI18n } from "@/lib/i18n/use-i18n";
+import {
+  translateCastingTime,
+  translateDuration,
+  translateRangeText,
+  translateSpellDesc,
+  translateSpellHigherLevel,
+} from "@/lib/i18n/srd-id";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -59,6 +67,7 @@ export function SpellbookTab({
   compendiumSpells: SpellRow[];
 }) {
   const router = useRouter();
+  const { locale, t } = useI18n();
   const openDiceDrawer = useUiStore((s) => s.openDiceDrawer);
   const [isPending, startTransition] = useTransition();
 
@@ -374,7 +383,10 @@ export function SpellbookTab({
                     )}
                   </div>
                   <p className="text-xs text-ink-muted">
-                    {sp.casting_time} · {sp.range_text} · {sp.duration}
+                    {translateCastingTime(sp.casting_time, locale)} ·{" "}
+                    {translateRangeText(sp.range_text, locale)} ·{" "}
+                    {sp.concentration ? t.spells.concentrationPrefix : ""}
+                    {translateDuration(sp.duration, locale)}
                   </p>
                 </button>
 
@@ -445,42 +457,66 @@ export function SpellbookTab({
                 </DialogTitle>
                 <DialogDescription className="text-ink-secondary">
                   {detailSpell.level === 0
-                    ? `${detailSpell.school} cantrip`
-                    : `Level ${detailSpell.level} ${detailSpell.school}`}
-                  {detailSpell.ritual ? " (ritual)" : ""}
+                    ? `${t.spells.cantripBadge} · ${t.spells.schools[detailSpell.school] ?? detailSpell.school}`
+                    : `${t.spells.levelPrefix} ${detailSpell.level} · ${t.spells.schools[detailSpell.school] ?? detailSpell.school}`}
+                  {detailSpell.ritual ? ` ${t.spells.ritualTag}` : ""}
                 </DialogDescription>
               </DialogHeader>
               <div className="grid grid-cols-2 gap-2 rounded border border-border bg-abyss p-3 text-xs">
                 <div>
-                  <span className="text-ink-muted">Casting Time: </span>
-                  <span className="text-parchment">{detailSpell.casting_time}</span>
-                </div>
-                <div>
-                  <span className="text-ink-muted">Range: </span>
-                  <span className="text-parchment">{detailSpell.range_text}</span>
-                </div>
-                <div>
-                  <span className="text-ink-muted">Components: </span>
-                  <span className="text-parchment">{detailSpell.components}</span>
-                </div>
-                <div>
-                  <span className="text-ink-muted">Duration: </span>
+                  <span className="text-ink-muted">
+                    {t.spells.castingTimeLabel}:{" "}
+                  </span>
                   <span className="text-parchment">
-                    {detailSpell.concentration ? "Concentration, " : ""}
-                    {detailSpell.duration}
+                    {translateCastingTime(detailSpell.casting_time, locale)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-ink-muted">
+                    {t.spells.rangeLabel}:{" "}
+                  </span>
+                  <span className="text-parchment">
+                    {translateRangeText(detailSpell.range_text, locale)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-ink-muted">
+                    {t.spells.componentsLabel}:{" "}
+                  </span>
+                  <span className="text-parchment">
+                    {detailSpell.components}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-ink-muted">
+                    {t.spells.durationLabel}:{" "}
+                  </span>
+                  <span className="text-parchment">
+                    {detailSpell.concentration
+                      ? t.spells.concentrationPrefix
+                      : ""}
+                    {translateDuration(detailSpell.duration, locale)}
                   </span>
                 </div>
               </div>
               <p className="text-sm leading-relaxed text-parchment">
-                {detailSpell.description}
+                {translateSpellDesc(
+                  detailSpell.slug || detailSpell.name,
+                  detailSpell.description,
+                  locale,
+                )}
               </p>
               {detailSpell.higher_level && (
                 <div className="rounded border border-gold/30 bg-gold/5 p-3 text-xs">
                   <span className="font-semibold text-gold">
-                    Using a Higher-Level Spell Slot:{" "}
+                    {t.spells.higherLevelLabel}:{" "}
                   </span>
                   <span className="text-ink-secondary">
-                    {detailSpell.higher_level}
+                    {translateSpellHigherLevel(
+                      detailSpell.slug || detailSpell.name,
+                      detailSpell.higher_level,
+                      locale,
+                    )}
                   </span>
                 </div>
               )}

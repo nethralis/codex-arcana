@@ -17,7 +17,6 @@ import {
   Shield,
   Skull,
   Trash2,
-  UserPlus,
   X,
   ZoomIn,
   ZoomOut,
@@ -257,12 +256,10 @@ export function BattleMapPanel({
   onEditCombatant,
   onDuplicateCombatant,
   onDeleteCombatant,
-  onOpenAddCombatant,
   onQuickAttack,
   onQuickSpell,
   onStartCombat,
   onToggleVisibility,
-  onRequestPartyInitiative,
   onBasicAction,
   onRollDeathSave,
   onEndTurn,
@@ -308,32 +305,35 @@ export function BattleMapPanel({
   const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
   const inStageToast = useLandscapePortalStore((s) => s.inStageToast);
   const setLandscapeContainer = useLandscapePortalStore((s) => s.setContainer);
+  const setFullscreenStore = useLandscapePortalStore((s) => s.setFullscreen);
   const showInStageToast = useLandscapePortalStore((s) => s.showInStageToast);
 
-  // Route ALL Radix Popovers/Dialogs & in-stage Toasts inside the CSS-rotated container while active!
+  // Sync global Fullscreen flag & route Radix Popovers/Dialogs inside CSS-rotated container while active!
   useEffect(() => {
+    setFullscreenStore(expanded);
     if (expanded && cssRotated && fullscreenRootRef.current) {
       setLandscapeContainer(fullscreenRootRef.current);
     } else {
       setLandscapeContainer(null);
     }
     return () => {
+      setFullscreenStore(false);
       setLandscapeContainer(null);
     };
-  }, [expanded, cssRotated, setLandscapeContainer]);
+  }, [expanded, cssRotated, setLandscapeContainer, setFullscreenStore]);
 
   const textsByCombatant = useCombatVfxStore((s) => s.textsByCombatant);
   const tokenFxByCombatant = useCombatVfxStore((s) => s.tokenFxByCombatant);
 
   function notifyMap(message: string, tone: "info" | "success" | "error" = "info") {
-    if (expanded && cssRotated) {
+    if (expanded) {
       showInStageToast(message, tone);
     } else if (tone === "error") {
-      toast.error(message, { id: "battle-map-notice", duration: 4000 });
+      toast.error(message, { id: "battle-map-notice", duration: 3500 });
     } else if (tone === "success") {
-      toast.success(message, { id: "battle-map-notice", duration: 4000 });
+      toast.success(message, { id: "battle-map-notice", duration: 3500 });
     } else {
-      toast.info(message, { id: "battle-map-notice", duration: 4000 });
+      toast.info(message, { id: "battle-map-notice", duration: 3500 });
     }
   }
   const panRef = useRef<{
@@ -496,7 +496,9 @@ export function BattleMapPanel({
     if (softRefreshing) return;
     setSoftRefreshing(true);
     onSoftRefresh?.();
-    notifyMap("🔄 Data pertarungan disinkronkan!", "success");
+    if (!expanded) {
+      notifyMap("🔄 Data pertarungan disinkronkan!", "success");
+    }
     window.setTimeout(() => setSoftRefreshing(false), 650);
   }
 
@@ -518,7 +520,9 @@ export function BattleMapPanel({
       movementUsedOverride: restore.movementUsed,
       isUndoRedo: true,
     });
-    notifyMap("↶ Posisi token & sisa gerak dikembalikan", "info");
+    if (!expanded) {
+      notifyMap("↶ Posisi token & sisa gerak dikembalikan", "info");
+    }
   }
 
   function handleRedoMove() {
@@ -539,7 +543,9 @@ export function BattleMapPanel({
       movementUsedOverride: restore.movementUsed,
       isUndoRedo: true,
     });
-    notifyMap("↷ Posisi token diulangi", "info");
+    if (!expanded) {
+      notifyMap("↷ Posisi token diulangi", "info");
+    }
   }
 
   function handleBasicActionTap(
@@ -1079,33 +1085,21 @@ export function BattleMapPanel({
           )}
 
           {isDm && (
-            <>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => setMapPickerOpen((v) => !v)}
-                className={cn(
-                  "text-[11px]",
-                  mapPickerOpen
-                    ? "border-gold bg-gold/20 text-gold-bright"
-                    : "border-border bg-abyss text-parchment hover:border-gold/40",
-                )}
-              >
-                <ImageIcon className="size-3.5 text-gold" />
-                <span className="hidden md:inline">Ganti Peta</span>
-              </Button>
-
-              <Button
-                type="button"
-                size="xs"
-                onClick={onOpenAddCombatant}
-                className="bg-gold text-abyss font-semibold hover:bg-gold-bright text-[11px]"
-              >
-                <UserPlus className="size-3.5" />
-                <span className="hidden md:inline">Tambah Monster</span>
-              </Button>
-            </>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => setMapPickerOpen((v) => !v)}
+              className={cn(
+                "text-[11px]",
+                mapPickerOpen
+                  ? "border-gold bg-gold/20 text-gold-bright"
+                  : "border-border bg-abyss text-parchment hover:border-gold/40",
+              )}
+            >
+              <ImageIcon className="size-3.5 text-gold" />
+              <span className="hidden md:inline">Ganti Peta</span>
+            </Button>
           )}
 
           <ActionTooltip
@@ -1163,66 +1157,33 @@ export function BattleMapPanel({
             </p>
           </div>
           {isDm && (
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              {onToggleVisibility && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  disabled={isPending}
-                  onClick={() =>
-                    onToggleVisibility(!encounter.is_visible_to_players)
-                  }
-                  className={cn(
-                    "font-semibold",
-                    encounter.is_visible_to_players
-                      ? "border-sky-400/60 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25"
-                      : "border-gold/60 bg-gold/15 text-gold-bright hover:bg-gold/25",
-                  )}
-                >
-                  {encounter.is_visible_to_players
-                    ? "🔒 Sembunyikan dari Pemain"
-                    : "👁️ Buka Formasi ke Pemain"}
-                </Button>
+            <Badge
+              variant="outline"
+              className={cn(
+                "shrink-0 text-[10.5px] font-semibold",
+                encounter.is_visible_to_players
+                  ? "border-sky-400/60 bg-sky-500/15 text-sky-200"
+                  : "border-amber-400/60 bg-amber-500/15 text-amber-200",
               )}
-              {onRequestPartyInitiative && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  disabled={isPending}
-                  onClick={onRequestPartyInitiative}
-                  className="border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 font-semibold"
-                >
-                  🎲 Minta Roll Initiative
-                </Button>
-              )}
-              {onStartCombat && (
-                <Button
-                  type="button"
-                  size="xs"
-                  disabled={isPending}
-                  onClick={onStartCombat}
-                  className="bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90"
-                >
-                  ⚔️ Mulai Pertarungan
-                </Button>
-              )}
-            </div>
+            >
+              {encounter.is_visible_to_players
+                ? "👁️ Terbuka ke Pemain"
+                : "🔒 Tersembunyi (Atur di ⚙️ Opsi DM)"}
+            </Badge>
           )}
         </div>
       )}
 
-      {/* Fullscreen v2: In-Stage Rotated Toast Banner (always horizontal/Landscape!) */}
+      {/* Fullscreen Anti-Cluttered Thin 1-Line Top-Center Pill (below Initiative bar, NEVER covers top-right Undo/Redo/🏷️/🔄/×!) */}
       {expanded && inStageToast && (
         <div
           role="status"
           className={cn(
-            "pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-[60] max-w-[85%] rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-2xl backdrop-blur-md transition-opacity duration-200",
+            "pointer-events-none absolute top-11 left-1/2 -translate-x-1/2 z-[60] max-w-[78%] truncate whitespace-nowrap rounded-full border px-3 py-1 text-[11px] font-semibold shadow-xl backdrop-blur-md transition-opacity duration-200",
             inStageToast.tone === "error"
-              ? "border-crimson-soft bg-crimson-rpg/90 text-parchment"
+              ? "border-crimson-soft bg-crimson-rpg/92 text-parchment"
               : inStageToast.tone === "success"
-                ? "border-emerald-400 bg-emerald-950/90 text-emerald-100"
+                ? "border-emerald-400 bg-emerald-950/92 text-emerald-100"
                 : "border-gold/70 bg-obsidian/92 text-gold-bright",
           )}
         >
@@ -2469,17 +2430,27 @@ export function BattleMapPanel({
                               : "👁️ Buka Formasi"}
                           </Button>
                         )}
-                        {onStartCombat && (
-                          <Button
-                            type="button"
-                            size="xs"
-                            disabled={isPending}
-                            onClick={onStartCombat}
-                            className="h-7 bg-emerald-rpg px-2.5 text-[10.5px] font-bold text-parchment hover:bg-emerald-rpg/90 whitespace-nowrap"
-                          >
-                            ⚔️ Mulai Pertarungan
-                          </Button>
-                        )}
+                        {onStartCombat && (() => {
+                          const hasPartyOnMap = encounter.combatants.some(
+                            (c) => c.kind === "pc",
+                          );
+                          return (
+                            <Button
+                              type="button"
+                              size="xs"
+                              disabled={isPending || !hasPartyOnMap}
+                              title={
+                                !hasPartyOnMap
+                                  ? "Deploy Party dulu sebelum mulai"
+                                  : "Mulai Pertarungan"
+                              }
+                              onClick={onStartCombat}
+                              className="h-7 bg-emerald-rpg px-2.5 text-[10.5px] font-bold text-parchment hover:bg-emerald-rpg/90 disabled:opacity-50 whitespace-nowrap"
+                            >
+                              ⚔️ Mulai Pertarungan
+                            </Button>
+                          );
+                        })()}
                       </div>
                     ) : (
                       <span className="px-2.5 py-1 text-[10.5px] font-semibold text-amber-200 whitespace-nowrap">

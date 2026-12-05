@@ -20,12 +20,15 @@ import {
   Footprints,
   Heart,
   Loader2,
+  Lock,
+  Megaphone,
   Minus,
-  MoreHorizontal,
   Pencil,
   Play,
   Plus,
+  RotateCcw,
   RotateCw,
+  Settings,
   Shield,
   ShieldCheck,
   Skull,
@@ -58,12 +61,14 @@ import {
   requestPartyInitiativeAction,
   requestPlayerAttackApprovalAction,
   rerollMonsterInitiativesAction,
+  resetEncounterAction,
   resolveAttackAction,
   restoreCombatTurnSnapshotAction,
   rollCombatDeathSaveAction,
   rollMonsterSpellSaveAction,
   setCombatAttackApprovalModeAction,
   stepEncounterTurnAction,
+  summonPlayersToBattleMapAction,
   toggleEncounterVisibilityAction,
   updateCombatantFieldsAction,
   updateCombatantPositionAction,
@@ -264,7 +269,82 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
               is_visible_to_players: meta.isVisibleToPlayers as boolean,
             },
           }));
+          if (!data.isDm && meta.isVisibleToPlayers === true) {
+            setSelectedEncId(encId);
+            if (!data.encounters.some((e) => e.id === encId)) {
+              scheduleGlobalRouterRefresh(() => router.refresh(), 150);
+            }
+          }
         }
+        return;
+      }
+
+      if (eventType === "combat" && source === "summon_battle_map" && meta) {
+        const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
+        if (encId) {
+          setLiveEncounterPatches((prev) => ({
+            ...prev,
+            [encId]: {
+              ...prev[encId],
+              is_visible_to_players: true,
+            },
+          }));
+          setSelectedEncId(encId);
+          if (!data.encounters.some((e) => e.id === encId)) {
+            scheduleGlobalRouterRefresh(() => router.refresh(), 100);
+          }
+        }
+        return;
+      }
+
+      if (eventType === "combat" && source === "encounter_reset" && meta) {
+        const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
+        if (encId) {
+          setLiveEncounterPatches((prev) => ({
+            ...prev,
+            [encId]: {
+              ...prev[encId],
+              status: "prep",
+              round_number: 1,
+              active_turn_index: 0,
+              activeTurnCombatantId: null,
+            },
+          }));
+          const resetTarget = data.encounters.find((e) => e.id === encId);
+          if (resetTarget) {
+            setLiveCombatantPatches((prev) => {
+              const next = { ...prev };
+              for (const c of resetTarget.combatants) {
+                next[c.id] = {
+                  ...next[c.id],
+                  initiative: 0,
+                  conditions: [],
+                  action_used: false,
+                  bonus_action_used: false,
+                  reaction_used: false,
+                  movement_used: 0,
+                  is_concentrating: false,
+                  ...(c.kind === "monster"
+                    ? {
+                        hp_current: c.hp_max,
+                        hp_temp: 0,
+                        death_save_successes: 0,
+                        death_save_failures: 0,
+                      }
+                    : {}),
+                };
+              }
+              return next;
+            });
+          }
+          useBossVictoryStore.getState().clearEncounterStats(encId);
+          scheduleGlobalRouterRefresh(() => router.refresh(), 250);
+        }
+        return;
+      }
+
+      if (eventType === "combat" && source === "boss_victory_force_close") {
+        useBossVictoryStore.getState().forceCloseBossVictory();
         return;
       }
 
@@ -470,11 +550,40 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
               [cid]: { ...prev[cid], ...patch },
             };
           });
+          // Track live Boss Victory Heal stat when spell heal is cast
+          const healEncId =
+            typeof meta.encounterId === "string" ? meta.encounterId : null;
+          const casterCharId =
+            typeof meta.casterCharId === "string" ? meta.casterCharId : null;
+          const healTotal =
+            typeof meta.healTotal === "number" ? meta.healTotal : 0;
+          if (healEncId && casterCharId && healTotal > 0) {
+            const pc = data.partyCharacters.find((p) => p.id === casterCharId);
+            if (pc) {
+              useBossVictoryStore.getState().recordCombatStatDelta(
+                healEncId,
+                {
+                  characterId: pc.id,
+                  userId: pc.owner_id,
+                  characterName: pc.name,
+                  className: pc.class_name,
+                  portraitPath: pc.portrait_path,
+                },
+                { totalHeal: healTotal },
+              );
+            }
+          }
           if (typeof meta.toastSummary === "string") {
-            toast.info(meta.toastSummary, {
-              id: "combat-action-live",
-              duration: 4500,
-            });
+            if (useLandscapePortalStore.getState().isFullscreen) {
+              useLandscapePortalStore
+                .getState()
+                .showInStageToast(meta.toastSummary, "info");
+            } else {
+              toast.info(meta.toastSummary, {
+                id: "combat-action-live",
+                duration: 4500,
+              });
+            }
           }
           return;
         }
@@ -516,7 +625,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           >;
           setLiveSpellSlots((prev) => ({ ...prev, ...incomingSlots }));
         }
-        if (typeof meta.summary === "string") {
+        if (
+          typeof meta.summary === "string" &&
+          !useLandscapePortalStore.getState().isFullscreen
+        ) {
           toast.info(meta.summary, { id: "combat-undo-live", duration: 4000 });
         }
         return;
@@ -659,6 +771,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         const dmg = typeof meta.damageTotal === "number" ? meta.damageTotal : 0;
         const isHit = meta.isHit === true;
         const isCrit = meta.isCrit === true;
+        const sourceName =
+          typeof meta.weaponName === "string" && meta.weaponName.trim()
+            ? meta.weaponName.trim()
+            : "Serangan";
+        const sourceKind: "weapon" | "spell" =
+          meta.sourceKind === "spell" ? "spell" : "weapon";
 
         // Track live Boss Victory stats for attacker PC & tanked target PC
         if (encId) {
@@ -680,6 +798,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   damageDealt: dmg,
                   hits: 1,
                   criticalHits: isCrit ? 1 : 0,
+                  sourceName,
+                  sourceKind,
                 },
               );
             }
@@ -874,18 +994,50 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   });
 
   const defaultEncounterId = useMemo(() => {
-    const activeEnc = data.encounters.find((e) => e.status === "active");
+    const activeEnc = data.encounters.find((e) => {
+      const st = liveEncounterPatches[e.id]?.status ?? e.status;
+      return st === "active";
+    });
     if (activeEnc) return activeEnc.id;
-    const prepEnc = data.encounters.find(
-      (e) => e.status === "prep" && (data.isDm || e.is_visible_to_players),
-    );
+    const prepEnc = data.encounters.find((e) => {
+      const st = liveEncounterPatches[e.id]?.status ?? e.status;
+      const vis =
+        liveEncounterPatches[e.id]?.is_visible_to_players ??
+        e.is_visible_to_players;
+      return st === "prep" && (data.isDm || vis);
+    });
     if (prepEnc) return prepEnc.id;
     return data.encounters[0]?.id ?? "";
-  }, [data.encounters, data.isDm]);
+  }, [data.encounters, data.isDm, liveEncounterPatches]);
 
   const [selectedEncId, setSelectedEncId] = useState<string>(defaultEncounterId);
+
+  // Support deep-link `/combat?enc=<id>` (e.g. from "📢 Tarik Semua Pemain ke Battle Map")
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const encParam = new URLSearchParams(window.location.search).get("enc");
+    if (!encParam) return;
+    const target = data.encounters.find((e) => e.id === encParam);
+    if (target && (data.isDm || target.status !== "completed")) {
+      setSelectedEncId(target.id);
+    }
+  }, [data.encounters, data.isDm]);
+
+  // Ensure players never stay stuck on a `completed` encounter when an active/prep one exists
+  const selectedEncObj = data.encounters.find((e) => e.id === selectedEncId);
+  const selectedEncStatus = selectedEncObj
+    ? (liveEncounterPatches[selectedEncObj.id]?.status ?? selectedEncObj.status)
+    : null;
+  const effectiveSelectedEncId =
+    !data.isDm &&
+    selectedEncStatus === "completed" &&
+    defaultEncounterId &&
+    defaultEncounterId !== selectedEncId
+      ? defaultEncounterId
+      : selectedEncId;
+
   const rawActiveEncounter =
-    data.encounters.find((e) => e.id === selectedEncId) ??
+    data.encounters.find((e) => e.id === effectiveSelectedEncId) ??
     data.encounters.find((e) => e.id === defaultEncounterId) ??
     data.encounters[0] ??
     null;
@@ -1279,16 +1431,23 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         label: restore.label,
       });
       if (!res.ok) {
-        toast.error(res.error ?? "Gagal memulihkan langkah giliran.");
+        const msg = res.error ?? "Gagal memulihkan langkah giliran.";
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore.getState().showInStageToast(msg, "error");
+        } else {
+          toast.error(msg);
+        }
         scheduleGlobalRouterRefresh(() => router.refresh());
         return;
       }
-      toast.info(
-        mode === "undo"
-          ? `↶ Undo penuh: ${restore.label} dikembalikan.`
-          : `↷ Redo: ${restore.label} diulangi.`,
-        { id: "combat-turn-undo", duration: 4000 },
-      );
+      if (!useLandscapePortalStore.getState().isFullscreen) {
+        toast.info(
+          mode === "undo"
+            ? `↶ Undo penuh: ${restore.label} dikembalikan.`
+            : `↷ Redo: ${restore.label} diulangi.`,
+          { id: "combat-turn-undo", duration: 4000 },
+        );
+      }
     });
   }
 
@@ -1350,7 +1509,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           else delete next[combatantId];
           return next;
         });
-        toast.error(res.error ?? "Gagal menyimpan posisi token.");
+        const errMsg = res.error ?? "Gagal menyimpan posisi token.";
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore.getState().showInStageToast(errMsg, "error");
+        } else {
+          toast.error(errMsg);
+        }
         return;
       }
       if (typeof res.data?.movementUsed === "number") {
@@ -1696,6 +1860,83 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         toast.success("Initiative seluruh monster dilempar ulang");
         scheduleGlobalRouterRefresh(() => router.refresh());
       }
+    });
+  }
+
+  function handleSummonPlayersToBattleMap() {
+    if (!activeEncounter || !data.activeCampaignId) return;
+    const encId = activeEncounter.id;
+    startTransition(async () => {
+      const res = await summonPlayersToBattleMapAction({
+        campaignId: data.activeCampaignId!,
+        encounterId: encId,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal memanggil pemain ke Battle Map.");
+        return;
+      }
+      setLiveEncounterPatches((prev) => ({
+        ...prev,
+        [encId]: { ...prev[encId], is_visible_to_players: true },
+      }));
+      toast.success(
+        `📢 Panggilan Battle Map dikirim ke semua pemain (${res.data.encounterName})!`,
+      );
+    });
+  }
+
+  function handleResetEncounter() {
+    if (!activeEncounter) return;
+    const confirmed = window.confirm(
+      `Reset encounter "${activeEncounter.name}" ke kondisi awal?\n\n• Kembali ke Fase Formasi (Ronde 1)\n• HP semua monster dipulihkan penuh\n• Initiative, aksi, & seluruh kondisi dibersihkan`,
+    );
+    if (!confirmed) return;
+    const encId = activeEncounter.id;
+    startTransition(async () => {
+      const res = await resetEncounterAction(encId);
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal mereset encounter.");
+        return;
+      }
+      setLiveEncounterPatches((prev) => ({
+        ...prev,
+        [encId]: {
+          ...prev[encId],
+          status: "prep",
+          round_number: 1,
+          active_turn_index: 0,
+          activeTurnCombatantId: null,
+        },
+      }));
+      setLiveCombatantPatches((prev) => {
+        const next = { ...prev };
+        for (const c of activeEncounter.combatants) {
+          next[c.id] = {
+            ...next[c.id],
+            initiative: 0,
+            conditions: [],
+            action_used: false,
+            bonus_action_used: false,
+            reaction_used: false,
+            movement_used: 0,
+            is_concentrating: false,
+            ...(c.kind === "monster"
+              ? {
+                  hp_current: c.hp_max,
+                  hp_temp: 0,
+                  death_save_successes: 0,
+                  death_save_failures: 0,
+                }
+              : {}),
+          };
+        }
+        return next;
+      });
+      useBossVictoryStore.getState().clearEncounterStats(encId);
+      toast.success(
+        `🔄 Encounter "${res.data.encounterName}" berhasil direset ke Fase Formasi!`,
+      );
+      scheduleGlobalRouterRefresh(() => router.refresh(), 250);
     });
   }
 
@@ -2588,78 +2829,81 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           {/* Encounter Switcher Strip */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-1.5">
-              {data.encounters.map((enc) => (
-                <button
-                  key={enc.id}
-                  type="button"
-                  onClick={() => setSelectedEncId(enc.id)}
-                  className={cn(
-                    "inline-flex items-center gap-2 rounded border px-3 py-1.5 text-xs font-medium transition-colors",
-                    activeEncounter?.id === enc.id
-                      ? "border-gold bg-gold/15 text-gold-bright"
-                      : "border-border bg-obsidian text-ink-secondary hover:text-parchment",
-                  )}
-                >
-                  <span>{enc.name}</span>
-                  <span className="font-mono text-[10px] uppercase text-ink-muted">
-                    {enc.status === "prep" ? "Siap" : enc.status === "active" ? "Aktif" : "Selesai"}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            {data.isDm && activeEncounter && (
-              <div className="flex items-center gap-1.5">
-                <ActionTooltip
-                  title={{ id: "Duplikat Encounter", en: "Duplicate Encounter" }}
-                  content={{
-                    id: "1-klik menyalin seluruh encounter ini beserta gambar Battle Map, grid, dan seluruh susunan monster & posisi tokennya.",
-                    en: "1-click clone this entire encounter including Battle Map, grid, monsters, and token positions.",
-                  }}
-                >
-                  <Button
+              {data.encounters.map((enc) => {
+                const encStatus =
+                  liveEncounterPatches[enc.id]?.status ?? enc.status;
+                const isCompleted = encStatus === "completed";
+                const isLockedForPlayer = !data.isDm && isCompleted;
+                const isSelected = activeEncounter?.id === enc.id;
+                return (
+                  <button
+                    key={enc.id}
                     type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={isPending}
-                    onClick={handleDuplicateEncounter}
-                    className="border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15"
-                  >
-                    <CopyPlus className="size-3.5" /> Duplikat Encounter
-                  </Button>
-                </ActionTooltip>
-                <ActionTooltip
-                  content={{
-                    id: `Hapus encounter "${activeEncounter.name}" secara permanen`,
-                    en: `Permanently delete encounter "${activeEncounter.name}"`,
-                  }}
-                >
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    disabled={isPending}
+                    disabled={isLockedForPlayer}
+                    title={
+                      isLockedForPlayer
+                        ? "Encounter ini sudah selesai dan dikunci."
+                        : undefined
+                    }
                     onClick={() => {
-                      if (!window.confirm(`Hapus encounter "${activeEncounter.name}"?`)) return;
-                      startTransition(async () => {
-                        await deleteEncounterAction(activeEncounter.id);
-                        scheduleGlobalRouterRefresh(() => router.refresh());
-                      });
+                      if (isLockedForPlayer) return;
+                      setSelectedEncId(enc.id);
                     }}
-                    className="text-crimson-soft hover:bg-crimson-rpg/15"
+                    className={cn(
+                      "inline-flex items-center gap-2 rounded border px-3 py-1.5 text-xs font-medium transition-colors",
+                      isLockedForPlayer
+                        ? "border-border/50 bg-abyss/50 text-ink-muted opacity-55 cursor-not-allowed"
+                        : isSelected
+                          ? "border-gold bg-gold/15 text-gold-bright"
+                          : "border-border bg-obsidian text-ink-secondary hover:text-parchment",
+                    )}
                   >
-                    <Trash2 className="size-3.5" /> Hapus Encounter
-                  </Button>
-                </ActionTooltip>
-              </div>
-            )}
+                    <span className={cn(isLockedForPlayer && "line-through")}>
+                      {enc.name}
+                    </span>
+                    <span
+                      className={cn(
+                        "font-mono text-[10px] uppercase",
+                        encStatus === "active"
+                          ? "text-emerald-300 font-bold"
+                          : encStatus === "prep"
+                            ? "text-amber-300"
+                            : "text-ink-muted",
+                      )}
+                    >
+                      {encStatus === "prep"
+                        ? "Formasi"
+                        : encStatus === "active"
+                          ? "Aktif"
+                          : "✓ Selesai"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Active Combat Control Bar */}
-          {activeEncounter && (
-            <section className="panel-parchment-edge rounded-md p-4 sm:p-5 space-y-4">
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                <div className="space-y-1">
+          {activeEncounter && (() => {
+            const partyCombs = activeEncounter.combatants.filter(
+              (c) => c.kind === "pc",
+            );
+            const hasDeployedParty = partyCombs.length > 0;
+            const partyInitReadyCount = partyCombs.filter(
+              (c) => c.initiative > 0,
+            ).length;
+            const partyInitTotalCount = Math.max(
+              partyCombs.length,
+              data.partyCharacters.length,
+            );
+            const startDisabledNoParty =
+              activeEncounter.status === "prep" && !hasDeployedParty;
+
+            return (
+            <section className="panel-parchment-edge rounded-md p-4 sm:p-5 space-y-3.5">
+              {/* Row 1: Encounter Title/Badges (Left) + Standalone ⚙️ Opsi DM Dropdown (Top-Right) */}
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="font-display text-xl font-semibold text-parchment">
                       {activeEncounter.name}
@@ -2675,10 +2919,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       )}
                     >
                       {activeEncounter.status === "prep"
-                        ? "Persiapan"
+                        ? "Fase Formasi"
                         : activeEncounter.status === "active"
                           ? "Aktif"
-                          : "Selesai"}
+                          : "✓ Selesai"}
                     </Badge>
                     <Badge
                       variant="outline"
@@ -2703,143 +2947,257 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   )}
                 </div>
 
+                {/* Standalone Top-Right ⚙️ Opsi DM Dropdown (DM Only) */}
                 {data.isDm && (
-                  <>
-                    {/* Mobile Compact DM Turn Controls + Dropdown */}
-                    <div className="flex items-center gap-1.5 sm:hidden">
-                      {activeEncounter.status !== "active" ? (
-                        <Button
-                          size="sm"
-                          disabled={isPending}
-                          onClick={() => handleStatusToggle("active")}
-                          className="bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90 px-2.5"
-                        >
-                          <Play className="size-3.5" /> Mulai
-                        </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={isPending}
-                          onClick={() => handleStatusToggle("completed")}
-                          className="border-crimson-rpg/60 bg-crimson-rpg/15 text-crimson-soft px-2.5"
-                        >
-                          <Square className="size-3.5" /> Akhiri
-                        </Button>
-                      )}
+                  <DropdownMenu modal={false}>
+                    <DropdownMenuTrigger asChild>
                       <Button
+                        type="button"
                         size="sm"
-                        disabled={isPending}
-                        onClick={() => handleStepTurn("next")}
-                        className="flex-1 bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                        variant="outline"
+                        className="shrink-0 border-gold/50 bg-obsidian text-gold-bright hover:bg-gold/15 font-semibold gap-1.5"
                       >
-                        Giliran Berikut <ChevronRight className="size-4" />
+                        <Settings className="size-3.5 text-gold" />
+                        <span>Opsi DM</span>
+                        <ChevronDown className="size-3.5 text-ink-muted" />
                       </Button>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            type="button"
-                            size="icon-sm"
-                            variant="outline"
-                            aria-label="Kontrol Giliran Lainnya"
-                            className="shrink-0 border-border bg-surface text-parchment"
-                          >
-                            <MoreHorizontal className="size-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent
-                          align="end"
-                          className="w-56 border-border bg-popover text-parchment"
-                        >
-                          <DropdownMenuLabel className="text-[10px] uppercase text-ink-muted">
-                            Kontrol Pertarungan
-                          </DropdownMenuLabel>
-                          <DropdownMenuItem
-                            disabled={isPending}
-                            onClick={() => handleStepTurn("prev")}
-                            className="gap-2 cursor-pointer"
-                          >
-                            <ChevronLeft className="size-4" /> Giliran Sebelumnya
-                          </DropdownMenuItem>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      className="w-72 border-gold/40 bg-popover text-parchment"
+                    >
+                      <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-gold">
+                        Pengaturan &amp; Alat Encounter
+                      </DropdownMenuLabel>
+
+                      <DropdownMenuItem
+                        disabled={isPending}
+                        onClick={() =>
+                          handleToggleEncounterVisibility(
+                            !activeEncounter.is_visible_to_players,
+                          )
+                        }
+                        className="gap-2 cursor-pointer"
+                      >
+                        {activeEncounter.is_visible_to_players ? (
+                          <>
+                            <EyeOff className="size-4 text-sky-300" />
+                            <span>Sembunyikan Formasi dari Pemain</span>
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="size-4 text-gold-bright" />
+                            <span>Buka Formasi ke Pemain</span>
+                          </>
+                        )}
+                      </DropdownMenuItem>
+
+                      <DropdownMenuItem
+                        disabled={isPending}
+                        onClick={handleRequestPartyInitiative}
+                        className="gap-2 cursor-pointer text-amber-300 font-medium"
+                      >
+                        <Dices className="size-4" />
+                        <span>Minta Roll Initiative</span>
+                      </DropdownMenuItem>
+
+                      <DropdownMenuItem
+                        onClick={() => setAddCombOpen(true)}
+                        className="gap-2 cursor-pointer text-gold-bright"
+                      >
+                        <UserPlus className="size-4" />
+                        <span>Tambah Monster / Peserta</span>
+                      </DropdownMenuItem>
+
+                      <DropdownMenuItem
+                        disabled={isPending}
+                        onClick={handleSummonPlayersToBattleMap}
+                        className="gap-2 cursor-pointer text-emerald-300 font-medium"
+                      >
+                        <Megaphone className="size-4" />
+                        <span>Tarik Semua Pemain ke Battle Map</span>
+                      </DropdownMenuItem>
+
+                      <DropdownMenuSeparator />
+
+                      <DropdownMenuItem
+                        onSelect={(e) => e.preventDefault()}
+                        onClick={() =>
+                          handleToggleRequireDmApproval(!requireDmApproval)
+                        }
+                        className="flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-2 text-xs">
+                          <ShieldCheck className="size-4 text-gold" />
+                          Wajib Izin Serang DM
+                        </span>
+                        <Switch
+                          checked={requireDmApproval}
+                          onCheckedChange={handleToggleRequireDmApproval}
+                        />
+                      </DropdownMenuItem>
+
+                      <DropdownMenuSeparator />
+
+                      {activeEncounter.status === "active" && (
+                        <>
                           <DropdownMenuItem
                             disabled={isPending}
                             onClick={() => handleStepTurn("next_round")}
                             className="gap-2 cursor-pointer"
                           >
-                            <RotateCw className="size-4 text-gold" /> Lompat Ronde Berikut
+                            <RotateCw className="size-4 text-gold" />
+                            <span>Lompat ke Ronde Berikut</span>
                           </DropdownMenuItem>
                           <DropdownMenuItem
-                            disabled={isPending}
-                            onClick={handleRequestPartyInitiative}
-                            className="gap-2 cursor-pointer text-amber-300 font-semibold"
-                          >
-                            <Dices className="size-4" /> 🎲 Minta Roll Initiative Party
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            disabled={isPending}
-                            onClick={handleRerollMonsters}
-                            className="gap-2 cursor-pointer"
-                          >
-                            <Dices className="size-4 text-gold" /> Roll Init Musuh
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            disabled={isPending}
-                            onClick={handleAddPartyToEncounter}
-                            className="gap-2 cursor-pointer text-emerald-soft"
-                          >
-                            <Users className="size-4" /> + Deploy Party
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => setAddCombOpen(true)}
-                            className="gap-2 cursor-pointer text-gold-bright"
-                          >
-                            <UserPlus className="size-4" /> Tambah Peserta / Monster
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            onClick={() => setRewardsDialogOpen(true)}
-                            className="gap-2 cursor-pointer text-gold-bright font-semibold"
-                          >
-                            <Trophy className="size-4 text-gold" /> Selesaikan &amp; Bagi Hadiah
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-
-                    {/* Desktop Full DM Turn Controls with Beginner Tooltips */}
-                    <div className="hidden sm:flex flex-wrap items-center gap-2">
-                      {activeEncounter.status !== "active" ? (
-                        <ActionTooltip
-                          title="Mulai Pertarungan"
-                          content="Aktifkan giliran pertama agar pemain bisa memakai tombol Serang saat giliran mereka tiba."
-                        >
-                          <Button
-                            size="sm"
-                            disabled={isPending}
-                            onClick={() => handleStatusToggle("active")}
-                            className="bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90"
-                          >
-                            <Play className="size-3.5" /> Mulai Pertarungan
-                          </Button>
-                        </ActionTooltip>
-                      ) : (
-                        <ActionTooltip
-                          title="Akhiri Pertarungan"
-                          content="Tandai encounter selesai setelah musuh kalah atau party mundur."
-                        >
-                          <Button
-                            size="sm"
-                            variant="outline"
                             disabled={isPending}
                             onClick={() => handleStatusToggle("completed")}
-                            className="border-crimson-rpg/60 bg-crimson-rpg/15 text-crimson-soft"
+                            className="gap-2 cursor-pointer text-ink-secondary"
                           >
-                            <Square className="size-3.5" /> Akhiri Pertarungan
-                          </Button>
-                        </ActionTooltip>
+                            <Square className="size-4" />
+                            <span>Akhiri Tanpa Bagi Hadiah</span>
+                          </DropdownMenuItem>
+                        </>
                       )}
 
+                      <DropdownMenuItem
+                        disabled={isPending}
+                        onClick={handleDuplicateEncounter}
+                        className="gap-2 cursor-pointer"
+                      >
+                        <CopyPlus className="size-4 text-gold" />
+                        <span>Duplikat Encounter</span>
+                      </DropdownMenuItem>
+
+                      <DropdownMenuItem
+                        disabled={isPending}
+                        onClick={handleResetEncounter}
+                        className="gap-2 cursor-pointer text-amber-300 font-medium"
+                      >
+                        <RotateCcw className="size-4" />
+                        <span>Reset Encounter</span>
+                      </DropdownMenuItem>
+
+                      <DropdownMenuSeparator />
+
+                      <DropdownMenuItem
+                        disabled={isPending}
+                        onClick={() => {
+                          if (
+                            !window.confirm(
+                              `Hapus permanen encounter "${activeEncounter.name}"?`,
+                            )
+                          ) {
+                            return;
+                          }
+                          startTransition(async () => {
+                            await deleteEncounterAction(activeEncounter.id);
+                            scheduleGlobalRouterRefresh(() => router.refresh());
+                          });
+                        }}
+                        className="gap-2 cursor-pointer text-crimson-soft focus:text-crimson-soft"
+                      >
+                        <Trash2 className="size-4" />
+                        <span>Hapus Encounter</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </div>
+
+              {/* Row 2: Phase-Aware Primary DM Controls (ZERO duplicate buttons!) */}
+              {data.isDm && (
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border/60">
+                  {activeEncounter.status === "prep" ? (
+                    <>
+                      {/* Fase Formasi: Start Combat (requires Party deployed), Deploy Party, Roll Init Musuh, & Initiative Ready Indicator */}
+                      <ActionTooltip
+                        title={
+                          startDisabledNoParty
+                            ? "Deploy Party Dulu"
+                            : "Mulai Pertarungan"
+                        }
+                        content={
+                          startDisabledNoParty
+                            ? "Deploy Party dulu sebelum mulai agar token karakter pemain berada di peta."
+                            : "Aktifkan Ronde 1 agar giliran pertama dimulai dan pemain bisa bergerak/menyerang."
+                        }
+                      >
+                        <span
+                          className="inline-flex"
+                          title={
+                            startDisabledNoParty
+                              ? "Deploy Party dulu sebelum mulai"
+                              : undefined
+                          }
+                        >
+                          <Button
+                            size="sm"
+                            disabled={isPending || startDisabledNoParty}
+                            onClick={() => handleStatusToggle("active")}
+                            className="bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90 disabled:opacity-50"
+                          >
+                            {startDisabledNoParty ? (
+                              <Lock className="size-3.5" />
+                            ) : (
+                              <Play className="size-3.5" />
+                            )}
+                            Mulai Pertarungan
+                          </Button>
+                        </span>
+                      </ActionTooltip>
+
+                      <ActionTooltip
+                        title="Deploy Party ke Encounter"
+                        content="Masukkan semua karakter pemain (PC) di campaign ke Battle Map lengkap dengan avatar, HP, AC, & posisi awal."
+                      >
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isPending}
+                          onClick={handleAddPartyToEncounter}
+                          className={cn(
+                            "font-semibold",
+                            !hasDeployedParty
+                              ? "border-gold bg-gold/15 text-gold-bright hover:bg-gold hover:text-abyss ring-1 ring-gold/50"
+                              : "border-emerald-rpg/55 bg-emerald-950/30 text-emerald-soft hover:bg-emerald-rpg/25",
+                          )}
+                        >
+                          <Users className="size-3.5" /> Deploy Party
+                        </Button>
+                      </ActionTooltip>
+
+                      <ActionTooltip
+                        title="Roll Init Musuh"
+                        content="Lempar ulang 1d20 inisiatif untuk semua monster agar urutan giliran otomatis diurutkan."
+                      >
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isPending}
+                          onClick={handleRerollMonsters}
+                          className="border-border bg-surface text-parchment"
+                        >
+                          <Dices className="size-3.5 text-gold" /> Roll Init Musuh
+                        </Button>
+                      </ActionTooltip>
+
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "ml-auto font-mono text-[11px] px-2.5 py-1",
+                          partyInitTotalCount > 0 &&
+                            partyInitReadyCount >= partyInitTotalCount
+                            ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                            : "border-amber-400/50 bg-amber-500/10 text-amber-200",
+                        )}
+                      >
+                        🎲 Initiative: {partyInitReadyCount}/{partyInitTotalCount} Pemain Siap
+                      </Badge>
+                    </>
+                  ) : activeEncounter.status === "active" ? (
+                    <>
+                      {/* Pertarungan Aktif: < Sebelum, Giliran Berikut ›, Deploy Party, Selesaikan & Bagi Hadiah (NO Roll Init Musuh!) */}
                       <ActionTooltip content="Mundur satu giliran jika sebelumnya terlewat">
                         <Button
                           size="sm"
@@ -2851,6 +3209,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           <ChevronLeft className="size-4" /> Sebelum
                         </Button>
                       </ActionTooltip>
+
                       <ActionTooltip
                         title="Lanjut Giliran Berikut"
                         content="Pindahkan sorotan giliran aktif ke peserta berikutnya (otomatis reset Aksi & Gerak)."
@@ -2864,48 +3223,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           Giliran Berikut <ChevronRight className="size-4" />
                         </Button>
                       </ActionTooltip>
-                      <ActionTooltip content="Langsung naikkan nomor ronde dan mulai dari urutan teratas">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={isPending}
-                          onClick={() => handleStepTurn("next_round")}
-                          className="border-border bg-surface text-parchment"
-                        >
-                          <RotateCw className="size-3.5 text-gold" /> Ronde Berikut
-                        </Button>
-                      </ActionTooltip>
-                      <ActionTooltip
-                        title="Fase 2: Minta Roll Initiative Party"
-                        content="Kirim pop-up lempar 1d20 + DEX ke HP semua pemain. Hasilnya otomatis mengisi & mengurutkan giliran pertarungan!"
-                      >
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={isPending}
-                          onClick={handleRequestPartyInitiative}
-                          className="border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 font-semibold"
-                        >
-                          <Dices className="size-3.5" /> Minta Roll Initiative
-                        </Button>
-                      </ActionTooltip>
-                      <ActionTooltip
-                        title="Roll Init Musuh"
-                        content="Lempar ulang 1d20 inisiatif untuk semua monster agar urutan pertarungan otomatis diurutkan."
-                      >
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={isPending}
-                          onClick={handleRerollMonsters}
-                          className="border-border bg-surface text-parchment"
-                        >
-                          <Dices className="size-3.5 text-gold" /> Roll Init Musuh
-                        </Button>
-                      </ActionTooltip>
+
                       <ActionTooltip
                         title="Deploy Party ke Encounter"
-                        content="Otomatis menambahkan semua karakter pemain (PC) di campaign ini yang belum ada di encounter (lengkap dengan avatar, HP, AC, Inisiatif & posisi Battle Map)."
+                        content="Tambahkan karakter pemain (PC) yang belum masuk ke encounter ini."
                       >
                         <Button
                           size="sm"
@@ -2914,28 +3235,19 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           onClick={handleAddPartyToEncounter}
                           className="border-emerald-rpg/55 bg-emerald-950/30 text-emerald-soft hover:bg-emerald-rpg/25"
                         >
-                          <Users className="size-3.5" /> + Deploy Party
+                          <Users className="size-3.5" /> Deploy Party
                         </Button>
                       </ActionTooltip>
-                      <ActionTooltip content="Tambahkan monster, NPC, atau bala bantuan baru di tengah pertarungan">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setAddCombOpen(true)}
-                          className="border-gold/40 bg-obsidian text-gold-bright"
-                        >
-                          <UserPlus className="size-3.5" /> Tambah
-                        </Button>
-                      </ActionTooltip>
+
                       <ActionTooltip
                         title="Selesaikan & Bagi Hadiah"
-                        content="Akhiri pertarungan dan bagikan XP (otomatis dari monster kalah), Gold/Koin, dan Item Loot langsung ke Character Sheet party."
+                        content="Akhiri pertarungan dan bagikan XP, Koin, serta Loot Boss langsung ke Character Sheet party."
                       >
                         <Button
                           size="sm"
                           onClick={() => setRewardsDialogOpen(true)}
                           className={cn(
-                            "font-semibold shadow-sm",
+                            "sm:ml-auto font-semibold shadow-sm",
                             allMonstersDefeated
                               ? "bg-gradient-to-r from-gold via-amber-400 to-gold-bright text-abyss ring-2 ring-gold/60 animate-pulse"
                               : "border border-gold/50 bg-gold/15 text-gold-bright hover:bg-gold hover:text-abyss",
@@ -2944,18 +3256,30 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           <Trophy className="size-3.5" /> Selesaikan &amp; Bagi Hadiah
                         </Button>
                       </ActionTooltip>
-                      <label className="inline-flex items-center gap-1.5 rounded-md border border-border bg-abyss px-2.5 py-1.5 text-[11px] text-parchment cursor-pointer">
-                        <ShieldCheck className="size-3.5 text-gold" />
-                        <span>Wajib Izin Serang DM</span>
-                        <Switch
-                          checked={requireDmApproval}
-                          onCheckedChange={handleToggleRequireDmApproval}
-                        />
-                      </label>
-                    </div>
-                  </>
-                )}
-              </div>
+                    </>
+                  ) : (
+                    <>
+                      {/* Selesai */}
+                      <Button
+                        size="sm"
+                        onClick={() => setRewardsDialogOpen(true)}
+                        className="border border-gold/50 bg-gold/15 text-gold-bright hover:bg-gold hover:text-abyss font-semibold"
+                      >
+                        <Trophy className="size-3.5" /> Bagi Hadiah
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={isPending}
+                        onClick={handleResetEncounter}
+                        className="border-amber-400/50 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                      >
+                        <RotateCcw className="size-3.5" /> Reset Encounter
+                      </Button>
+                    </>
+                  )}
+                </div>
+              )}
 
               {/* Victory Banner when all monsters are defeated (DM Only) */}
               {data.isDm &&
@@ -4119,7 +4443,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 </div>
               )}
             </section>
-          )}
+            );
+          })()}
         </div>
       )}
 

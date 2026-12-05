@@ -2110,41 +2110,21 @@ export function DmStoryReader({
               </Button>
             </ActionTooltip>
 
-            {/* Live Mode Edit Toggle + Quick "?" Guide Tooltip */}
-            <div className="inline-flex items-center gap-1">
-              <ActionTooltip
-                title="Mode Edit Cerita & Peta (Khusus DM)"
-                content="Aktifkan untuk mengedit paragraf, tambah/hapus babak, upload gambar/map sendiri, klik-pasang pin interaktif, & ubah isi Drawer."
-              >
-                <Button
-                  type="button"
-                  size="xs"
-                  onClick={handleToggleEditMode}
-                  className={cn(
-                    "font-semibold",
-                    editMode
-                      ? "bg-amber-400 text-abyss hover:bg-amber-300"
-                      : "border border-gold/50 bg-gold/15 text-gold-bright hover:bg-gold hover:text-abyss",
-                  )}
-                >
-                  <Pencil className="size-3" />
-                  <span>{editMode ? "Selesai Edit" : "Mode Edit"}</span>
-                </Button>
-              </ActionTooltip>
-
+            {/* Quick "?" Guide Tooltip for Mode Edit (floating button moved to bottom-right stack!) */}
+            {editMode && (
               <ActionTooltip
                 title="Cara Menggunakan Mode Edit"
-                content="• Klik 'Mode Edit' untuk mengedit paragraf novel langsung.\n• Blok kata di kotak teks lalu klik '+ Pemicu Interaksi' atau '+ Tambah NPC Interaktif' untuk membuat underline & kartu potret.\n• Klik titik mana saja pada ilustrasi adegan atau peta untuk menaruh Pin Interaktif.\n• Klik 'Simpan' agar perubahan tersimpan ke database."
+                content="• Klik 'Mode Edit' di tombol mengambang kanan bawah untuk masuk/keluar mode edit.\n• Blok kata di kotak teks lalu klik '+ Pemicu Interaksi' atau '+ Tambah NPC Interaktif' untuk membuat underline & kartu potret.\n• Klik titik mana saja pada ilustrasi adegan atau peta untuk menaruh Pin Interaktif.\n• Klik 'Simpan' agar perubahan tersimpan ke database."
               >
                 <button
                   type="button"
                   aria-label="Panduan Mode Edit"
-                  className="inline-flex size-6 items-center justify-center rounded-full border border-border bg-abyss text-ink-muted transition-colors hover:border-gold/50 hover:text-gold-bright"
+                  className="inline-flex size-6 items-center justify-center rounded-full border border-amber-400/50 bg-abyss text-amber-300 transition-colors hover:border-gold hover:text-gold-bright"
                 >
                   <HelpCircle className="size-3.5" />
                 </button>
               </ActionTooltip>
-            </div>
+            )}
 
             {editMode && (
               <div className="inline-flex items-center gap-1">
@@ -5124,7 +5104,7 @@ export function DmStoryReader({
         onSave={handleSaveStoryItemDraft}
       />
 
-      {/* 8. 3-State Floating Mini-Map with Custom Upload & Click-to-Place Pins */}
+      {/* 8. 3-State Floating Mini-Map + Floating ✏️ Mode Edit Button (Panduan Cerita Only!) */}
       <FloatingMiniMap
         title={pickLocalized(story.setting, readerLocale)}
         sceneLocationName={pickLocalized(currentScene.locationName, readerLocale)}
@@ -5133,6 +5113,28 @@ export function DmStoryReader({
         locale={readerLocale}
         userId={userId}
         editMode={editMode}
+        floatingActions={
+          <ActionTooltip
+            side="left"
+            title="Mode Edit Cerita & Peta (Khusus DM)"
+            content="Aktifkan untuk mengedit paragraf novel, tambah/hapus babak, upload gambar/map sendiri, klik-pasang pin interaktif, & ubah isi Drawer."
+          >
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleToggleEditMode}
+              className={cn(
+                "h-9 rounded-full px-3.5 text-xs font-semibold shadow-[0_8px_28px_-6px_rgba(0,0,0,0.85)] backdrop-blur-md transition-all",
+                editMode
+                  ? "border border-amber-300 bg-amber-400 text-abyss hover:bg-amber-300"
+                  : "border border-gold/60 bg-obsidian/95 text-gold-bright hover:bg-gold hover:text-abyss",
+              )}
+            >
+              <Pencil className="size-3.5" />
+              <span>{editMode ? "Selesai Edit" : "✏️ Mode Edit"}</span>
+            </Button>
+          </ActionTooltip>
+        }
         availableTriggers={allStoryTriggers}
         onOpenTrigger={(trigId) => setDrawerTriggerId(trigId)}
         onChangeMapUrl={(nextUrl) =>

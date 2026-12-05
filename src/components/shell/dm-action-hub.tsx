@@ -453,6 +453,11 @@ export function DmActionHub({
         return;
       }
 
+      if (eventType === "combat" && source === "boss_victory_force_close") {
+        useBossVictoryStore.getState().forceCloseBossVictory();
+        return;
+      }
+
       // 3c. Player Attack Approval Request ("Pemain ingin serang Target pakai Senjata")
       if (eventType === "combat" && source === "attack_requested" && meta) {
         const reqId = typeof meta.requestId === "string" ? meta.requestId : null;

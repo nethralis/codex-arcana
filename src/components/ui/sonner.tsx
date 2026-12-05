@@ -17,17 +17,18 @@ import {
 
 const Toaster = ({ toastOptions, style, className, ...props }: ToasterProps) => {
   const landscapeContainer = useLandscapePortalStore((s) => s.container);
+  const isFullscreenMap = useLandscapePortalStore((s) => s.isFullscreen);
 
   if (landscapeContainer) {
     return createPortal(
       <div
         data-landscape-toaster-wrapper="true"
-        className="pointer-events-none absolute top-2 right-2 z-[75] h-auto w-[min(275px,44%)] max-w-[275px] bg-transparent"
+        className="pointer-events-none absolute top-11 left-1/2 -translate-x-1/2 z-[75] h-auto w-[min(275px,52%)] max-w-[275px] bg-transparent"
       >
         <Sonner
           theme="dark"
-          duration={4500}
-          position="top-right"
+          duration={2400}
+          position="top-center"
           offset={0}
           mobileOffset={0}
           className={`toaster group pointer-events-none !static !inset-auto !m-0 !p-0 !h-auto !w-full !max-w-[275px] !bg-transparent !transform-none !z-auto ${className ?? ""}`}
@@ -48,10 +49,10 @@ const Toaster = ({ toastOptions, style, className, ...props }: ToasterProps) => 
               "--normal-text": "var(--popover-foreground)",
               "--normal-border": "var(--border)",
               "--border-radius": "var(--radius)",
-              "--width": "280px",
+              "--width": "275px",
               position: "static",
               width: "100%",
-              maxWidth: "300px",
+              maxWidth: "275px",
               height: "auto",
               background: "transparent",
               transform: "none",
@@ -70,10 +71,10 @@ const Toaster = ({ toastOptions, style, className, ...props }: ToasterProps) => 
   return (
     <Sonner
       theme="dark"
-      duration={4500}
-      position="top-right"
-      offset={{ top: 64, right: 16 }}
-      mobileOffset={{ top: 56, right: 12, left: 12 }}
+      duration={isFullscreenMap ? 2400 : 4500}
+      position={isFullscreenMap ? "top-center" : "top-right"}
+      offset={isFullscreenMap ? { top: 48 } : { top: 64, right: 16 }}
+      mobileOffset={isFullscreenMap ? { top: 44, left: 16, right: 16 } : { top: 56, right: 12, left: 12 }}
       className={`toaster group ${className ?? ""}`}
       icons={{
         success: <CircleCheckIcon className="size-4 text-emerald-soft" />,

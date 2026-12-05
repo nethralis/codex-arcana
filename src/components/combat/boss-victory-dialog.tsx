@@ -2,7 +2,10 @@
 
 import { useState, useTransition } from "react";
 import {
+  AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
   Coins,
   Crown,
   Gift,
@@ -15,7 +18,9 @@ import {
   Swords,
   Trash2,
   Trophy,
+  Wand2,
   Weight,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -26,6 +31,7 @@ import { resolveItemIconUrl } from "@/game/items/rare-loot-catalog";
 import { useBossVictoryStore } from "@/stores/boss-victory-store";
 import {
   claimBossVictoryLootAction,
+  forceCloseBossVictoryAction,
   type OverweightInventoryItem,
 } from "@/app/(app)/combat/actions";
 import { removeInventoryItemAction } from "@/app/(app)/characters/actions";
@@ -84,6 +90,7 @@ export function BossVictoryDialog({
   const markLootClaimed = useBossVictoryStore((s) => s.markLootClaimed);
 
   const [tab, setTab] = useState<"summary" | "loot">("summary");
+  const [expandedStatCharIds, setExpandedStatCharIds] = useState<string[]>([]);
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -110,6 +117,40 @@ export function BossVictoryDialog({
 
   const mvpItems = victory.lootPool.filter((it) => it.mvpOnly);
   const sharedItems = victory.lootPool.filter((it) => !it.mvpOnly);
+
+  // Count how many eligible loot items this player STILL hasn't claimed
+  const claimableByMe = !isDm
+    ? victory.lootPool.filter((item) => {
+        if (item.mvpOnly) {
+          return Boolean(myCharacterId && myCharacterId === victory.mvpCharacterId);
+        }
+        return Boolean(myCharacterId);
+      })
+    : [];
+  const remainingClaimableCount = claimableByMe.filter(
+    (item) => !claimedIds.includes(item.lootId),
+  ).length;
+  const isCloseLocked = !isDm && remainingClaimableCount > 0;
+
+  function toggleStatAccordion(charId: string) {
+    setExpandedStatCharIds((prev) =>
+      prev.includes(charId)
+        ? prev.filter((id) => id !== charId)
+        : [...prev, charId],
+    );
+  }
+
+  function handleDmForceCloseAll() {
+    if (!victory) return;
+    startTransition(async () => {
+      await forceCloseBossVictoryAction({
+        campaignId: victory.campaignId,
+        victoryId: victory.victoryId,
+      });
+      setOpen(false);
+      toast.info("Layar Boss Dikalahkan ditutup paksa untuk semua pemain.");
+    });
+  }
 
   function handleClaimLoot(item: VictoryLootPoolItem) {
     if (!victory) return;
@@ -208,22 +249,79 @@ export function BossVictoryDialog({
 
   return (
     <>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && isCloseLocked) {
+            toast.warning(
+              `🔒 Ambil semua loot (${remainingClaimableCount} tersisa) sebelum menutup!`,
+              { id: "boss-victory-lock" },
+            );
+            setTab("loot");
+            return;
+          }
+          setOpen(nextOpen);
+        }}
+      >
         <DialogContent
+          showCloseButton={false}
+          onPointerDownOutside={(e) => {
+            if (isCloseLocked) e.preventDefault();
+          }}
+          onInteractOutside={(e) => {
+            if (isCloseLocked) e.preventDefault();
+          }}
+          onEscapeKeyDown={(e) => {
+            if (isCloseLocked) {
+              e.preventDefault();
+              toast.warning(
+                `🔒 Ambil semua loot (${remainingClaimableCount} tersisa) sebelum menutup!`,
+                { id: "boss-victory-lock" },
+              );
+              setTab("loot");
+            }
+          }}
           className={cn(
-            "!block !h-auto !overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] border-2 border-gold/65 bg-obsidian !p-0 !gap-0 text-parchment shadow-[0_24px_80px_rgba(0,0,0,0.94)]",
+            "!flex !flex-col !overflow-hidden border-2 border-gold/65 bg-obsidian !p-0 !gap-0 text-parchment shadow-[0_24px_80px_rgba(0,0,0,0.94)]",
             isLandscapeFullscreen
-              ? "!w-[94%] !max-w-2xl !max-h-[92%]"
-              : "w-[95vw] max-w-2xl max-h-[88dvh]",
+              ? "!w-[92%] !max-w-2xl !h-[88%] !max-h-[88%]"
+              : "w-[95vw] max-w-2xl h-[78dvh] max-h-[620px]",
           )}
         >
-          {/* Compact Boss Header + Tabs (scrolls naturally with the dialog — zero nested scroll jank!) */}
+          {/* Fixed Header + Tabs (never shifts height or width when switching tabs!) */}
           <DialogHeader
             className={cn(
-              "border-b border-gold/30 bg-gradient-to-r from-[#2c1f0e] via-obsidian to-[#221218] text-left",
+              "relative shrink-0 border-b border-gold/30 bg-gradient-to-r from-[#2c1f0e] via-obsidian to-[#221218] text-left",
               isLandscapeFullscreen ? "px-3 py-2 space-y-1.5" : "px-4 py-3 space-y-2.5",
             )}
           >
+            {/* Custom Top-Right Close Button (Locked until all eligible loot claimed!) */}
+            <button
+              type="button"
+              disabled={isCloseLocked}
+              title={
+                isCloseLocked
+                  ? `Ambil semua loot (${remainingClaimableCount} tersisa) sebelum menutup`
+                  : "Tutup"
+              }
+              aria-label={isCloseLocked ? "Terkunci sampai semua loot diklaim" : "Tutup"}
+              onClick={() => {
+                if (isCloseLocked) return;
+                setOpen(false);
+              }}
+              className={cn(
+                "absolute top-2.5 right-2.5 z-10 flex size-7 items-center justify-center rounded-md border transition-colors",
+                isCloseLocked
+                  ? "border-amber-400/40 bg-amber-500/15 text-amber-300 opacity-75 cursor-not-allowed"
+                  : "border-border bg-abyss/80 text-parchment hover:border-gold hover:bg-gold hover:text-abyss",
+              )}
+            >
+              {isCloseLocked ? (
+                <Lock className="size-3.5" />
+              ) : (
+                <X className="size-4" />
+              )}
+            </button>
             <div
               className={cn(
                 "flex items-center pr-7",
@@ -319,10 +417,10 @@ export function BossVictoryDialog({
             </div>
           </DialogHeader>
 
-          {/* Compact Content Body (single smooth scroll via parent DialogContent) */}
+          {/* Fixed-Size Internal Scrollable Body (header & tabs stay pinned, smooth native touch scroll!) */}
           <div
             className={cn(
-              "text-xs",
+              "flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] text-xs",
               isLandscapeFullscreen ? "p-2.5 space-y-2" : "p-3.5 space-y-3",
             )}
           >
@@ -404,11 +502,16 @@ export function BossVictoryDialog({
                   </div>
                 )}
 
-                {/* Per-Player Contribution Stats (Simple Compact Cards) */}
+                {/* Per-Player Contribution Stats (Clickable Accordion for Weapon/Spell Damage Breakdown!) */}
                 <div className="space-y-1.5">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gold">
-                    Statistik Kontribusi Pemain
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-gold">
+                      Statistik Kontribusi Pemain
+                    </p>
+                    <span className="text-[9.5px] text-ink-muted">
+                      Klik kartu untuk detail damage
+                    </span>
+                  </div>
                   {victory.playerStats.length === 0 ? (
                     <p className="rounded border border-dashed border-border py-4 text-center text-[11px] text-ink-muted">
                       Belum ada catatan statistik per karakter pada encounter ini.
@@ -416,73 +519,152 @@ export function BossVictoryDialog({
                   ) : (
                     <div
                       className={cn(
-                        "grid gap-1.5",
+                        "grid gap-1.5 items-start",
                         isLandscapeFullscreen ? "grid-cols-2" : "grid-cols-1",
                       )}
                     >
                       {victory.playerStats.map((st) => {
                         const isMvp = st.characterId === victory.mvpCharacterId;
+                        const isExpanded = expandedStatCharIds.includes(
+                          st.characterId,
+                        );
+                        const breakdown = st.damageBreakdown ?? [];
                         return (
                           <div
                             key={st.characterId}
                             className={cn(
-                              "rounded-md border px-2 py-1.5 space-y-1",
+                              "rounded-md border transition-colors",
                               isMvp
                                 ? "border-gold/60 bg-gold/10"
-                                : "border-border bg-abyss/75",
+                                : "border-border bg-abyss/75 hover:border-gold/40",
                             )}
                           >
-                            <div className="flex items-center justify-between gap-1.5">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="font-display text-xs font-bold text-parchment truncate">
-                                  {isMvp ? "👑 " : ""}
-                                  {st.characterName}
-                                </span>
-                                {st.className && (
-                                  <span className="text-[9.5px] text-ink-muted truncate">
-                                    {st.className}
+                            <button
+                              type="button"
+                              onClick={() => toggleStatAccordion(st.characterId)}
+                              aria-expanded={isExpanded}
+                              className="w-full text-left px-2 py-1.5 space-y-1 focus:outline-none"
+                            >
+                              <div className="flex items-center justify-between gap-1.5">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="font-display text-xs font-bold text-parchment truncate">
+                                    {isMvp ? "👑 " : ""}
+                                    {st.characterName}
                                   </span>
+                                  {st.className && (
+                                    <span className="text-[9.5px] text-ink-muted truncate">
+                                      {st.className}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {isMvp && (
+                                    <Badge className="bg-gold text-abyss font-bold text-[8.5px] px-1 py-0 h-3.5">
+                                      MVP
+                                    </Badge>
+                                  )}
+                                  {isExpanded ? (
+                                    <ChevronUp className="size-3.5 text-gold" />
+                                  ) : (
+                                    <ChevronDown className="size-3.5 text-ink-muted" />
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-6 gap-1 font-mono text-[9.5px]">
+                                <div className="rounded bg-obsidian px-1 py-0.5 text-center">
+                                  <span className="block text-[8px] text-ink-muted">DMG</span>
+                                  <span className="font-bold text-crimson-soft">{st.damageDealt}</span>
+                                </div>
+                                <div className="rounded bg-obsidian px-1 py-0.5 text-center">
+                                  <span className="block text-[8px] text-ink-muted">HIT</span>
+                                  <span className="font-bold text-parchment">{st.hits}</span>
+                                </div>
+                                <div className="rounded bg-obsidian px-1 py-0.5 text-center">
+                                  <span className="block text-[8px] text-ink-muted">CRIT</span>
+                                  <span className="font-bold text-gold-bright">{st.criticalHits}</span>
+                                </div>
+                                <div className="rounded bg-obsidian px-1 py-0.5 text-center">
+                                  <span className="block text-[8px] text-ink-muted">HEAL</span>
+                                  <span className="font-bold text-emerald-300">
+                                    <Heart className="inline size-2 mr-0.5" />
+                                    {st.totalHeal}
+                                  </span>
+                                </div>
+                                <div className="rounded bg-obsidian px-1 py-0.5 text-center">
+                                  <span className="block text-[8px] text-ink-muted">TANK</span>
+                                  <span className="font-bold text-sky-300">
+                                    <Shield className="inline size-2 mr-0.5" />
+                                    {st.damageTaken}
+                                  </span>
+                                </div>
+                                <div className="rounded bg-obsidian px-1 py-0.5 text-center">
+                                  <span className="block text-[8px] text-ink-muted">UTIL</span>
+                                  <span className="font-bold text-purple-300">{st.utilitySuccesses}</span>
+                                </div>
+                              </div>
+                            </button>
+
+                            {/* Accordion Detail: Weapon / Spell Damage Breakdown */}
+                            {isExpanded && (
+                              <div className="border-t border-border/70 bg-obsidian/80 px-2.5 py-2 space-y-1.5">
+                                <p className="text-[9.5px] font-semibold uppercase tracking-wider text-gold-bright">
+                                  Rincian Damage (Senjata &amp; Mantra)
+                                </p>
+                                {breakdown.length > 0 ? (
+                                  <div className="space-y-1">
+                                    {breakdown.map((src) => (
+                                      <div
+                                        key={src.sourceName}
+                                        className="flex items-center justify-between gap-2 rounded border border-border/60 bg-abyss/80 px-2 py-1 text-[10.5px]"
+                                      >
+                                        <span className="inline-flex items-center gap-1.5 font-medium text-parchment truncate">
+                                          {src.sourceKind === "spell" ? (
+                                            <Wand2 className="size-3 shrink-0 text-purple-300" />
+                                          ) : (
+                                            <Swords className="size-3 shrink-0 text-gold" />
+                                          )}
+                                          <span className="truncate">{src.sourceName}</span>
+                                        </span>
+                                        <span className="shrink-0 font-mono text-[10px] flex items-center gap-1.5">
+                                          <span className="font-bold text-crimson-soft">
+                                            {src.damage} DMG
+                                          </span>
+                                          <span className="text-ink-secondary">
+                                            · {src.hits} Hit
+                                          </span>
+                                          {src.crits > 0 && (
+                                            <span className="font-bold text-gold-bright">
+                                              · {src.crits} Crit
+                                            </span>
+                                          )}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : st.damageDealt > 0 ? (
+                                  <div className="flex items-center justify-between gap-2 rounded border border-border/60 bg-abyss/80 px-2 py-1 text-[10.5px]">
+                                    <span className="inline-flex items-center gap-1.5 text-parchment">
+                                      <Swords className="size-3 text-gold" />
+                                      Total Serangan &amp; Mantra
+                                    </span>
+                                    <span className="font-mono text-[10px] text-ink-secondary">
+                                      <strong className="text-crimson-soft">
+                                        {st.damageDealt} DMG
+                                      </strong>{" "}
+                                      · {st.hits} Hit
+                                      {st.criticalHits > 0
+                                        ? ` · ${st.criticalHits} Crit`
+                                        : ""}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <p className="text-[10px] text-ink-muted italic">
+                                    Tidak ada damage langsung tercatat (fokus support, heal, atau tank).
+                                  </p>
                                 )}
                               </div>
-                              {isMvp && (
-                                <Badge className="bg-gold text-abyss font-bold text-[8.5px] px-1 py-0 h-3.5">
-                                  MVP
-                                </Badge>
-                              )}
-                            </div>
-
-                            <div className="grid grid-cols-6 gap-1 font-mono text-[9.5px]">
-                              <div className="rounded bg-obsidian px-1 py-0.5 text-center">
-                                <span className="block text-[8px] text-ink-muted">DMG</span>
-                                <span className="font-bold text-crimson-soft">{st.damageDealt}</span>
-                              </div>
-                              <div className="rounded bg-obsidian px-1 py-0.5 text-center">
-                                <span className="block text-[8px] text-ink-muted">HIT</span>
-                                <span className="font-bold text-parchment">{st.hits}</span>
-                              </div>
-                              <div className="rounded bg-obsidian px-1 py-0.5 text-center">
-                                <span className="block text-[8px] text-ink-muted">CRIT</span>
-                                <span className="font-bold text-gold-bright">{st.criticalHits}</span>
-                              </div>
-                              <div className="rounded bg-obsidian px-1 py-0.5 text-center">
-                                <span className="block text-[8px] text-ink-muted">HEAL</span>
-                                <span className="font-bold text-emerald-300">
-                                  <Heart className="inline size-2 mr-0.5" />
-                                  {st.totalHeal}
-                                </span>
-                              </div>
-                              <div className="rounded bg-obsidian px-1 py-0.5 text-center">
-                                <span className="block text-[8px] text-ink-muted">TANK</span>
-                                <span className="font-bold text-sky-300">
-                                  <Shield className="inline size-2 mr-0.5" />
-                                  {st.damageTaken}
-                                </span>
-                              </div>
-                              <div className="rounded bg-obsidian px-1 py-0.5 text-center">
-                                <span className="block text-[8px] text-ink-muted">UTIL</span>
-                                <span className="font-bold text-purple-300">{st.utilitySuccesses}</span>
-                              </div>
-                            </div>
+                            )}
                           </div>
                         );
                       })}
@@ -724,6 +906,71 @@ export function BossVictoryDialog({
                   </>
                 )}
               </div>
+            )}
+          </div>
+
+          {/* Pinned Footer: Mandatory Loot Claim Lock Status (Players) / Emergency Force-Close (DM) */}
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-gold/25 bg-abyss/95 px-3 py-2 text-[11px]">
+            {isDm ? (
+              <>
+                <span className="text-ink-secondary">
+                  Pemain wajib klaim semua loot sebelum menutup pop-up ini.
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    disabled={isPending}
+                    onClick={handleDmForceCloseAll}
+                    title="Tutup paksa pop-up di layar semua pemain (gunakan jika tas pemain penuh)"
+                    className="h-7 text-[10px] text-amber-300 hover:bg-amber-500/15 hover:text-amber-200"
+                  >
+                    <AlertTriangle className="size-3" /> Paksa Tutup Semua (DM)
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setOpen(false)}
+                    className="h-7 border-gold/40 bg-obsidian text-parchment hover:bg-surface"
+                  >
+                    Tutup
+                  </Button>
+                </div>
+              </>
+            ) : isCloseLocked ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
+                  <Lock className="size-3.5 shrink-0" />
+                  Ambil semua loot ({remainingClaimableCount} tersisa) sebelum menutup
+                </span>
+                {tab !== "loot" && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    onClick={() => setTab("loot")}
+                    className="h-7 bg-gold text-abyss font-bold hover:bg-gold-bright shrink-0"
+                  >
+                    <Gift className="size-3" /> Ke Tab Loot &amp; Klaim
+                  </Button>
+                )}
+              </>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+                  <Check className="size-3.5 shrink-0" />
+                  Semua loot berhasil diambil!
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  onClick={() => setOpen(false)}
+                  className="h-7 bg-gold text-abyss font-bold hover:bg-gold-bright shrink-0"
+                >
+                  Tutup
+                </Button>
+              </>
             )}
           </div>
         </DialogContent>

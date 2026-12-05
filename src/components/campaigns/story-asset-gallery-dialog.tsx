@@ -27,6 +27,10 @@ import {
   COMPANION_PRESETS,
   type CompanionPreset,
 } from "@/game/adventures/companion-presets";
+import {
+  groupAssetsByBiomeAlphabetical,
+  TOP_DOWN_BATTLE_MAPS,
+} from "@/game/adventures/asset-catalog";
 import { MONSTER_SPRITE_GALLERY } from "@/components/monsters/monster-sprites";
 import type { Locale } from "@/lib/i18n/translations";
 import type { CampaignMemberDetail } from "@/lib/data/campaign-data";
@@ -1398,81 +1402,155 @@ export function StoryAssetGalleryDialog({
             </div>
           )}
 
-          {/* TAB 4: ADEGAN & MAP */}
+          {/* TAB 4: ADEGAN, BATTLE MAP (TOP-DOWN), & PETA DUNIA */}
           {activeTab === "scenes" && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {/* World Map Card */}
-              <div className="rounded-md border border-gold/45 bg-abyss/85 p-3 space-y-2.5 sm:col-span-2">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={worldMapUrl}
-                    alt="World Map"
-                    className="h-28 w-full sm:w-48 shrink-0 rounded-md border border-gold/40 object-cover bg-obsidian"
-                  />
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <Badge className="bg-gold/20 text-gold-bright border border-gold/40 text-[10px]">
-                      Peta Dunia Kampanye
-                    </Badge>
-                    <p className="font-display text-sm font-semibold text-parchment">
-                      {pickLocalized(story.setting, locale)}
-                    </p>
-                    {editingKey === "world-map" && (
-                      <StoryAssetPicker
-                        kind="map"
-                        value={worldMapUrl}
-                        onChange={(nextUrl) =>
-                          onMutateStory(
-                            (prev) => ({ ...prev, worldMapUrl: nextUrl }),
-                            { discrete: true },
-                          )
-                        }
-                        userId={userId}
-                        compact
-                      />
-                    )}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() =>
-                          setEditingKey(
-                            editingKey === "world-map" ? null : "world-map",
-                          )
-                        }
-                        className="border-gold/40 bg-obsidian text-gold-bright"
+            <div className="space-y-5">
+              {/* Section 1: Battle Map (Top-Down / Tampak Atas) grouped by Biome + A-Z */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 border-b border-gold/30 pb-1.5">
+                  <p className="text-xs font-bold uppercase tracking-wider text-gold-bright">
+                    🗺️ Battle Map (Top-Down / Tampak Atas · Grid Combat)
+                  </p>
+                  <Badge
+                    variant="outline"
+                    className="border-gold/40 font-mono text-[9.5px] text-gold"
+                  >
+                    Bioma + A–Z
+                  </Badge>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {groupAssetsByBiomeAlphabetical(TOP_DOWN_BATTLE_MAPS, {
+                    searchQuery: query,
+                  }).flatMap((g) =>
+                    g.items.map((bm) => (
+                      <div
+                        key={bm.url}
+                        className="rounded-md border border-border bg-abyss/80 p-2.5 space-y-2"
                       >
-                        {editingKey === "world-map" ? (
-                          <>
-                            <Check className="size-3" /> Selesai
-                          </>
-                        ) : (
-                          <>
-                            <Pencil className="size-3" /> Ganti Map
-                          </>
-                        )}
-                      </Button>
-                      <TargetedHandoutButton
-                        players={players}
-                        isPending={isProjecting && projectingKey === "gallery:map"}
-                        label="Tampilkan Peta"
-                        onProject={(targetUserIds) =>
-                          onProjectHandout({
-                            key: "gallery:map",
-                            title: pickLocalized(story.setting, locale),
-                            subtitle: "Peta Dunia Petualangan",
-                            imageUrl: worldMapUrl,
-                            kind: "map",
-                            targetUserIds,
-                          })
-                        }
-                        className="border-gold/45 bg-obsidian text-gold-bright hover:bg-gold hover:text-abyss"
-                      />
+                        <div className="relative aspect-[16/9] w-full overflow-hidden rounded border border-gold/35 bg-obsidian">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={bm.url}
+                            alt={bm.label}
+                            className="size-full object-cover"
+                          />
+                          <Badge className="absolute top-1 left-1 bg-abyss/85 border border-gold/50 text-gold-bright text-[9px] px-1.5 py-0">
+                            {bm.biome}
+                          </Badge>
+                        </div>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <p className="truncate font-display text-xs font-semibold text-parchment">
+                            {bm.label}
+                          </p>
+                          <TargetedHandoutButton
+                            players={players}
+                            isPending={
+                              isProjecting && projectingKey === `bm:${bm.url}`
+                            }
+                            label="Tampilkan"
+                            onProject={(targetUserIds) =>
+                              onProjectHandout({
+                                key: `bm:${bm.url}`,
+                                title: bm.label,
+                                subtitle: `Battle Map · ${bm.biome}`,
+                                imageUrl: bm.url,
+                                kind: "map",
+                                targetUserIds,
+                              })
+                            }
+                            className="border-gold/45 bg-obsidian text-gold-bright hover:bg-gold hover:text-abyss shrink-0"
+                          />
+                        </div>
+                      </div>
+                    )),
+                  )}
+                </div>
+              </div>
+
+              {/* Section 2: Peta Dunia Kampanye */}
+              <div className="space-y-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-gold-bright border-b border-border/70 pb-1">
+                  🧭 Peta Dunia Kampanye
+                </p>
+                <div className="rounded-md border border-gold/45 bg-abyss/85 p-3 space-y-2.5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={worldMapUrl}
+                      alt="World Map"
+                      className="h-28 w-full sm:w-48 shrink-0 rounded-md border border-gold/40 object-cover bg-obsidian"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <Badge className="bg-gold/20 text-gold-bright border border-gold/40 text-[10px]">
+                        Peta Dunia Kampanye
+                      </Badge>
+                      <p className="font-display text-sm font-semibold text-parchment">
+                        {pickLocalized(story.setting, locale)}
+                      </p>
+                      {editingKey === "world-map" && (
+                        <StoryAssetPicker
+                          kind="map"
+                          value={worldMapUrl}
+                          onChange={(nextUrl) =>
+                            onMutateStory(
+                              (prev) => ({ ...prev, worldMapUrl: nextUrl }),
+                              { discrete: true },
+                            )
+                          }
+                          userId={userId}
+                          compact
+                        />
+                      )}
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() =>
+                            setEditingKey(
+                              editingKey === "world-map" ? null : "world-map",
+                            )
+                          }
+                          className="border-gold/40 bg-obsidian text-gold-bright"
+                        >
+                          {editingKey === "world-map" ? (
+                            <>
+                              <Check className="size-3" /> Selesai
+                            </>
+                          ) : (
+                            <>
+                              <Pencil className="size-3" /> Ganti Map
+                            </>
+                          )}
+                        </Button>
+                        <TargetedHandoutButton
+                          players={players}
+                          isPending={isProjecting && projectingKey === "gallery:map"}
+                          label="Tampilkan Peta"
+                          onProject={(targetUserIds) =>
+                            onProjectHandout({
+                              key: "gallery:map",
+                              title: pickLocalized(story.setting, locale),
+                              subtitle: "Peta Dunia Petualangan",
+                              imageUrl: worldMapUrl,
+                              kind: "map",
+                              targetUserIds,
+                            })
+                          }
+                          className="border-gold/45 bg-obsidian text-gold-bright hover:bg-gold hover:text-abyss"
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
+
+              {/* Section 3: Ilustrasi Lokasi (Scenery) untuk Panduan Cerita & Handout */}
+              <div className="space-y-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-gold-bright border-b border-border/70 pb-1">
+                  🏞️ Ilustrasi Lokasi (Scenery · Panduan Cerita &amp; Handout)
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 
               {sceneEntries.map((sc) => {
                 const isEditing = editingKey === sc.key;
@@ -1658,6 +1736,8 @@ export function StoryAssetGalleryDialog({
                   </div>
                 );
               })}
+                </div>
+              </div>
             </div>
           )}
 

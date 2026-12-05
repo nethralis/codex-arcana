@@ -1,5 +1,13 @@
 import type { ItemCategory, ItemRarity } from "@/types/database";
 
+export interface PlayerDamageSourceStat {
+  sourceName: string;
+  sourceKind: "weapon" | "spell" | "other";
+  damage: number;
+  hits: number;
+  crits: number;
+}
+
 export interface PlayerCombatStats {
   characterId: string;
   userId: string;
@@ -12,6 +20,7 @@ export interface PlayerCombatStats {
   totalHeal: number;
   damageTaken: number;
   utilitySuccesses: number;
+  damageBreakdown?: PlayerDamageSourceStat[];
 }
 
 export interface VictoryLootPoolItem {
@@ -68,6 +77,7 @@ export function createEmptyPlayerCombatStats(init: {
     totalHeal: 0,
     damageTaken: 0,
     utilitySuccesses: 0,
+    damageBreakdown: [],
   };
 }
 

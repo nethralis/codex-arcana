@@ -2161,6 +2161,8 @@ export async function resolveAttackAction(
       attackerCharId: attacker.character_id,
       attackerKind: attacker.kind,
       attackerName: attacker.name,
+      weaponName: effectiveWeaponName ?? "Serangan Melee",
+      sourceKind: "weapon",
       targetId: target.id,
       targetCharId: target.character_id,
       targetKind: target.kind,
@@ -3834,7 +3836,15 @@ export async function castCombatSpellAction(input: {
       {
         encounterId: input.encounterId,
         attackerId: caster.id,
+        attackerCharId: caster.character_id,
+        attackerKind: caster.kind,
+        attackerName: caster.name,
+        weaponName: sp.name,
+        sourceKind: "spell",
         targetId: target.id,
+        targetCharId: target.character_id,
+        targetKind: target.kind,
+        targetName: target.name,
         outcome: resolution.outcome,
         isHit: resolution.isHit,
         isCrit: resolution.isCrit,
@@ -3931,6 +3941,9 @@ export async function castCombatSpellAction(input: {
       {
         combatantId: healTarget.id,
         encounterId: input.encounterId,
+        casterCharId: caster.character_id,
+        healTotal,
+        spellName: sp.name,
         patch: {
           hp_current: hpRes.hpCurrent,
           death_save_successes: hpRes.deathSaveSuccesses,
@@ -4086,6 +4099,8 @@ export async function castCombatSpellAction(input: {
     "spell_cast",
     {
       encounterId: input.encounterId,
+      characterId: caster.character_id,
+      spellName: sp.name,
       summary,
     },
   );
@@ -4259,4 +4274,178 @@ export async function rollMonsterSpellSaveAction(input: {
       summary,
     },
   };
+}
+
+// =============================================================================
+// v1.17.0: DM Quick Summon to Battle Map, Reset Encounter, & Force-Close Victory
+// =============================================================================
+
+export async function summonPlayersToBattleMapAction(input: {
+  campaignId: string;
+  encounterId: string;
+}): Promise<CombatActionResult<{ encounterName: string }>> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", input.campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (membership?.role !== "dm") {
+    return { ok: false, error: "Hanya DM yang dapat menarik pemain ke Battle Map." };
+  }
+
+  const { data: enc } = await admin
+    .from("encounters")
+    .select("id, name, status, is_visible_to_players, campaign_id")
+    .eq("id", input.encounterId)
+    .eq("campaign_id", input.campaignId)
+    .maybeSingle();
+
+  if (!enc) return { ok: false, error: "Encounter tidak ditemukan." };
+
+  // Auto-open player visibility if DM summons party during Formation so players see the map immediately
+  if (!enc.is_visible_to_players && enc.status !== "completed") {
+    await admin
+      .from("encounters")
+      .update({ is_visible_to_players: true })
+      .eq("id", enc.id);
+  }
+
+  await broadcastCampaignEventServer(
+    input.campaignId,
+    "combat",
+    "summon_battle_map",
+    {
+      encounterId: enc.id,
+      encounterName: enc.name,
+      status: enc.status,
+      isVisibleToPlayers: true,
+    },
+  );
+
+  return { ok: true, data: { encounterName: enc.name } };
+}
+
+export async function resetEncounterAction(
+  encounterId: string,
+): Promise<CombatActionResult<{ encounterName: string }>> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: enc } = await admin
+    .from("encounters")
+    .select("id, name, campaign_id")
+    .eq("id", encounterId)
+    .maybeSingle();
+
+  if (!enc) return { ok: false, error: "Encounter tidak ditemukan." };
+
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", enc.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (membership?.role !== "dm") {
+    return { ok: false, error: "Hanya DM yang dapat mereset encounter." };
+  }
+
+  // 1. Reset encounter header back to Fase Formasi / Round 1
+  const { error: encErr } = await admin
+    .from("encounters")
+    .update({
+      status: "prep",
+      round_number: 1,
+      active_turn_index: 0,
+    })
+    .eq("id", enc.id);
+
+  if (encErr) return { ok: false, error: encErr.message };
+
+  // 2. Restore all monsters to full HP & clear initiative/conditions/turn economy for all combatants
+  const { data: combatants } = await admin
+    .from("encounter_combatants")
+    .select("id, kind, hp_max")
+    .eq("encounter_id", enc.id);
+
+  for (const c of combatants ?? []) {
+    const patch: Database["public"]["Tables"]["encounter_combatants"]["Update"] = {
+      initiative: 0,
+      conditions: [],
+      action_used: false,
+      bonus_action_used: false,
+      reaction_used: false,
+      movement_used: 0,
+      is_concentrating: false,
+    };
+    if (c.kind === "monster") {
+      patch.hp_current = c.hp_max;
+      patch.hp_temp = 0;
+      patch.death_save_successes = 0;
+      patch.death_save_failures = 0;
+    }
+    await admin.from("encounter_combatants").update(patch).eq("id", c.id);
+  }
+
+  await broadcastCampaignEventServer(
+    enc.campaign_id,
+    "combat",
+    "encounter_reset",
+    {
+      encounterId: enc.id,
+      encounterName: enc.name,
+      status: "prep",
+      roundNumber: 1,
+      activeTurnIndex: 0,
+    },
+  );
+
+  return { ok: true, data: { encounterName: enc.name } };
+}
+
+export async function forceCloseBossVictoryAction(input: {
+  campaignId: string;
+  victoryId: string;
+}): Promise<CombatActionResult> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", input.campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (membership?.role !== "dm") {
+    return { ok: false, error: "Hanya DM yang dapat menutup paksa layar kemenangan." };
+  }
+
+  await broadcastCampaignEventServer(
+    input.campaignId,
+    "combat",
+    "boss_victory_force_close",
+    {
+      victoryId: input.victoryId,
+    },
+  );
+
+  return { ok: true };
 }

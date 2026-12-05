@@ -27,8 +27,11 @@ interface LandscapePortalState {
    * Toast notifications mount inside this rotated element so ALL overlays stay horizontal/Landscape!
    */
   container: HTMLElement | null;
+  /** True whenever Battle Map is in Fullscreen mode (both native landscape AND CSS-rotated). */
+  isFullscreen: boolean;
   inStageToast: { id: number; message: string; tone: "info" | "success" | "error" } | null;
   setContainer: (el: HTMLElement | null) => void;
+  setFullscreen: (v: boolean) => void;
   showInStageToast: (message: string, tone?: "info" | "success" | "error") => void;
   clearInStageToast: () => void;
 }
@@ -38,15 +41,17 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useLandscapePortalStore = create<LandscapePortalState>((set) => ({
   container: null,
+  isFullscreen: false,
   inStageToast: null,
   setContainer: (el) => set({ container: el }),
+  setFullscreen: (v) => set({ isFullscreen: v }),
   showInStageToast: (message, tone = "info") => {
     if (toastTimer) clearTimeout(toastTimer);
     const id = ++toastSeq;
     set({ inStageToast: { id, message, tone } });
     toastTimer = setTimeout(() => {
       set((s) => (s.inStageToast?.id === id ? { inStageToast: null } : s));
-    }, 4200);
+    }, 2200);
   },
   clearInStageToast: () => set({ inStageToast: null }),
 }));

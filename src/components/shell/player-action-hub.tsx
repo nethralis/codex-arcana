@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Backpack,
   ChevronDown,
@@ -119,6 +120,8 @@ export function PlayerActionHub({
   initialCharacter,
   initialExtras,
 }: PlayerActionHubProps) {
+  const pathname = usePathname();
+  const router = useRouter();
   const requestOpenHandout = usePlayerHubStore((s) => s.requestOpenHandout);
   const approvedPrompts = useCombatAttackApprovalStore(
     (s) => s.approvedPrompts,
@@ -185,6 +188,11 @@ export function PlayerActionHub({
   const [restNotice, setRestNotice] = useState<{
     restType: "short" | "long";
     restedCount: number;
+  } | null>(null);
+  const [battleMapSummon, setBattleMapSummon] = useState<{
+    encounterId: string;
+    encounterName: string;
+    status: string;
   } | null>(null);
 
   const [isRolling, startRollTransition] = useTransition();
@@ -605,6 +613,41 @@ export function PlayerActionHub({
           useBossVictoryStore
             .getState()
             .showBossVictory(meta.victory as BossVictoryPayload);
+        }
+        void fetchLive({ force: true });
+        return;
+      }
+
+      if (eventType === "combat" && source === "boss_victory_force_close") {
+        useBossVictoryStore.getState().forceCloseBossVictory();
+        return;
+      }
+
+      // Live DM "📢 Tarik Semua Pemain ke Battle Map" summon
+      if (eventType === "combat" && source === "summon_battle_map" && meta) {
+        const encId =
+          typeof meta.encounterId === "string" ? meta.encounterId : "";
+        const encName =
+          typeof meta.encounterName === "string"
+            ? meta.encounterName
+            : "Pertarungan Aktif";
+        const encStatus =
+          typeof meta.status === "string" ? meta.status : "active";
+        if (pathname === "/combat") {
+          showCenterBanner(
+            {
+              title: "📢 Pindah ke Battle Map Aktif",
+              subtitle: encName,
+              tone: encStatus === "prep" ? "formation" : "combat_start",
+            },
+            true,
+          );
+        } else {
+          setBattleMapSummon({
+            encounterId: encId,
+            encounterName: encName,
+            status: encStatus,
+          });
         }
         void fetchLive({ force: true });
         return;
@@ -1840,6 +1883,57 @@ export function PlayerActionHub({
                   <Dices className="size-4" />
                 )}
                 🎲 Lempar Dadu!
+              </Button>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      {/* DM "📢 Tarik Semua Pemain ke Battle Map" Quick Summon Pop-Up */}
+      <Dialog
+        open={Boolean(battleMapSummon)}
+        onOpenChange={(open) => {
+          if (!open) setBattleMapSummon(null);
+        }}
+      >
+        {battleMapSummon && (
+          <DialogContent className="max-w-[92vw] sm:max-w-md border-2 border-gold bg-gradient-to-b from-[#2f220e] via-obsidian to-[#11151d] p-4 sm:p-5 text-parchment shadow-[0_24px_80px_rgba(217,175,78,0.35)]">
+            <DialogHeader className="text-left space-y-1.5">
+              <Badge className="w-fit bg-gold text-abyss font-bold text-[10px] uppercase tracking-wider">
+                <Swords className="mr-1 size-3" /> Panggilan Battle Map
+              </Badge>
+              <DialogTitle className="font-display text-lg sm:text-xl text-gold-bright">
+                📢 DM Memanggil ke Battle Map!
+              </DialogTitle>
+              <DialogDescription className="text-xs text-ink-secondary">
+                Encounter <strong className="text-parchment">{battleMapSummon.encounterName}</strong>{" "}
+                {battleMapSummon.status === "prep"
+                  ? "sedang dalam Fase Formasi — ayo atur posisi tokenmu di peta!"
+                  : "sedang berlangsung — segera masuk ke Battle Map sekarang!"}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex items-center gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setBattleMapSummon(null)}
+                className="border-border bg-surface text-ink-secondary hover:text-parchment"
+              >
+                Nanti
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  const targetUrl = battleMapSummon.encounterId
+                    ? `/combat?enc=${encodeURIComponent(battleMapSummon.encounterId)}`
+                    : "/combat";
+                  setBattleMapSummon(null);
+                  setHubOpen(false);
+                  router.push(targetUrl);
+                }}
+                className="flex-1 bg-gold text-abyss font-bold hover:bg-gold-bright shadow-lg"
+              >
+                <Swords className="size-4" /> Masuk Battle Map Sekarang
               </Button>
             </div>
           </DialogContent>

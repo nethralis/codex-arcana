@@ -107,6 +107,8 @@ interface FloatingMiniMapProps {
   players?: HandoutTargetPlayer[];
   onProjectMap?: (targetUserIds: string[] | null) => void;
   isProjectingMap?: boolean;
+  /** Optional extra floating buttons stacked right-aligned above 🗺️ Peta (e.g., ✏️ Mode Edit in Panduan Cerita). */
+  floatingActions?: React.ReactNode;
 }
 
 type MiniMapMode = "default" | "maximized" | "minimized";
@@ -135,8 +137,10 @@ export function FloatingMiniMap({
   players = [],
   onProjectMap,
   isProjectingMap = false,
+  floatingActions,
 }: FloatingMiniMapProps) {
-  const [mode, setMode] = useState<MiniMapMode>("default");
+  // Start collapsed as a clean 🗺️ Peta floating button aligned with 🔄 Refresh & 👑 Aksi DM
+  const [mode, setMode] = useState<MiniMapMode>("minimized");
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
 
   const [zoom, setZoom] = useState<number>(1);
@@ -409,16 +413,17 @@ export function FloatingMiniMap({
 
   return (
     <>
-      {/* Bottom-Right Floating Container — safely elevated above the DM Floating Stack ([Soft Refresh] + [👑 Aksi DM]) */}
-      <div className="fixed bottom-[calc(8.5rem+env(safe-area-inset-bottom))] right-4 sm:bottom-[calc(8.75rem+env(safe-area-inset-bottom))] sm:right-4 z-30 print:hidden">
+      {/* Bottom-Right Floating Container — cleanly right-aligned directly above [🔄 Refresh] + [👑 Aksi DM] */}
+      <div className="fixed bottom-[calc(7.5rem+env(safe-area-inset-bottom))] right-4 z-30 flex flex-col items-end gap-2 print:hidden">
+        {floatingActions}
         {mode === "minimized" ? (
           <ActionTooltip
             side="left"
-            title={locale === "en" ? "Show Mini-Map" : "Tampilkan Mini-Peta"}
+            title={locale === "en" ? "Show Mini-Map" : "Tampilkan Peta"}
             content={
               locale === "en"
                 ? "Expand the floating atlas card to inspect or place interactive pins."
-                : "Buka kartu peta mini untuk melihat atau memasang pin interaktif."
+                : "Buka peta lokasi untuk melihat atau memasang pin interaktif."
             }
           >
             <Button
@@ -428,7 +433,7 @@ export function FloatingMiniMap({
               className="h-9 rounded-full border border-gold/60 bg-obsidian/95 px-3.5 text-gold-bright shadow-[0_8px_28px_-6px_rgba(0,0,0,0.85)] backdrop-blur-md hover:bg-gold hover:text-abyss font-semibold"
             >
               <MapIcon className="size-3.5" />
-              <span className="text-xs">{locale === "en" ? "Map" : "Peta"}</span>
+              <span className="text-xs">🗺️ {locale === "en" ? "Map" : "Peta"}</span>
             </Button>
           </ActionTooltip>
         ) : mode === "default" ? (

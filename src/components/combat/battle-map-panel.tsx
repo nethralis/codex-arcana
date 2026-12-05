@@ -22,6 +22,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { toast } from "sonner";
 import type {
   EncounterWithCombatants,
   PartyCombatCharacter,
@@ -33,10 +34,20 @@ import {
 } from "@/components/monsters/monster-sprites";
 import { formatEnemyHealthForPlayer } from "@/game/combat/engine";
 import {
+  canPlayerMoveToken,
+  clampPinchZoom,
+  COMBAT_BASIC_ACTIONS,
+  MAX_MAP_ZOOM,
+  MIN_MAP_ZOOM,
+  type CombatBasicActionType,
+} from "@/game/combat/official-rules";
+import {
   BATTLE_MAP_GRID_COLS,
   BATTLE_MAP_GRID_ROWS,
+  feetToSquares,
   snapPercentToGridCenter,
 } from "@/game/rules/grid-units";
+import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { StoryAssetPicker } from "@/components/campaigns/story-asset-picker";
 import { ActionTooltip } from "@/components/ui/help-tooltip";
@@ -64,6 +75,12 @@ interface BattleMapPanelProps {
     preselectedTargetId?: string,
   ) => void;
   onStartCombat?: () => void;
+  onRequestPartyInitiative?: () => void;
+  onBasicAction?: (
+    comb: EncounterCombatantRow,
+    actionType: CombatBasicActionType,
+  ) => void;
+  onRollDeathSave?: (comb: EncounterCombatantRow) => void;
 }
 
 /** Formats a compact token label (max 12 chars by default) for mobile & fullscreen readability. */
@@ -162,6 +179,9 @@ export function BattleMapPanel({
   onOpenAddCombatant,
   onQuickAttack,
   onStartCombat,
+  onRequestPartyInitiative,
+  onBasicAction,
+  onRollDeathSave,
 }: BattleMapPanelProps) {
   const [gridOverride, setGridOverride] = useState<boolean | null>(null);
   const showGrid = gridOverride ?? (encounter.show_grid ?? true);
@@ -169,6 +189,7 @@ export function BattleMapPanel({
   const [expanded, setExpanded] = useState(false);
   const [isLandscape, setIsLandscape] = useState(false);
   const [cssRotated, setCssRotated] = useState(false);
+  const [labelMode, setLabelMode] = useState<"compact" | "all">("compact");
   const [tokenScale, setTokenScale] = useState<TokenScaleMode>("normal");
   const [zoom, setZoom] = useState(1);
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
@@ -179,6 +200,10 @@ export function BattleMapPanel({
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(
+    new Map(),
+  );
+  const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
   const panRef = useRef<{
     pointerId: number;
     startX: number;
@@ -210,6 +235,33 @@ export function BattleMapPanel({
       }
     };
   }, []);
+
+  async function handleEnterFullscreen() {
+    setExpanded(true);
+    // Auto-Landscape 16:9 on mobile portrait screens (with CSS 90deg fallback for iPhone/Safari)
+    if (
+      typeof window !== "undefined" &&
+      (window.innerWidth < 768 || window.innerHeight > window.innerWidth)
+    ) {
+      const orient = window.screen?.orientation as
+        | (ScreenOrientation & {
+            lock?: (o: string) => Promise<void>;
+            unlock?: () => void;
+          })
+        | undefined;
+      let lockedNative = false;
+      try {
+        if (orient?.lock) {
+          await orient.lock("landscape");
+          lockedNative = true;
+        }
+      } catch {
+        lockedNative = false;
+      }
+      setIsLandscape(true);
+      setCssRotated(!lockedNative);
+    }
+  }
 
   async function handleExitFullscreen() {
     setExpanded(false);
@@ -295,9 +347,19 @@ export function BattleMapPanel({
   const selectedCombatant =
     visibleCombatants.find((c) => c.id === selectedTokenId) ?? null;
 
+  function getTokenMovePermission(comb: EncounterCombatantRow) {
+    const isOwnedToken =
+      comb.character_id !== null && ownedCharSet.has(comb.character_id);
+    return canPlayerMoveToken({
+      isDm,
+      isOwnedToken,
+      encounterStatus: encounter.status,
+      isActiveTurn: comb.id === activeTurnId,
+    });
+  }
+
   function canDragToken(comb: EncounterCombatantRow): boolean {
-    if (isDm) return true;
-    return comb.character_id !== null && ownedCharSet.has(comb.character_id);
+    return getTokenMovePermission(comb).allowed;
   }
 
   function handlePointerDown(
@@ -310,7 +372,19 @@ export function BattleMapPanel({
       localPositions[comb.id] ?? computeDefaultTokenPos(comb, visibleCombatants);
     setSelectedTokenId(comb.id);
 
-    if (!canDragToken(comb)) {
+    const perm = getTokenMovePermission(comb);
+    if (!perm.allowed) {
+      if (
+        !isDm &&
+        comb.character_id !== null &&
+        ownedCharSet.has(comb.character_id) &&
+        encounter.status === "active"
+      ) {
+        toast.info(`⏳ ${perm.reason ?? "Tunggu giliranmu untuk menggeser token."}`, {
+          id: "token-turn-lock",
+          duration: 3500,
+        });
+      }
       window.setTimeout(() => {
         suppressStageClickRef.current = false;
       }, 120);
@@ -399,6 +473,17 @@ export function BattleMapPanel({
   }
 
   function handleViewportPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // 2-Finger Pinch-to-Zoom (100% client-side, 0% server requests)
+    if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
+      pinchStartRef.current = { dist: Math.max(1, dist), zoom };
+      panRef.current = null;
+      return;
+    }
+
     if (zoom <= 1 || !viewportRef.current) return;
     panRef.current = {
       pointerId: e.pointerId,
@@ -411,6 +496,22 @@ export function BattleMapPanel({
   }
 
   function handleViewportPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // Active 2-finger pinch zoom
+    if (activePointersRef.current.size === 2 && pinchStartRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const curDist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
+      const nextZoom = clampPinchZoom(
+        pinchStartRef.current.zoom * (curDist / pinchStartRef.current.dist),
+      );
+      setZoom(nextZoom);
+      suppressStageClickRef.current = true;
+      return;
+    }
+
     const pan = panRef.current;
     if (!pan || pan.pointerId !== e.pointerId || !viewportRef.current) return;
     const dx = e.clientX - pan.startX;
@@ -429,6 +530,11 @@ export function BattleMapPanel({
   }
 
   function handleViewportPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchStartRef.current = null;
+    }
+
     const pan = panRef.current;
     if (!pan || pan.pointerId !== e.pointerId) return;
     if (pan.moved) {
@@ -517,14 +623,14 @@ export function BattleMapPanel({
             </Button>
           </ActionTooltip>
 
-          {/* Zoom Controls (100%–250% — works on Mobile & Desktop!) */}
+          {/* Zoom Controls (100%–300% + 2-Finger Pinch-to-Zoom — 100% Client-Side!) */}
           <div className="inline-flex items-center rounded border border-border bg-abyss p-0.5">
             <button
               type="button"
               onClick={() =>
-                setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))
+                setZoom((z) => clampPinchZoom(z - 0.25))
               }
-              disabled={zoom <= 1}
+              disabled={zoom <= MIN_MAP_ZOOM}
               className="rounded p-1 text-ink-secondary hover:text-parchment disabled:opacity-35"
               aria-label="Perkecil peta"
             >
@@ -536,18 +642,18 @@ export function BattleMapPanel({
             <button
               type="button"
               onClick={() =>
-                setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))
+                setZoom((z) => clampPinchZoom(z + 0.25))
               }
-              disabled={zoom >= 2.5}
+              disabled={zoom >= MAX_MAP_ZOOM}
               className="rounded p-1 text-ink-secondary hover:text-parchment disabled:opacity-35"
               aria-label="Perbesar peta"
             >
               <ZoomIn className="size-3" />
             </button>
-            {zoom > 1 && (
+            {zoom > MIN_MAP_ZOOM && (
               <button
                 type="button"
-                onClick={() => setZoom(1)}
+                onClick={() => setZoom(MIN_MAP_ZOOM)}
                 className="rounded p-1 text-ink-secondary hover:text-gold-bright"
                 aria-label="Reset zoom"
               >
@@ -555,6 +661,26 @@ export function BattleMapPanel({
               </button>
             )}
           </div>
+
+          {/* Label Density Toggle inside Fullscreen (Ringkas vs Semua) */}
+          {expanded && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() =>
+                setLabelMode((m) => (m === "compact" ? "all" : "compact"))
+              }
+              className={cn(
+                "text-[11px]",
+                labelMode === "all"
+                  ? "border-gold bg-gold/20 text-gold-bright font-semibold"
+                  : "border-border bg-abyss text-parchment hover:border-gold/40",
+              )}
+            >
+              🏷️ {labelMode === "compact" ? "Nama: Ringkas" : "Nama: Semua"}
+            </Button>
+          )}
 
           {/* Manual Rotate (Landscape / Portrait) inside Fullscreen Mode */}
           {expanded && (
@@ -621,7 +747,7 @@ export function BattleMapPanel({
               variant="outline"
               onClick={() => {
                 if (expanded) void handleExitFullscreen();
-                else setExpanded(true);
+                else void handleEnterFullscreen();
               }}
               aria-label={expanded ? "Keluar layar penuh" : "Buka layar penuh"}
               className="border-gold/40 bg-abyss text-gold-bright hover:bg-gold/20"
@@ -649,17 +775,72 @@ export function BattleMapPanel({
                 : "Geser token karaktermu ke kotak grid posisi awal sebelum DM memulai Ronde 1."}
             </p>
           </div>
-          {isDm && onStartCombat && (
-            <Button
-              type="button"
-              size="xs"
-              disabled={isPending}
-              onClick={onStartCombat}
-              className="bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90 shrink-0"
-            >
-              ⚔️ Mulai Pertarungan
-            </Button>
+          {isDm && (
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {onRequestPartyInitiative && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={isPending}
+                  onClick={onRequestPartyInitiative}
+                  className="border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 font-semibold"
+                >
+                  🎲 Minta Roll Initiative
+                </Button>
+              )}
+              {onStartCombat && (
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={isPending}
+                  onClick={onStartCombat}
+                  className="bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90"
+                >
+                  ⚔️ Mulai Pertarungan
+                </Button>
+              )}
+            </div>
           )}
+        </div>
+      )}
+
+      {/* Fullscreen Top Turn-Order Bar (Game-Style Horizontal Mini-Portraits + Ronde) */}
+      {expanded && visibleCombatants.length > 0 && (
+        <div className="flex items-center gap-2 border-b border-gold/25 bg-abyss/95 px-2.5 py-1.5 overflow-x-auto">
+          <Badge className="shrink-0 bg-gold/20 border border-gold/50 text-gold-bright font-mono text-[10px]">
+            Ronde {encounter.round_number}
+          </Badge>
+          <div className="flex items-center gap-1.5 min-w-0">
+            {visibleCombatants.map((c) => {
+              const isCActive = c.id === activeTurnId;
+              const isCSel = c.id === selectedTokenId;
+              const cPc = c.character_id ? partyCharMap.get(c.character_id) : null;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setSelectedTokenId(c.id)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium shrink-0 transition-all",
+                    isCActive
+                      ? "border-gold-bright bg-gold text-abyss font-bold shadow"
+                      : isCSel
+                        ? "border-gold/70 bg-gold/15 text-gold-bright"
+                        : "border-border bg-obsidian text-ink-secondary hover:text-parchment",
+                    c.hp_current <= 0 && "opacity-50 line-through",
+                  )}
+                >
+                  <span className="font-mono text-[9px] opacity-80">
+                    {c.initiative}
+                  </span>
+                  <span className="max-w-[72px] truncate">
+                    {cPc ? cPc.name : formatCompactTokenName(c.name, 10)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -930,21 +1111,23 @@ export function BattleMapPanel({
                   />
                 </div>
 
-                {/* Compact Name Label Below Every Token (Mobile, Desktop, Fullscreen & Landscape) */}
-                <span
-                  title={comb.name}
-                  className={cn(
-                    "inline-block mt-0.5 max-w-[74px] sm:max-w-[96px] truncate rounded px-1 sm:px-1.5 py-0 text-[9px] sm:text-[9.5px] leading-tight font-semibold shadow backdrop-blur-xs",
-                    isTurn
-                      ? "bg-gold text-abyss"
-                      : "bg-abyss/80 text-parchment border border-border/60",
-                  )}
-                >
-                  <span className="sm:hidden">
-                    {formatCompactTokenName(comb.name, 12)}
+                {/* Compact Name Label Below Token (Fullscreen Compact mode shows only Active/Selected token to prevent overlap) */}
+                {(!expanded || labelMode === "all" || isTurn || isSelected) && (
+                  <span
+                    title={comb.name}
+                    className={cn(
+                      "inline-block mt-0.5 max-w-[74px] sm:max-w-[96px] truncate rounded px-1 sm:px-1.5 py-0 text-[9px] sm:text-[9.5px] leading-tight font-semibold shadow backdrop-blur-xs",
+                      isTurn
+                        ? "bg-gold text-abyss"
+                        : "bg-abyss/80 text-parchment border border-border/60",
+                    )}
+                  >
+                    <span className="sm:hidden">
+                      {formatCompactTokenName(comb.name, 12)}
+                    </span>
+                    <span className="hidden sm:inline">{comb.name}</span>
                   </span>
-                  <span className="hidden sm:inline">{comb.name}</span>
-                </span>
+                )}
               </div>
             );
           })}
@@ -1216,6 +1399,116 @@ export function BattleMapPanel({
             })()}
         </div>
       </div>
+
+      {/* Fullscreen Bottom Game Action Bar (Active Turn + sq Movement + Quick Combat Actions / Death Save) */}
+      {expanded && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gold/30 bg-obsidian/96 px-3 py-1.5 text-xs">
+          {(() => {
+            const controlled = isDm ? activeTurnCombatant : myActiveTurnCombatant;
+            if (!activeTurnCombatant) {
+              return (
+                <p className="text-[11px] text-ink-secondary">
+                  {encounter.status === "prep"
+                    ? "🛡️ Fase Persiapan — Geser tokenmu ke kotak grid formasi awal. Cubit 2 jari untuk Zoom (100%–300%)."
+                    : "Pertarungan selesai."}
+                </p>
+              );
+            }
+            const isDashing = (activeTurnCombatant.conditions ?? []).includes(
+              "Dashing",
+            );
+            const maxSq = feetToSquares(
+              isDashing
+                ? activeTurnCombatant.movement_max * 2
+                : activeTurnCombatant.movement_max,
+            );
+            const remSq = Math.max(
+              0,
+              maxSq - feetToSquares(activeTurnCombatant.movement_used),
+            );
+            const needsDeathSave =
+              Boolean(controlled) &&
+              controlled!.hp_current <= 0 &&
+              controlled!.kind === "pc" &&
+              controlled!.death_save_successes < 3 &&
+              controlled!.death_save_failures < 3;
+
+            return (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  <Badge className="bg-gold text-abyss font-bold text-[10px] shrink-0">
+                    Giliran: {formatCompactTokenName(activeTurnCombatant.name, 14)}
+                  </Badge>
+                  <GlossaryTerm
+                    term="sq"
+                    className="font-mono text-[11px] text-gold-bright shrink-0"
+                  >
+                    Gerak: {remSq}/{maxSq} sq
+                  </GlossaryTerm>
+                </div>
+
+                {controlled ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {needsDeathSave && onRollDeathSave ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        disabled={isPending}
+                        onClick={() => onRollDeathSave(controlled)}
+                        className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90"
+                      >
+                        💀 Death Save (1d20)
+                      </Button>
+                    ) : (
+                      <>
+                        {onQuickAttack && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            disabled={
+                              isPending || (!isDm && controlled.action_used)
+                            }
+                            onClick={() => onQuickAttack(controlled)}
+                            className="bg-gold text-abyss font-bold hover:bg-gold-bright"
+                          >
+                            ⚔️ Serang
+                          </Button>
+                        )}
+                        {onBasicAction &&
+                          COMBAT_BASIC_ACTIONS.map((act) => (
+                            <Button
+                              key={act.type}
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={
+                                isPending || (!isDm && controlled.action_used)
+                              }
+                              onClick={() => onBasicAction(controlled, act.type)}
+                              className="border-border bg-abyss text-parchment hover:border-gold/60 text-[10.5px] px-2"
+                            >
+                              {act.emoji}{" "}
+                              <GlossaryTerm
+                                term={act.glossaryKey}
+                                className="text-[10.5px]"
+                              >
+                                {act.labelId}
+                              </GlossaryTerm>
+                            </Button>
+                          ))}
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-[11px] text-ink-muted">
+                    ⏳ Menunggu giliranmu… (Cubit 2 jari untuk Zoom)
+                  </span>
+                )}
+              </>
+            );
+          })()}
+        </div>
+      )}
     </div>
   );
 }

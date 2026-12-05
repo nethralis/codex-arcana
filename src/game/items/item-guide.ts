@@ -1,4 +1,5 @@
 import type { ItemCategory, ItemRarity } from "@/types/database";
+import { convertFeetTextToSquares } from "@/game/rules/grid-units";
 
 export interface ItemGuideBi {
   id: string;
@@ -825,7 +826,10 @@ export function resolveItemGuide(
 
   if (matched) {
     const purpose = matched.guide.purpose[locale];
-    const rule = dynamicRule ?? matched.guide.rule[locale];
+    const rule = convertFeetTextToSquares(
+      dynamicRule ?? matched.guide.rule[locale],
+      locale,
+    );
     return {
       purpose,
       rule,

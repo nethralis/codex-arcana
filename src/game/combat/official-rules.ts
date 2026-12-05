@@ -1,0 +1,215 @@
+/**
+ * Official D&D 5e Combat Rules helpers (v1.6.0):
+ * - 3 Combat Phases (prep / initiative / active) + out-of-turn movement lock
+ * - Reaction spell exception outside active turn
+ * - 4 Basic Combat Actions (Dash, Dodge, Disengage, Help)
+ * - Death Saving Throw resolution at 0 HP
+ * - Client-side Pinch-to-Zoom clamping (1.0x – 3.0x)
+ */
+
+export type CombatBasicActionType = "dash" | "dodge" | "disengage" | "help";
+
+export interface BasicActionMeta {
+  type: CombatBasicActionType;
+  emoji: string;
+  labelId: string;
+  labelEn: string;
+  conditionTag: string;
+  glossaryKey: "dash" | "dodge" | "disengage" | "help";
+}
+
+export const COMBAT_BASIC_ACTIONS: readonly BasicActionMeta[] = [
+  {
+    type: "dash",
+    emoji: "🏃",
+    labelId: "Dash",
+    labelEn: "Dash",
+    conditionTag: "Dashing",
+    glossaryKey: "dash",
+  },
+  {
+    type: "dodge",
+    emoji: "🛡️",
+    labelId: "Dodge",
+    labelEn: "Dodge",
+    conditionTag: "Dodging",
+    glossaryKey: "dodge",
+  },
+  {
+    type: "disengage",
+    emoji: "💨",
+    labelId: "Disengage",
+    labelEn: "Disengage",
+    conditionTag: "Disengaged",
+    glossaryKey: "disengage",
+  },
+  {
+    type: "help",
+    emoji: "🤝",
+    labelId: "Help",
+    labelEn: "Help",
+    conditionTag: "Helping",
+    glossaryKey: "help",
+  },
+] as const;
+
+export interface TokenMovePermissionInput {
+  isDm: boolean;
+  isOwnedToken: boolean;
+  encounterStatus: "prep" | "active" | "completed" | string;
+  isActiveTurn: boolean;
+}
+
+export interface TokenMovePermissionResult {
+  allowed: boolean;
+  reason?: string;
+}
+
+/**
+ * Official D&D 5e turn-based token movement rule:
+ * - DM can always move any token.
+ * - Players can only move their own token (or their companion's token).
+ * - In `prep` (Fase Persiapan / Atur Formasi), players may freely position their own token.
+ * - In `active` combat, players may ONLY move their token during their active turn.
+ */
+export function canPlayerMoveToken(
+  input: TokenMovePermissionInput,
+): TokenMovePermissionResult {
+  if (input.isDm) return { allowed: true };
+  if (!input.isOwnedToken) {
+    return {
+      allowed: false,
+      reason: "Kamu hanya dapat memindahkan token karakter milikmu.",
+    };
+  }
+  if (input.encounterStatus === "prep") {
+    return { allowed: true };
+  }
+  if (input.encounterStatus === "active") {
+    if (input.isActiveTurn) return { allowed: true };
+    return {
+      allowed: false,
+      reason: "Tunggu giliranmu untuk menggeser token.",
+    };
+  }
+  return {
+    allowed: false,
+    reason: "Pertarungan sudah selesai.",
+  };
+}
+
+/**
+ * Checks whether a spell casting time is a Reaction (e.g. Shield, Counterspell, Absorb Elements).
+ */
+export function isReactionCastingTime(castingTime: string | null | undefined): boolean {
+  return /reaction|reaksi/i.test(castingTime ?? "");
+}
+
+/**
+ * During active combat, players may only cast normal spells/cantrips on their active turn,
+ * EXCEPT Reaction spells (e.g. Shield / Counterspell) which can be used out of turn!
+ */
+export function canPlayerCastSpellInCombat(input: {
+  hasActiveCombat: boolean;
+  isMyActiveCombatTurn: boolean;
+  castingTime: string | null | undefined;
+}): { allowed: boolean; isReaction: boolean } {
+  const isReaction = isReactionCastingTime(input.castingTime);
+  if (!input.hasActiveCombat) return { allowed: true, isReaction };
+  if (input.isMyActiveCombatTurn || isReaction) {
+    return { allowed: true, isReaction };
+  }
+  return { allowed: false, isReaction };
+}
+
+export type DeathSaveOutcome =
+  | "nat20_revive"
+  | "stabilized"
+  | "dead"
+  | "success"
+  | "failure"
+  | "nat1_double_failure";
+
+export interface DeathSaveResolution {
+  naturalD20: number;
+  outcome: DeathSaveOutcome;
+  successes: number;
+  failures: number;
+  hpRestoredTo: number;
+  stabilized: boolean;
+  dead: boolean;
+}
+
+/**
+ * Official D&D 5e Death Saving Throw resolution (1d20 at 0 HP):
+ * - Nat 20: Regain 1 HP immediately & reset death saves.
+ * - Nat 1: Counts as 2 failures.
+ * - 10–19: +1 success (3 successes = Stabilized).
+ * - 2–9: +1 failure (3 failures = Dead).
+ */
+export function resolveDeathSaveRoll(
+  naturalD20: number,
+  currentSuccesses: number,
+  currentFailures: number,
+): DeathSaveResolution {
+  const d20 = Math.max(1, Math.min(20, Math.round(naturalD20)));
+  const prevS = Math.max(0, Math.min(3, Math.round(currentSuccesses)));
+  const prevF = Math.max(0, Math.min(3, Math.round(currentFailures)));
+
+  if (d20 === 20) {
+    return {
+      naturalD20: 20,
+      outcome: "nat20_revive",
+      successes: 0,
+      failures: 0,
+      hpRestoredTo: 1,
+      stabilized: false,
+      dead: false,
+    };
+  }
+
+  if (d20 === 1) {
+    const nextF = Math.min(3, prevF + 2);
+    return {
+      naturalD20: 1,
+      outcome: nextF >= 3 ? "dead" : "nat1_double_failure",
+      successes: prevS,
+      failures: nextF,
+      hpRestoredTo: 0,
+      stabilized: false,
+      dead: nextF >= 3,
+    };
+  }
+
+  if (d20 >= 10) {
+    const nextS = Math.min(3, prevS + 1);
+    return {
+      naturalD20: d20,
+      outcome: nextS >= 3 ? "stabilized" : "success",
+      successes: nextS,
+      failures: prevF,
+      hpRestoredTo: 0,
+      stabilized: nextS >= 3,
+      dead: false,
+    };
+  }
+
+  const nextF = Math.min(3, prevF + 1);
+  return {
+    naturalD20: d20,
+    outcome: nextF >= 3 ? "dead" : "failure",
+    successes: prevS,
+    failures: nextF,
+    hpRestoredTo: 0,
+    stabilized: false,
+    dead: nextF >= 3,
+  };
+}
+
+export const MIN_MAP_ZOOM = 1.0;
+export const MAX_MAP_ZOOM = 3.0;
+
+export function clampPinchZoom(scale: number): number {
+  if (!Number.isFinite(scale)) return MIN_MAP_ZOOM;
+  return Math.max(MIN_MAP_ZOOM, Math.min(MAX_MAP_ZOOM, Math.round(scale * 100) / 100));
+}

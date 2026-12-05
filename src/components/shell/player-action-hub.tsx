@@ -71,6 +71,7 @@ interface LiveStateSnapshot {
   campaignShop: VillageShopCatalog | null;
   hasActiveCombat: boolean;
   activeEncounterName: string | null;
+  activeTurnCharacterId?: string | null;
   skillCheckRequests: SkillCheckRequestView[];
   activeHandout: ActiveCampaignHandout | null;
   activePlayerCharacter: PlayerCharacterHudSnapshot | null;
@@ -163,6 +164,10 @@ export function PlayerActionHub({
     liveState?.campaignId === campaignId
       ? liveState.activeEncounterName
       : initialExtras.activeEncounterName;
+  const effectiveActiveTurnCharId =
+    liveState?.campaignId === campaignId
+      ? liveState.activeTurnCharacterId
+      : (initialExtras.activeTurnCharacterId ?? null);
   const effectiveCharacter =
     liveState?.campaignId === campaignId
       ? liveState.activePlayerCharacter
@@ -224,6 +229,7 @@ export function PlayerActionHub({
         campaignShop: json.campaignShop ?? null,
         hasActiveCombat: Boolean(json.hasActiveCombat),
         activeEncounterName: json.activeEncounterName ?? null,
+        activeTurnCharacterId: json.activeTurnCharacterId ?? null,
         skillCheckRequests: Array.isArray(json.skillCheckRequests)
           ? json.skillCheckRequests
           : [],
@@ -273,6 +279,31 @@ export function PlayerActionHub({
             toast.error(summary, { id: "player-proposal-decision" });
           }
         }
+        return;
+      }
+
+      // Live Combat Phase Announcements (Phase 1 Prep / Phase 2 Initiative / Phase 3 Combat Active)
+      if (eventType === "combat" && source === "phase_changed" && meta) {
+        const phase = typeof meta.phase === "string" ? meta.phase : "";
+        const encName =
+          typeof meta.encounterName === "string" ? meta.encounterName : "Pertarungan";
+        if (phase === "prep") {
+          toast.info(
+            `🛡️ Fase Persiapan — Atur Formasi! (${encName}) Geser tokenmu di Battle Map sebelum ronde 1 dimulai.`,
+            { id: "combat-phase-live", duration: 5000 },
+          );
+        } else if (phase === "initiative") {
+          toast.info(
+            `🎲 Roll Initiative Party! Lempar 1d20 + DEX untuk menentukan urutan giliran di ${encName}.`,
+            { id: "combat-phase-live", duration: 5000 },
+          );
+        } else if (phase === "active") {
+          toast.success(
+            `⚔️ PERTARUNGAN DIMULAI! (${encName}) Token hanya bisa digeser saat giliran aktifmu.`,
+            { id: "combat-phase-live", duration: 5000 },
+          );
+        }
+        void fetchLive({ force: true });
         return;
       }
 
@@ -342,6 +373,10 @@ export function PlayerActionHub({
                 prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
               activeEncounterName:
                 prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+              activeTurnCharacterId:
+                prev?.activeTurnCharacterId ??
+                initialExtras.activeTurnCharacterId ??
+                null,
               skillCheckRequests:
                 prev?.skillCheckRequests ?? initialSkillChecks,
               activeHandout: prev?.activeHandout ?? initialHandout,
@@ -1119,6 +1154,11 @@ export function PlayerActionHub({
           campaignId={campaignId}
           character={effectiveCharacter}
           hasActiveCombat={effectiveHasCombat}
+          isMyActiveCombatTurn={Boolean(
+            effectiveHasCombat &&
+              effectiveActiveTurnCharId &&
+              effectiveActiveTurnCharId === effectiveCharacter.id,
+          )}
           pendingSkillChecks={pendingForMe}
           onTriggerPendingCheck={(req) => setActiveCheckModalId(req.id)}
           onRefreshLive={() => fetchLive({ force: true })}

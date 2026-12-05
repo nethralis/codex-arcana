@@ -651,13 +651,19 @@ export function DmActionHub({
   }
 
   function handlePartyRest(restType: "short" | "long") {
+    const label = restType === "long" ? "Long Rest" : "Short Rest";
+    if (effectiveHasCombat) {
+      const ok = window.confirm(
+        `⚠️ Pertarungan masih aktif (${effectiveEncounterName ?? "Combat"})!\n\nMenurut aturan resmi D&D 5e, ${label} tidak dapat dilakukan di tengah pertarungan aktif. Tetap lanjutkan memulihkan party?`,
+      );
+      if (!ok) return;
+    }
     startTransition(async () => {
       const res = await applyPartyRestAction({ campaignId, restType });
       if (!res.ok || !res.data) {
         toast.error(res.error ?? "Gagal memproses istirahat party.");
         return;
       }
-      const label = restType === "long" ? "Long Rest" : "Short Rest";
       const summary = `${label} selesai untuk ${res.data.restedCount} karakter party.`;
       pushLog({
         id: `rest-${Date.now()}`,

@@ -74,6 +74,7 @@ export interface PartyCombatCharacter {
   hit_points_current: number;
   speed: number;
   dexScore: number;
+  spellSlots: Record<string, { max: number; used: number }>;
   weapons: PartyCombatWeapon[];
   spells: PartyCombatSpell[];
   unarmedAttack: {
@@ -191,7 +192,7 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
     supabase
       .from("characters")
       .select(
-        "id, owner_id, name, level, class_name, species_slug, class_slug, portrait_path, appearance_config, armor_class, hit_points_max, hit_points_current, speed",
+        "id, owner_id, name, level, class_name, species_slug, class_slug, portrait_path, appearance_config, armor_class, hit_points_max, hit_points_current, speed, spell_slots",
       )
       .eq("campaign_id", activeCamp.id)
       .order("name"),
@@ -340,6 +341,9 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
     return {
       ...c,
       dexScore: scores.dex,
+      spellSlots:
+        (c.spell_slots as unknown as Record<string, { max: number; used: number }>) ??
+        {},
       weapons: charWeapons,
       spells: (spellsByChar.get(c.id) ?? []).sort(
         (a, b) => a.level - b.level || a.name.localeCompare(b.name),

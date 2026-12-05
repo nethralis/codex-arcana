@@ -75,6 +75,7 @@ export async function GET(req: NextRequest) {
       campaignShop: extras.campaignShop,
       hasActiveCombat: extras.hasActiveCombat,
       activeEncounterName: extras.activeEncounterName,
+      activeTurnCharacterId: extras.activeTurnCharacterId ?? null,
       skillCheckRequests,
       activeHandout,
       activePlayerCharacter,

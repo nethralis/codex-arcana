@@ -9,6 +9,8 @@ import {
   translateSpellDesc,
   translateSpellHigherLevel,
 } from "@/lib/i18n/srd-id";
+import { formatRangeFeetTooltip } from "@/game/rules/grid-units";
+import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { Badge } from "@/components/ui/badge";
 import {
   Popover,
@@ -157,7 +159,14 @@ export function SpellDetailTooltip({
           </div>
           <div>
             <span className="text-ink-muted">Range: </span>
-            <span className="font-medium text-parchment">{rangeLabel}</span>
+            <GlossaryTerm
+              term="sq"
+              className="font-medium text-parchment"
+            >
+              <span title={formatRangeFeetTooltip(spell.rangeText, locale)}>
+                {rangeLabel}
+              </span>
+            </GlossaryTerm>
           </div>
           {durationLabel && (
             <div className="col-span-2">

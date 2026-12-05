@@ -13,6 +13,7 @@ export interface CampaignLiveApiResponse {
   campaignShop: VillageShopCatalog | null;
   hasActiveCombat: boolean;
   activeEncounterName: string | null;
+  activeTurnCharacterId?: string | null;
   skillCheckRequests: SkillCheckRequestView[];
   activeHandout: ActiveCampaignHandout | null;
   activePlayerCharacter: PlayerCharacterHudSnapshot | null;

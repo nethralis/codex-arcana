@@ -30,6 +30,8 @@ import {
   translateSpellHigherLevel,
 } from "@/lib/i18n/srd-id";
 import { ActionTooltip, InfoTip } from "@/components/ui/help-tooltip";
+import { GlossaryTerm } from "@/components/ui/glossary-term";
+import { formatRangeFeetTooltip } from "@/game/rules/grid-units";
 import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
 import { cn } from "@/lib/utils";
 
@@ -505,9 +507,13 @@ export function SpellbookBrowser({
                   <span className="text-ink-muted">
                     {t.spells.rangeLabel}:{" "}
                   </span>
-                  <span className="text-parchment">
+                  <GlossaryTerm
+                    term="sq"
+                    description={formatRangeFeetTooltip(detailSpell.range_text, locale)}
+                    className="text-parchment"
+                  >
                     {translateRangeText(detailSpell.range_text, locale)}
-                  </span>
+                  </GlossaryTerm>
                 </div>
                 <div>
                   <span className="text-ink-muted">

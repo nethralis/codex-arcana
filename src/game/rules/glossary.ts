@@ -233,6 +233,54 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
       en: "An instant 1/round response outside your turn triggered by an event (e.g., Opportunity Attack or the Shield spell).",
     },
   },
+  dash: {
+    key: "dash",
+    title: { id: "Dash (Lari Cepat 2×)", en: "Dash Action" },
+    summary: {
+      id: "Pakai Action giliran ini untuk menggandakan jarak gerak (2× sq). Cocok untuk mengejar musuh jauh atau kabur ke posisi aman.",
+      en: "Spend your Action to double your movement speed (2× sq) for this turn—great for closing distance or escaping.",
+    },
+    rule: {
+      id: "Jarak gerak giliran ini = 2× Speed (sq).",
+      en: "This turn's movement = 2× Speed (sq).",
+    },
+  },
+  dodge: {
+    key: "dodge",
+    title: { id: "Dodge (Menghindar Penuh)", en: "Dodge Action" },
+    summary: {
+      id: "Fokus bertahan penuh sampai giliran berikutnya: semua serangan musuh ke arahmu mendapat Disadvantage dan kamu dapat Advantage pada DEX Saving Throw.",
+      en: "Focus on defense until your next turn: incoming attacks have Disadvantage and you gain Advantage on DEX Saving Throws.",
+    },
+    rule: {
+      id: "Serangan musuh = Disadvantage · DEX Save = Advantage.",
+      en: "Incoming attacks = Disadvantage · DEX Saves = Advantage.",
+    },
+  },
+  disengage: {
+    key: "disengage",
+    title: { id: "Disengage (Mundur Aman)", en: "Disengage Action" },
+    summary: {
+      id: "Mundur secara hati-hati dari jangkauan musuh tanpa memicu Opportunity Attack (serangan gratis musuh) sepanjang sisa giliranmu.",
+      en: "Move away from enemies carefully without provoking Opportunity Attacks for the rest of your turn.",
+    },
+    rule: {
+      id: "Bebas dari Opportunity Attack sampai akhir giliran.",
+      en: "Immune to Opportunity Attacks until end of turn.",
+    },
+  },
+  help: {
+    key: "help",
+    title: { id: "Help (Bantu Sekutu)", en: "Help Action" },
+    summary: {
+      id: "Bantu 1 rekan di dekatmu: rekan tersebut mendapat Advantage pada lemparan skill berikutnya, atau pada serangan pertama melawan musuh dalam jarak 1 sq darimu.",
+      en: "Aid an ally: grant them Advantage on their next ability check, or on the next attack roll against a foe within 1 sq of you.",
+    },
+    rule: {
+      id: "1 rekan mendapat Advantage (lempar 2d20 ambil tertinggi).",
+      en: "1 ally gains Advantage (roll 2d20, take highest).",
+    },
+  },
 
   // ── MAGIC & CHARACTER PROGRESSION ──────────────────────────────────────────
   cantrip: {

@@ -20,6 +20,77 @@ export function formatSquaresLabel(feet: number): string {
 }
 
 /**
+ * Converts any D&D range / speed / weapon distance text containing `ft` / `feet` or `Touch`
+ * into clean Battle Map square units (`1 sq = 5 ft`):
+ * - `"120 feet"` -> `"24 sq"`
+ * - `"60 ft"` -> `"12 sq"`
+ * - `"Touch"` -> `"Sentuh (1 sq)"`
+ * - `"Self (15-ft cube)"` -> `"Diri sendiri (kubus 3 sq)"`
+ * - `"80/320 ft"` -> `"16/64 sq"`
+ */
+export function convertFeetTextToSquares(
+  raw: string,
+  locale: "id" | "en" = "id",
+): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+
+  if (/^touch$/i.test(trimmed)) {
+    return locale === "en" ? "Touch (1 sq)" : "Sentuh (1 sq)";
+  }
+  if (/^self$/i.test(trimmed)) {
+    return locale === "en" ? "Self" : "Diri sendiri";
+  }
+
+  let out = trimmed;
+
+  // Handle weapon slash ranges like "80/320 ft" or "20/60 feet"
+  out = out.replace(
+    /(\d+)\s*\/\s*(\d+)\s*(?:-?\s*(?:feet|ft\.?))/gi,
+    (_m, a: string, b: string) =>
+      `${feetToSquares(Number(a))}/${feetToSquares(Number(b))} sq`,
+  );
+
+  // Handle standard distances like "120 feet", "30 ft.", "15-ft"
+  out = out.replace(
+    /(\d+)\s*(?:-?\s*(?:feet|foot|ft\.?))\b/gi,
+    (_m, num: string) => `${feetToSquares(Number(num))} sq`,
+  );
+
+  if (locale === "id") {
+    out = out
+      .replace(/\bSelf\b/gi, "Diri sendiri")
+      .replace(/\bTouch\b/gi, "Sentuh (1 sq)")
+      .replace(/\bcube\b/gi, "kubus")
+      .replace(/\bcone\b/gi, "kerucut")
+      .replace(/\bemanation\b/gi, "pancaran")
+      .replace(/\bsphere\b/gi, "bola")
+      .replace(/\bline\b/gi, "garis")
+      .replace(/\bradius\b/gi, "radius")
+      .replace(/\baura\b/gi, "aura");
+  }
+
+  return out;
+}
+
+/** Builds a helpful dotted-underline tooltip explaining the `sq` -> `ft` equivalence. */
+export function formatRangeFeetTooltip(
+  rawFeetText: string,
+  locale: "id" | "en" = "id",
+): string {
+  const sqText = convertFeetTextToSquares(rawFeetText, locale);
+  const cleanRaw = rawFeetText.trim();
+  if (/^touch$/i.test(cleanRaw)) {
+    return locale === "en"
+      ? "Touch (1 sq = 5 ft reach) · 1 sq = 5 ft"
+      : "Sentuh (1 sq = jangkauan 5 ft) · 1 sq = 5 ft";
+  }
+  return locale === "en"
+    ? `${sqText} = ${cleanRaw} · 1 sq = 5 ft`
+    : `${sqText} = ${cleanRaw} · 1 sq = 5 ft`;
+}
+
+/**
  * Snaps percentage coordinates `(0..100, 0..100)` on the 16×9 Battle Map
  * squarely to the center of the nearest grid cell so tokens never float between lines.
  */

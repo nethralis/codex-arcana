@@ -21,6 +21,13 @@ import {
   type BossVictoryPayload,
 } from "@/game/combat/boss-victory";
 import {
+  canPlayerMoveToken,
+  COMBAT_BASIC_ACTIONS,
+  resolveDeathSaveRoll,
+  type CombatBasicActionType,
+  type DeathSaveOutcome,
+} from "@/game/combat/official-rules";
+import {
   createAdminSupabaseClient,
   createServerSupabaseClient,
 } from "@/lib/supabase/server";
@@ -309,6 +316,13 @@ export async function createEncounterAction(
   if (inserts.length > 0) {
     await supabase.from("encounter_combatants").insert(inserts);
   }
+
+  // Broadcast Phase 1 (Persiapan / Atur Formasi) announcement to all party players!
+  await broadcastCampaignEventServer(d.campaignId, "combat", "phase_changed", {
+    phase: "prep",
+    encounterId: encounter.id,
+    encounterName: d.name,
+  });
 
   revalidatePath("/combat");
   revalidatePath("/compendium");
@@ -622,17 +636,52 @@ export async function updateCombatantPositionAction(input: {
 
   const isDm = membership.role === "dm";
   if (!isDm) {
-    if (comb.kind !== "pc" || !comb.character_id) {
-      return { ok: false, error: "Pemain hanya dapat memindahkan token karakternya sendiri." };
+    // Load encounter status & active turn to enforce official D&D 5e out-of-turn movement lock
+    const [encRes, allCombsRes] = await Promise.all([
+      admin
+        .from("encounters")
+        .select("status, active_turn_index")
+        .eq("id", comb.encounter_id)
+        .maybeSingle(),
+      admin
+        .from("encounter_combatants")
+        .select("*")
+        .eq("encounter_id", comb.encounter_id),
+    ]);
+
+    let isOwnedToken = false;
+    if (comb.kind === "pc" && comb.character_id) {
+      const { data: ownedChar } = await admin
+        .from("characters")
+        .select("id")
+        .eq("id", comb.character_id)
+        .eq("owner_id", user.id)
+        .maybeSingle();
+      isOwnedToken = Boolean(ownedChar);
     }
-    const { data: ownedChar } = await admin
-      .from("characters")
-      .select("id")
-      .eq("id", comb.character_id)
-      .eq("owner_id", user.id)
-      .maybeSingle();
-    if (!ownedChar) {
-      return { ok: false, error: "Kamu hanya dapat memindahkan token karakter milikmu." };
+
+    const sortedCombs = sortCombatantsByInitiative(
+      (allCombsRes.data ?? []).map(rowToCombatantState),
+    );
+    const activeTurnIdx = Math.min(
+      encRes.data?.active_turn_index ?? 0,
+      Math.max(0, sortedCombs.length - 1),
+    );
+    const activeTurnCombatant = sortedCombs[activeTurnIdx] ?? null;
+    const isActiveTurn = activeTurnCombatant?.id === comb.id;
+
+    const moveCheck = canPlayerMoveToken({
+      isDm: false,
+      isOwnedToken,
+      encounterStatus: encRes.data?.status ?? "prep",
+      isActiveTurn,
+    });
+
+    if (!moveCheck.allowed) {
+      return {
+        ok: false,
+        error: moveCheck.reason ?? "Tunggu giliranmu untuk menggeser token.",
+      };
     }
   }
 
@@ -844,12 +893,27 @@ export async function updateEncounterStatusAction(
     patch.round_number = 1;
     patch.active_turn_index = 0;
   }
-  const { error } = await supabase
+  const { data: updatedEnc, error } = await supabase
     .from("encounters")
     .update(patch)
-    .eq("id", encounterId);
+    .eq("id", encounterId)
+    .select("id, campaign_id, name")
+    .maybeSingle();
   if (error) return { ok: false, error: error.message };
-  await broadcastEncounterUpdate(encounterId, "status_changed");
+  if (updatedEnc?.campaign_id && (status === "prep" || status === "active")) {
+    await broadcastCampaignEventServer(
+      updatedEnc.campaign_id,
+      "combat",
+      "phase_changed",
+      {
+        phase: status,
+        encounterId: updatedEnc.id,
+        encounterName: updatedEnc.name,
+      },
+    );
+  } else {
+    await broadcastEncounterUpdate(encounterId, "status_changed");
+  }
   return { ok: true };
 }
 
@@ -2107,6 +2171,513 @@ export async function claimBossVictoryLootAction(
       currentWeightLb: cap.projectedWeightLb,
       incomingWeightLb: cap.incomingWeightLb,
       overByLb: 0,
+    },
+  };
+}
+
+// =============================================================================
+// v1.6.0: Phase 2 Party Roll Initiative, DM Spell Slot Control,
+//         4 Basic D&D 5e Combat Actions, & Death Save Roll (1d20)
+// =============================================================================
+
+export async function requestPartyInitiativeAction(input: {
+  campaignId: string;
+  encounterId: string;
+}): Promise<CombatActionResult<{ sentCount: number }>> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", input.campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (membership?.role !== "dm") {
+    return { ok: false, error: "Hanya DM yang dapat meminta Roll Initiative party." };
+  }
+
+  const [encRes, pcCombsRes] = await Promise.all([
+    admin
+      .from("encounters")
+      .select("id, name")
+      .eq("id", input.encounterId)
+      .eq("campaign_id", input.campaignId)
+      .maybeSingle(),
+    admin
+      .from("encounter_combatants")
+      .select("id, character_id, name")
+      .eq("encounter_id", input.encounterId)
+      .eq("kind", "pc"),
+  ]);
+
+  if (!encRes.data) {
+    return { ok: false, error: "Encounter tidak ditemukan." };
+  }
+
+  const charIds = (pcCombsRes.data ?? [])
+    .map((c) => c.character_id)
+    .filter((id): id is string => Boolean(id));
+
+  if (charIds.length === 0) {
+    return {
+      ok: false,
+      error: "Belum ada karakter pemain (PC) di encounter ini. Tambahkan Party terlebih dahulu.",
+    };
+  }
+
+  const { data: chars } = await admin
+    .from("characters")
+    .select("id, owner_id, name")
+    .in("id", charIds);
+
+  const validChars = (chars ?? []).filter((c) => Boolean(c.owner_id));
+  if (validChars.length === 0) {
+    return { ok: false, error: "Tidak ditemukan pemain aktif untuk karakter party ini." };
+  }
+
+  // Cancel any stale pending initiative prompts for this campaign first
+  await admin
+    .from("skill_check_requests")
+    .update({ status: "cancelled" })
+    .eq("campaign_id", input.campaignId)
+    .eq("skill_key", "initiative")
+    .eq("status", "pending");
+
+  const inserts = validChars.map((c) => ({
+    campaign_id: input.campaignId,
+    requested_by: user.id,
+    target_user_id: c.owner_id,
+    character_id: c.id,
+    check_type: "ability" as const,
+    skill_key: "initiative",
+    label: `Roll Initiative — ${encRes.data!.name}`,
+    dc: null,
+    hide_dc: false,
+    roll_mode: "normal" as const,
+    status: "pending" as const,
+  }));
+
+  const { error: insErr } = await admin
+    .from("skill_check_requests")
+    .insert(inserts);
+
+  if (insErr) {
+    return { ok: false, error: insErr.message };
+  }
+
+  await admin.from("activity_log").insert({
+    campaign_id: input.campaignId,
+    actor_id: user.id,
+    verb: "combat.initiative_requested",
+    entity_type: "encounter",
+    entity_id: input.encounterId,
+    summary: `DM meminta seluruh party (${validChars.length} pemain) melempar Roll Initiative (1d20 + DEX)!`.slice(
+      0,
+      300,
+    ),
+    visibility: "party",
+  });
+
+  await Promise.all([
+    broadcastCampaignEventServer(input.campaignId, "skill_check", "created"),
+    broadcastCampaignEventServer(input.campaignId, "combat", "phase_changed", {
+      phase: "initiative",
+      encounterId: input.encounterId,
+      encounterName: encRes.data.name,
+    }),
+  ]);
+
+  return { ok: true, data: { sentCount: validChars.length } };
+}
+
+export async function dmAdjustCharacterSpellSlotAction(input: {
+  campaignId: string;
+  characterId: string;
+  spellLevel: string;
+  /** +1 restores/adds 1 available slot; -1 spends 1 available slot */
+  delta: 1 | -1;
+}): Promise<
+  CombatActionResult<{ spellSlots: Record<string, { max: number; used: number }> }>
+> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", input.campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (membership?.role !== "dm") {
+    return { ok: false, error: "Hanya DM yang dapat mengatur Spell Slot pemain." };
+  }
+
+  const { data: charRow } = await admin
+    .from("characters")
+    .select("id, name, spell_slots")
+    .eq("id", input.characterId)
+    .eq("campaign_id", input.campaignId)
+    .maybeSingle();
+
+  if (!charRow) {
+    return { ok: false, error: "Karakter tidak ditemukan di campaign ini." };
+  }
+
+  const currentSlots = {
+    ...((charRow.spell_slots ?? {}) as Record<string, { max: number; used: number }>),
+  };
+  const slot = currentSlots[input.spellLevel] ?? { max: 0, used: 0 };
+  let nextMax = Math.max(0, Number(slot.max) || 0);
+  let nextUsed = Math.max(0, Number(slot.used) || 0);
+
+  if (input.delta === 1) {
+    // Restore 1 used slot; if already full, allow DM to grant +1 bonus max slot (up to 9)
+    if (nextUsed > 0) {
+      nextUsed -= 1;
+    } else if (nextMax < 9) {
+      nextMax += 1;
+    }
+  } else {
+    // Spend 1 available slot
+    if (nextUsed < nextMax) {
+      nextUsed += 1;
+    }
+  }
+
+  currentSlots[input.spellLevel] = { max: nextMax, used: nextUsed };
+
+  const { error } = await admin
+    .from("characters")
+    .update({ spell_slots: currentSlots as unknown as NonNullable<Json> })
+    .eq("id", charRow.id);
+
+  if (error) return { ok: false, error: error.message };
+
+  const remaining = Math.max(0, nextMax - nextUsed);
+  await admin.from("activity_log").insert({
+    campaign_id: input.campaignId,
+    actor_id: user.id,
+    verb: "character.spell_slot_adjusted",
+    entity_type: "character",
+    entity_id: charRow.id,
+    summary: `DM ${input.delta > 0 ? "menambah" : "mengurangi"} Spell Slot Lv ${input.spellLevel} milik ${charRow.name} (sisa ${remaining}/${nextMax}).`.slice(
+      0,
+      300,
+    ),
+    visibility: "party",
+  });
+
+  await Promise.all([
+    broadcastCampaignEventServer(input.campaignId, "character", "slots_updated", {
+      characterId: charRow.id,
+      spellSlots: currentSlots,
+    }),
+    broadcastCampaignEventServer(input.campaignId, "combat", "slots_updated", {
+      characterId: charRow.id,
+      spellSlots: currentSlots,
+    }),
+  ]);
+
+  return { ok: true, data: { spellSlots: currentSlots } };
+}
+
+export async function performCombatBasicAction(input: {
+  encounterId: string;
+  combatantId: string;
+  actionType: CombatBasicActionType;
+}): Promise<
+  CombatActionResult<{
+    actionType: CombatBasicActionType;
+    conditions: string[];
+    actionUsed: boolean;
+  }>
+> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const [encRes, allCombsRes] = await Promise.all([
+    admin
+      .from("encounters")
+      .select("id, campaign_id, status, active_turn_index")
+      .eq("id", input.encounterId)
+      .maybeSingle(),
+    admin
+      .from("encounter_combatants")
+      .select("*")
+      .eq("encounter_id", input.encounterId),
+  ]);
+
+  if (!encRes.data) return { ok: false, error: "Encounter tidak ditemukan." };
+  const comb = (allCombsRes.data ?? []).find((c) => c.id === input.combatantId);
+  if (!comb) return { ok: false, error: "Peserta combat tidak ditemukan." };
+
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", encRes.data.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership) return { ok: false, error: "Bukan anggota campaign ini." };
+  const isDm = membership.role === "dm";
+
+  if (!isDm) {
+    if (encRes.data.status !== "active") {
+      return { ok: false, error: "Aksi tempur dasar hanya bisa dipakai saat pertarungan aktif." };
+    }
+    const sorted = sortCombatantsByInitiative(
+      (allCombsRes.data ?? []).map(rowToCombatantState),
+    );
+    const activeTurn = sorted[Math.min(encRes.data.active_turn_index, Math.max(0, sorted.length - 1))];
+    if (!activeTurn || activeTurn.id !== comb.id) {
+      return { ok: false, error: "Tunggu giliran aktifmu untuk melakukan aksi ini." };
+    }
+    if (comb.character_id) {
+      const { data: owned } = await admin
+        .from("characters")
+        .select("id")
+        .eq("id", comb.character_id)
+        .eq("owner_id", user.id)
+        .maybeSingle();
+      if (!owned) {
+        return { ok: false, error: "Kamu hanya dapat mengontrol karaktermu sendiri." };
+      }
+    }
+  }
+
+  const meta = COMBAT_BASIC_ACTIONS.find((a) => a.type === input.actionType);
+  if (!meta) return { ok: false, error: "Aksi tidak dikenali." };
+
+  const nextConditions = Array.from(
+    new Set([...(comb.conditions ?? []), meta.conditionTag]),
+  );
+
+  const { error } = await admin
+    .from("encounter_combatants")
+    .update({
+      action_used: true,
+      conditions: nextConditions,
+    })
+    .eq("id", comb.id);
+
+  if (error) return { ok: false, error: error.message };
+
+  const descByType: Record<CombatBasicActionType, string> = {
+    dash: `${comb.name} menggunakan 🏃 Dash (gerak 2× sq giliran ini)!`,
+    dodge: `${comb.name} menggunakan 🛡️ Dodge (serangan ke arahnya Disadvantage sampai giliran berikutnya)!`,
+    disengage: `${comb.name} menggunakan 💨 Disengage (mundur aman tanpa Opportunity Attack)!`,
+    help: `${comb.name} menggunakan 🤝 Help (memberi Advantage kepada 1 sekutu terdekat)!`,
+  };
+
+  await admin.from("activity_log").insert({
+    campaign_id: encRes.data.campaign_id,
+    actor_id: user.id,
+    verb: `combat.basic_action.${input.actionType}`,
+    entity_type: "encounter_combatant",
+    entity_id: comb.id,
+    summary: descByType[input.actionType].slice(0, 300),
+    visibility: "party",
+  });
+
+  await broadcastCampaignEventServer(
+    encRes.data.campaign_id,
+    "combat",
+    "fields_updated",
+    {
+      combatantId: comb.id,
+      encounterId: encRes.data.id,
+      patch: {
+        action_used: true,
+        conditions: nextConditions,
+      },
+      toastSummary: descByType[input.actionType],
+    },
+  );
+
+  return {
+    ok: true,
+    data: {
+      actionType: input.actionType,
+      conditions: nextConditions,
+      actionUsed: true,
+    },
+  };
+}
+
+export async function rollCombatDeathSaveAction(input: {
+  encounterId: string;
+  combatantId: string;
+}): Promise<
+  CombatActionResult<{
+    naturalD20: number;
+    outcome: DeathSaveOutcome;
+    successes: number;
+    failures: number;
+    hpCurrent: number;
+    stabilized: boolean;
+    dead: boolean;
+    summary: string;
+  }>
+> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const [encRes, allCombsRes] = await Promise.all([
+    admin
+      .from("encounters")
+      .select("id, campaign_id, status, active_turn_index")
+      .eq("id", input.encounterId)
+      .maybeSingle(),
+    admin
+      .from("encounter_combatants")
+      .select("*")
+      .eq("encounter_id", input.encounterId),
+  ]);
+
+  if (!encRes.data) return { ok: false, error: "Encounter tidak ditemukan." };
+  const comb = (allCombsRes.data ?? []).find((c) => c.id === input.combatantId);
+  if (!comb) return { ok: false, error: "Peserta combat tidak ditemukan." };
+
+  if (comb.hp_current > 0) {
+    return { ok: false, error: "Death Save hanya dilempar saat HP berada di 0." };
+  }
+
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", encRes.data.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership) return { ok: false, error: "Bukan anggota campaign ini." };
+  const isDm = membership.role === "dm";
+
+  if (!isDm) {
+    if (comb.character_id) {
+      const { data: owned } = await admin
+        .from("characters")
+        .select("id")
+        .eq("id", comb.character_id)
+        .eq("owner_id", user.id)
+        .maybeSingle();
+      if (!owned) {
+        return { ok: false, error: "Kamu hanya dapat melempar Death Save untuk karaktermu." };
+      }
+    }
+  }
+
+  const naturalD20 = roll("1d20").total;
+  const resolved = resolveDeathSaveRoll(
+    naturalD20,
+    comb.death_save_successes,
+    comb.death_save_failures,
+  );
+
+  let nextConditions = [...(comb.conditions ?? [])];
+  if (resolved.hpRestoredTo > 0) {
+    nextConditions = nextConditions.filter(
+      (c) => c !== "Unconscious" && c !== "Stabilized" && c !== "Dead",
+    );
+  } else if (resolved.stabilized) {
+    nextConditions = Array.from(new Set([...nextConditions, "Stabilized"]));
+  } else if (resolved.dead) {
+    nextConditions = Array.from(new Set([...nextConditions, "Dead"]));
+  }
+
+  const nextHp = resolved.hpRestoredTo > 0 ? resolved.hpRestoredTo : comb.hp_current;
+
+  const { error } = await admin
+    .from("encounter_combatants")
+    .update({
+      hp_current: nextHp,
+      death_save_successes: resolved.successes,
+      death_save_failures: resolved.failures,
+      conditions: nextConditions,
+      action_used: true,
+    })
+    .eq("id", comb.id);
+
+  if (error) return { ok: false, error: error.message };
+
+  if (comb.character_id) {
+    await admin
+      .from("characters")
+      .update({
+        hit_points_current: nextHp,
+        death_save_successes: resolved.successes,
+        death_save_failures: resolved.failures,
+      })
+      .eq("id", comb.character_id);
+  }
+
+  const outcomeLabel: Record<DeathSaveOutcome, string> = {
+    nat20_revive: `✨ NAT 20! ${comb.name} langsung siuman dengan 1 HP!`,
+    stabilized: `💚 Death Save (${naturalD20}) — ${comb.name} STABIL (3× Berhasil)!`,
+    dead: `💀 Death Save (${naturalD20}) — ${comb.name} GUGUR (3× Gagal)!`,
+    nat1_double_failure: `💀 NAT 1! ${comb.name} mendapat 2× Gagal (${resolved.successes}✓ / ${resolved.failures}✗).`,
+    success: `🛡️ Death Save (${naturalD20}) — Berhasil (${resolved.successes}✓ / ${resolved.failures}✗).`,
+    failure: `💔 Death Save (${naturalD20}) — Gagal (${resolved.successes}✓ / ${resolved.failures}✗).`,
+  };
+  const summary = outcomeLabel[resolved.outcome];
+
+  await admin.from("activity_log").insert({
+    campaign_id: encRes.data.campaign_id,
+    actor_id: user.id,
+    verb: "combat.death_save",
+    entity_type: "encounter_combatant",
+    entity_id: comb.id,
+    summary: summary.slice(0, 300),
+    visibility: "party",
+  });
+
+  await broadcastCampaignEventServer(
+    encRes.data.campaign_id,
+    "combat",
+    "fields_updated",
+    {
+      combatantId: comb.id,
+      encounterId: encRes.data.id,
+      patch: {
+        hp_current: nextHp,
+        death_save_successes: resolved.successes,
+        death_save_failures: resolved.failures,
+        conditions: nextConditions,
+        action_used: true,
+      },
+      toastSummary: summary,
+    },
+  );
+
+  return {
+    ok: true,
+    data: {
+      naturalD20,
+      outcome: resolved.outcome,
+      successes: resolved.successes,
+      failures: resolved.failures,
+      hpCurrent: nextHp,
+      stabilized: resolved.stabilized,
+      dead: resolved.dead,
+      summary,
     },
   };
 }

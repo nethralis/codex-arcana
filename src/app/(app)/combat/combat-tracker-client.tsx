@@ -48,13 +48,17 @@ import {
   applyCombatantHpAction,
   createEncounterAction,
   deleteEncounterAction,
+  dmAdjustCharacterSpellSlotAction,
   duplicateCombatantAction,
   duplicateEncounterAction,
+  performCombatBasicAction,
   removeCombatantAction,
+  requestPartyInitiativeAction,
   requestPlayerAttackApprovalAction,
   rerollMonsterInitiativesAction,
   resolveAttackAction,
   respondPlayerAttackApprovalAction,
+  rollCombatDeathSaveAction,
   setCombatAttackApprovalModeAction,
   stepEncounterTurnAction,
   updateCombatantFieldsAction,
@@ -76,6 +80,10 @@ import {
 } from "@/game/combat/engine";
 import { getConditionSummary } from "@/game/rules/glossary";
 import { feetToSquares } from "@/game/rules/grid-units";
+import {
+  COMBAT_BASIC_ACTIONS,
+  type CombatBasicActionType,
+} from "@/game/combat/official-rules";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
@@ -215,8 +223,29 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             ...prev,
             [cid]: { ...prev[cid], ...patch },
           }));
+          if (typeof meta.toastSummary === "string") {
+            toast.info(meta.toastSummary, {
+              id: "combat-action-live",
+              duration: 4500,
+            });
+          }
           return;
         }
+      }
+
+      if (eventType === "combat" && source === "slots_updated" && meta) {
+        const charId =
+          typeof meta.characterId === "string" ? meta.characterId : null;
+        if (charId && meta.spellSlots && typeof meta.spellSlots === "object") {
+          setLiveSpellSlots((prev) => ({
+            ...prev,
+            [charId]: meta.spellSlots as Record<
+              string,
+              { max: number; used: number }
+            >,
+          }));
+        }
+        return;
       }
 
       if (eventType === "combat" && source === "attack_policy" && meta) {
@@ -552,21 +581,30 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     null;
 
   // Merge 0ms optimistic & broadcast patches onto active encounter & combatants
+  // and re-sort by initiative so Phase 2 party Initiative rolls reorder live!
   const activeEncounter = useMemo(() => {
     if (!rawActiveEncounter) return null;
     const encPatch = liveEncounterPatches[rawActiveEncounter.id];
     const hasCombPatches = Object.keys(liveCombatantPatches).length > 0;
     const hasRemoved = removedCombatantIds.size > 0;
     if (!encPatch && !hasCombPatches && !hasRemoved) return rawActiveEncounter;
+    const patchedCombatants = rawActiveEncounter.combatants
+      .filter((c) => !removedCombatantIds.has(c.id))
+      .map((c) => {
+        const patch = liveCombatantPatches[c.id];
+        return patch ? { ...c, ...patch } : c;
+      })
+      .sort((a, b) => {
+        if (b.initiative !== a.initiative) return b.initiative - a.initiative;
+        if (b.dex_tiebreaker !== a.dex_tiebreaker) {
+          return b.dex_tiebreaker - a.dex_tiebreaker;
+        }
+        return a.name.localeCompare(b.name);
+      });
     return {
       ...rawActiveEncounter,
       ...encPatch,
-      combatants: rawActiveEncounter.combatants
-        .filter((c) => !removedCombatantIds.has(c.id))
-        .map((c) => {
-          const patch = liveCombatantPatches[c.id];
-          return patch ? { ...c, ...patch } : c;
-        }),
+      combatants: patchedCombatants,
     };
   }, [
     rawActiveEncounter,
@@ -574,6 +612,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     liveCombatantPatches,
     removedCombatantIds,
   ]);
+
+  const [liveSpellSlots, setLiveSpellSlots] = useState<
+    Record<string, Record<string, { max: number; used: number }>>
+  >({});
 
   // Map party characters by id so PC combatants display their pixel-art portraits
   const partyCharMap = useMemo(
@@ -1406,6 +1448,134 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     });
   }
 
+  function handleRequestPartyInitiative() {
+    if (!data.activeCampaignId || !activeEncounter) return;
+    startTransition(async () => {
+      const res = await requestPartyInitiativeAction({
+        campaignId: data.activeCampaignId!,
+        encounterId: activeEncounter.id,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal meminta Roll Initiative party.");
+        return;
+      }
+      toast.success(
+        `🎲 Permintaan Roll Initiative (1d20 + DEX) terkirim ke ${res.data.sentCount} pemain!`,
+        { id: "party-init-req", duration: 4500 },
+      );
+    });
+  }
+
+  function handleDmAdjustSpellSlot(
+    characterId: string,
+    spellLevel: string,
+    delta: 1 | -1,
+  ) {
+    if (!data.activeCampaignId) return;
+    startTransition(async () => {
+      const res = await dmAdjustCharacterSpellSlotAction({
+        campaignId: data.activeCampaignId!,
+        characterId,
+        spellLevel,
+        delta,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal mengubah Spell Slot.");
+        return;
+      }
+      setLiveSpellSlots((prev) => ({
+        ...prev,
+        [characterId]: res.data!.spellSlots,
+      }));
+      toast.success(
+        delta > 0
+          ? `✨ +1 Spell Slot Lv ${spellLevel} ditambahkan!`
+          : `✨ -1 Spell Slot Lv ${spellLevel} dikurangi.`,
+        { id: "dm-slot-adjust", duration: 4000 },
+      );
+    });
+  }
+
+  function handleBasicAction(
+    comb: EncounterCombatantRow,
+    actionType: CombatBasicActionType,
+  ) {
+    if (!activeEncounter) return;
+    startTransition(async () => {
+      const res = await performCombatBasicAction({
+        encounterId: activeEncounter.id,
+        combatantId: comb.id,
+        actionType,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal menjalankan aksi tempur.");
+        return;
+      }
+      setLiveCombatantPatches((prev) => ({
+        ...prev,
+        [comb.id]: {
+          ...prev[comb.id],
+          action_used: res.data!.actionUsed,
+          conditions: res.data!.conditions,
+        },
+      }));
+    });
+  }
+
+  function handleRollDeathSave(comb: EncounterCombatantRow) {
+    if (!activeEncounter) return;
+    startTransition(async () => {
+      const res = await rollCombatDeathSaveAction({
+        encounterId: activeEncounter.id,
+        combatantId: comb.id,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal melempar Death Save.");
+        return;
+      }
+      const d = res.data;
+      setLiveCombatantPatches((prev) => ({
+        ...prev,
+        [comb.id]: {
+          ...prev[comb.id],
+          hp_current: d.hpCurrent,
+          death_save_successes: d.successes,
+          death_save_failures: d.failures,
+          action_used: true,
+        },
+      }));
+      useDiceOverlayStore.getState().triggerRoll({
+        title: `Death Save — ${comb.name}`,
+        subtitle: "1d20 Death Saving Throw",
+        naturalD20: d.naturalD20,
+        modifier: 0,
+        total: d.naturalD20,
+        breakdown: `1d20 = ${d.naturalD20} (${d.successes}✓ / ${d.failures}✗)`,
+        outcomeLabel:
+          d.outcome === "nat20_revive"
+            ? "NAT 20 · SIUMAN (1 HP)!"
+            : d.outcome === "stabilized"
+              ? "STABIL (3× BERHASIL)"
+              : d.outcome === "dead"
+                ? "GUGUR (3× GAGAL)"
+                : d.outcome === "nat1_double_failure"
+                  ? "NAT 1 · 2× GAGAL"
+                  : d.outcome === "success"
+                    ? "BERHASIL"
+                    : "GAGAL",
+        outcomeTone:
+          d.outcome === "nat20_revive"
+            ? "crit"
+            : d.outcome === "nat1_double_failure" || d.dead
+              ? "fumble"
+              : d.outcome === "success" || d.stabilized
+                ? "success"
+                : "fail",
+      });
+      toast.info(d.summary, { id: "death-save-live", duration: 5000 });
+    });
+  }
+
   async function handleRespondAttackRequest(
     req: PendingAttackApproval,
     decision: "approve" | "reject",
@@ -1806,6 +1976,13 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             disabled={isPending}
+                            onClick={handleRequestPartyInitiative}
+                            className="gap-2 cursor-pointer text-amber-300 font-semibold"
+                          >
+                            <Dices className="size-4" /> 🎲 Minta Roll Initiative Party
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={isPending}
                             onClick={handleRerollMonsters}
                             className="gap-2 cursor-pointer"
                           >
@@ -1902,6 +2079,20 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           className="border-border bg-surface text-parchment"
                         >
                           <RotateCw className="size-3.5 text-gold" /> Ronde Berikut
+                        </Button>
+                      </ActionTooltip>
+                      <ActionTooltip
+                        title="Fase 2: Minta Roll Initiative Party"
+                        content="Kirim pop-up lempar 1d20 + DEX ke HP semua pemain. Hasilnya otomatis mengisi & mengurutkan giliran pertarungan!"
+                      >
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isPending}
+                          onClick={handleRequestPartyInitiative}
+                          className="border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 font-semibold"
+                        >
+                          <Dices className="size-3.5" /> Minta Roll Initiative
                         </Button>
                       </ActionTooltip>
                       <ActionTooltip
@@ -2233,6 +2424,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 onOpenAddCombatant={() => setAddCombOpen(true)}
                 onQuickAttack={openAttackDialog}
                 onStartCombat={() => handleStatusToggle("active")}
+                onRequestPartyInitiative={handleRequestPartyInitiative}
+                onBasicAction={handleBasicAction}
+                onRollDeathSave={handleRollDeathSave}
               />
 
               {/* Initiative Order Combatant List */}
@@ -2658,21 +2852,104 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                               </div>
 
                               {/* PC Spell Quick Reference (Dotted-Underline Indonesian Details right inside Combat) */}
-                              {pc && pc.spells.length > 0 && (
-                                <div className="flex flex-wrap items-center gap-1.5 rounded border border-gold/25 bg-obsidian/70 px-2.5 py-1.5 text-[11px]">
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase text-gold shrink-0">
-                                    <Sparkles className="size-3" /> Mantra:
-                                  </span>
-                                  {pc.spells.slice(0, 8).map((sp) => (
-                                    <SpellDetailTooltip
-                                      key={sp.id}
-                                      spell={sp}
-                                      locale="id"
-                                      className="rounded border border-border/70 bg-abyss px-1.5 py-0.5 text-[10.5px] font-medium text-parchment hover:border-gold/50"
-                                    >
-                                      {sp.name}
-                                    </SpellDetailTooltip>
-                                  ))}
+                              {pc && (
+                                <div className="space-y-2 rounded border border-gold/25 bg-obsidian/70 px-2.5 py-2 text-[11px]">
+                                  {data.isDm && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-1.5">
+                                      <Link
+                                        href={`/characters/${pc.id}`}
+                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-gold-bright hover:underline"
+                                      >
+                                        <BookOpen className="size-3" /> Lihat Sheet Lengkap ({pc.name})
+                                      </Link>
+                                      {(() => {
+                                        const activeSlots =
+                                          liveSpellSlots[pc.id] ?? pc.spellSlots ?? {};
+                                        const levels = Object.keys(activeSlots).sort(
+                                          (a, b) => Number(a) - Number(b),
+                                        );
+                                        if (levels.length === 0) return null;
+                                        return (
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[10px] text-ink-muted">
+                                              Spell Slots:
+                                            </span>
+                                            {levels.map((lvl) => {
+                                              const pool = activeSlots[lvl] ?? {
+                                                max: 0,
+                                                used: 0,
+                                              };
+                                              const rem = Math.max(
+                                                0,
+                                                pool.max - pool.used,
+                                              );
+                                              return (
+                                                <span
+                                                  key={lvl}
+                                                  className="inline-flex items-center gap-1 rounded border border-gold/35 bg-abyss px-1.5 py-0.5 font-mono text-[10px] text-parchment"
+                                                >
+                                                  <span className="text-gold">
+                                                    Lv{lvl}:
+                                                  </span>
+                                                  <span>
+                                                    {rem}/{pool.max}
+                                                  </span>
+                                                  <button
+                                                    type="button"
+                                                    disabled={isPending || rem <= 0}
+                                                    onClick={() =>
+                                                      handleDmAdjustSpellSlot(
+                                                        pc.id,
+                                                        lvl,
+                                                        -1,
+                                                      )
+                                                    }
+                                                    aria-label={`Kurangi slot Lv ${lvl}`}
+                                                    className="rounded bg-crimson-rpg/25 px-1 text-crimson-soft hover:bg-crimson-rpg/45 disabled:opacity-40"
+                                                  >
+                                                    −
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    disabled={isPending}
+                                                    onClick={() =>
+                                                      handleDmAdjustSpellSlot(
+                                                        pc.id,
+                                                        lvl,
+                                                        1,
+                                                      )
+                                                    }
+                                                    aria-label={`Tambah slot Lv ${lvl}`}
+                                                    className="rounded bg-emerald-rpg/25 px-1 text-emerald-soft hover:bg-emerald-rpg/45 disabled:opacity-40"
+                                                  >
+                                                    +
+                                                  </button>
+                                                </span>
+                                              );
+                                            })}
+                                          </div>
+                                        );
+                                      })()}
+                                    </div>
+                                  )}
+
+                                  {pc.spells.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase text-gold shrink-0">
+                                        <Sparkles className="size-3" /> Mantra:
+                                      </span>
+                                      {pc.spells.slice(0, 8).map((sp) => (
+                                        <SpellDetailTooltip
+                                          key={sp.id}
+                                          spell={sp}
+                                          locale="id"
+                                          className="rounded border border-border/70 bg-abyss px-1.5 py-0.5 text-[10.5px] font-medium text-parchment hover:border-gold/50"
+                                        >
+                                          {sp.name}
+                                        </SpellDetailTooltip>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
                               )}
 
@@ -2736,6 +3013,46 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           </div>
                         )}
 
+                        {/* 4 Official D&D 5e Basic Combat Actions on Active Turn (Dash / Dodge / Disengage / Help) */}
+                        {isTurn &&
+                          comb.hp_current > 0 &&
+                          (data.isDm ||
+                            (comb.character_id !== null &&
+                              ownedCharSet.has(comb.character_id))) && (
+                            <div className="flex flex-wrap items-center gap-1.5 rounded border border-gold/25 bg-obsidian/65 px-2.5 py-1.5 text-[11px]">
+                              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted mr-0.5">
+                                Aksi Dasar:
+                              </span>
+                              {COMBAT_BASIC_ACTIONS.map((act) => {
+                                const usedThisTurn = comb.conditions.includes(
+                                  act.conditionTag,
+                                );
+                                return (
+                                  <button
+                                    key={act.type}
+                                    type="button"
+                                    disabled={isPending || (!data.isDm && comb.action_used)}
+                                    onClick={() => handleBasicAction(comb, act.type)}
+                                    className={cn(
+                                      "inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                                      usedThisTurn
+                                        ? "border-emerald-rpg/60 bg-emerald-rpg/20 text-emerald-soft"
+                                        : "border-border bg-surface text-parchment hover:border-gold/60 hover:text-gold-bright disabled:opacity-45",
+                                    )}
+                                  >
+                                    <span>{act.emoji}</span>
+                                    <GlossaryTerm
+                                      term={act.glossaryKey}
+                                      className="text-[11px]"
+                                    >
+                                      {act.labelId}
+                                    </GlossaryTerm>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
                         {/* Monster defeated badge at 0 HP (NO Death Saving Throws for monsters!) */}
                         {comb.hp_current === 0 && comb.kind === "monster" && (
                           <div className="flex items-center justify-between rounded border border-crimson-rpg/45 bg-crimson-rpg/10 px-3 py-1.5 text-xs">
@@ -2760,7 +3077,23 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                 Death Saving Throw
                               </GlossaryTerm>
                             </span>
-                            <div className="flex items-center gap-3">
+                            <div className="flex flex-wrap items-center gap-3">
+                              {(data.isDm ||
+                                (isTurn &&
+                                  comb.character_id !== null &&
+                                  ownedCharSet.has(comb.character_id))) &&
+                                comb.death_save_successes < 3 &&
+                                comb.death_save_failures < 3 && (
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    disabled={isPending}
+                                    onClick={() => handleRollDeathSave(comb)}
+                                    className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 shadow-sm"
+                                  >
+                                    💀 Lempar Death Save (1d20)
+                                  </Button>
+                                )}
                               <div className="flex items-center gap-1">
                                 <span className="text-[10px] text-emerald-soft">Sukses</span>
                                 {[1, 2, 3].map((n) => (

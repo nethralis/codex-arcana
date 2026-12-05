@@ -49,6 +49,8 @@ import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
 import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { formatSquaresLabel } from "@/game/rules/grid-units";
+import { canPlayerCastSpellInCombat } from "@/game/combat/official-rules";
+import { useCombatAttackApprovalStore } from "@/stores/combat-attack-approval-store";
 import { useI18n } from "@/lib/i18n/use-i18n";
 import { translateCastingTime, translateRangeText } from "@/lib/i18n/srd-id";
 import { Badge } from "@/components/ui/badge";
@@ -84,6 +86,7 @@ interface PlayerQuickCharacterDrawerProps {
   campaignId: string;
   character: PlayerCharacterHudSnapshot;
   hasActiveCombat: boolean;
+  isMyActiveCombatTurn?: boolean;
   pendingSkillChecks: SkillCheckRequestView[];
   onTriggerPendingCheck: (req: SkillCheckRequestView) => void;
   onRefreshLive: () => Promise<void>;
@@ -101,11 +104,15 @@ export function PlayerQuickCharacterDrawer({
   campaignId,
   character,
   hasActiveCombat,
+  isMyActiveCombatTurn = false,
   pendingSkillChecks,
   onTriggerPendingCheck,
   onRefreshLive,
 }: PlayerQuickCharacterDrawerProps) {
   const { locale } = useI18n();
+  const requireDmApproval = useCombatAttackApprovalStore(
+    (s) => s.requireDmApprovalByCampaign[campaignId] ?? true,
+  );
   const [tab, setTab] = useState<DrawerTab>("summary");
   const [skillSort, setSkillSort] = useState<SkillSortMode>("highest");
   const [invFilter, setInvFilter] = useState<"all" | "quest">("all");
@@ -217,9 +224,24 @@ export function PlayerQuickCharacterDrawer({
   }
 
   async function handleUseOrProposeSpell(sp: PlayerHudSpellItem) {
+    const turnCheck = canPlayerCastSpellInCombat({
+      hasActiveCombat,
+      isMyActiveCombatTurn,
+      castingTime: sp.castingTime,
+    });
+    if (!turnCheck.allowed) {
+      toast.info(
+        "⏳ Tunggu giliran aktifmu untuk merapal mantra ini (kecuali mantra Reaction seperti Shield).",
+        { id: "combat-spell-turn-lock", duration: 4000 },
+      );
+      return;
+    }
+
     setBusyKey(`spell:${sp.id}`);
     try {
-      if (hasActiveCombat) {
+      // Official DM Approval mode (ON by default): both Quest & Combat propose to DM for 1-click approve!
+      // When DM disables approval toggle for fast fights, combat spells cast directly on player's turn.
+      if (hasActiveCombat && !requireDmApproval) {
         const res = await castCharacterSpellInCombatAction({
           campaignId,
           characterId: character.id,
@@ -230,7 +252,7 @@ export function PlayerQuickCharacterDrawer({
           toast.error(res.error ?? "Gagal memakai mantra.");
           return;
         }
-        toast.success(res.data.summary, { id: "combat-spell-live" });
+        toast.success(res.data.summary, { id: "combat-spell-live", duration: 4500 });
         await onRefreshLive();
       } else {
         const res = await submitPlayerActionProposalAction({
@@ -247,7 +269,7 @@ export function PlayerQuickCharacterDrawer({
         }
         toast.success(
           `Ajuan memakai ${sp.name} terkirim ke DM! Tunggu persetujuan DM.`,
-          { id: "player-proposal-sent" },
+          { id: "player-proposal-sent", duration: 4500 },
         );
       }
     } finally {
@@ -654,11 +676,16 @@ export function PlayerQuickCharacterDrawer({
                   <p className="flex items-center gap-1.5">
                     <Swords className="size-3.5 shrink-0 text-crimson-soft" />
                     <span>
-                      <strong>Combat Aktif:</strong> Kamu bisa langsung{" "}
-                      <strong>Pakai</strong>{" "}
-                      <GlossaryTerm term="cantrip">Cantrip</GlossaryTerm>/Spell —{" "}
-                      <GlossaryTerm term="spell_slot">Spell Slot</GlossaryTerm>{" "}
-                      terpotong otomatis &amp; notif live terkirim ke DM dan party!
+                      <strong>
+                        {isMyActiveCombatTurn
+                          ? "Giliran Aktifmu!"
+                          : "Menunggu Giliran:"}
+                      </strong>{" "}
+                      {isMyActiveCombatTurn
+                        ? requireDmApproval
+                          ? "Klik Ajukan Pakai agar DM mengizinkan mantra & memotong Spell Slot."
+                          : "Kamu bisa langsung Pakai Cantrip/Spell — Spell Slot terpotong otomatis!"
+                        : "Mantra terkunci di luar giliranmu, KECUALI mantra Reaction (mis. Shield / Counterspell)."}
                     </span>
                   </p>
                 ) : (
@@ -724,17 +751,33 @@ export function PlayerQuickCharacterDrawer({
                   <div className="space-y-1.5">
                     {cantrips.map((sp) => {
                       const busy = busyKey === `spell:${sp.id}`;
+                      const turnCheck = canPlayerCastSpellInCombat({
+                        hasActiveCombat,
+                        isMyActiveCombatTurn,
+                        castingTime: sp.castingTime,
+                      });
+                      const lockedOutOfTurn = !turnCheck.allowed;
                       return (
                         <div
                           key={sp.id}
                           className="flex items-center justify-between gap-2 rounded-md border border-border bg-abyss/75 px-2.5 py-2"
                         >
                           <div className="min-w-0">
-                            <p className="truncate font-semibold text-parchment">
-                              <SpellDetailTooltip spell={sp} locale={locale}>
-                                {sp.name}
-                              </SpellDetailTooltip>
-                            </p>
+                            <div className="flex items-center gap-1.5">
+                              <p className="truncate font-semibold text-parchment">
+                                <SpellDetailTooltip spell={sp} locale={locale}>
+                                  {sp.name}
+                                </SpellDetailTooltip>
+                              </p>
+                              {turnCheck.isReaction && (
+                                <Badge
+                                  variant="outline"
+                                  className="border-amber-400/50 bg-amber-500/15 px-1 py-0 text-[9px] text-amber-200 shrink-0"
+                                >
+                                  ⚡ Reaction
+                                </Badge>
+                              )}
+                            </div>
                             <p className="truncate text-[10px] text-ink-muted">
                               {translateCastingTime(sp.castingTime, locale)} ·{" "}
                               {translateRangeText(sp.rangeText, locale)}
@@ -743,13 +786,15 @@ export function PlayerQuickCharacterDrawer({
                           <Button
                             type="button"
                             size="xs"
-                            disabled={busy}
+                            disabled={busy || lockedOutOfTurn}
                             onClick={() => void handleUseOrProposeSpell(sp)}
                             className={cn(
                               "shrink-0 font-semibold",
-                              hasActiveCombat
-                                ? "bg-gold text-abyss hover:bg-gold-bright"
-                                : "border border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15",
+                              lockedOutOfTurn
+                                ? "border border-border bg-surface text-ink-muted"
+                                : hasActiveCombat && !requireDmApproval
+                                  ? "bg-gold text-abyss hover:bg-gold-bright"
+                                  : "border border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15",
                             )}
                           >
                             {busy ? (
@@ -757,7 +802,11 @@ export function PlayerQuickCharacterDrawer({
                             ) : (
                               <Sparkles className="size-3" />
                             )}
-                            {hasActiveCombat ? "Pakai" : "Ajukan Pakai"}
+                            {lockedOutOfTurn
+                              ? "Tunggu Giliran"
+                              : hasActiveCombat && !requireDmApproval
+                                ? "Pakai"
+                                : "Ajukan Pakai"}
                           </Button>
                         </div>
                       );
@@ -778,6 +827,12 @@ export function PlayerQuickCharacterDrawer({
                       const busy = busyKey === `spell:${sp.id}`;
                       const pool = character.spellSlots[String(sp.level)];
                       const noSlotLeft = Boolean(pool) && pool.used >= pool.max;
+                      const turnCheck = canPlayerCastSpellInCombat({
+                        hasActiveCombat,
+                        isMyActiveCombatTurn,
+                        castingTime: sp.castingTime,
+                      });
+                      const lockedOutOfTurn = !turnCheck.allowed;
 
                       return (
                         <div
@@ -797,6 +852,14 @@ export function PlayerQuickCharacterDrawer({
                               >
                                 Lv {sp.level}
                               </Badge>
+                              {turnCheck.isReaction && (
+                                <Badge
+                                  variant="outline"
+                                  className="border-amber-400/50 bg-amber-500/15 px-1 py-0 text-[9px] text-amber-200 shrink-0"
+                                >
+                                  ⚡ Reaction
+                                </Badge>
+                              )}
                             </div>
                             <p className="truncate text-[10px] text-ink-muted">
                               {translateCastingTime(sp.castingTime, locale)} ·{" "}
@@ -807,13 +870,19 @@ export function PlayerQuickCharacterDrawer({
                           <Button
                             type="button"
                             size="xs"
-                            disabled={busy || (hasActiveCombat && noSlotLeft)}
+                            disabled={
+                              busy ||
+                              lockedOutOfTurn ||
+                              (hasActiveCombat && noSlotLeft)
+                            }
                             onClick={() => void handleUseOrProposeSpell(sp)}
                             className={cn(
                               "shrink-0 font-semibold",
-                              hasActiveCombat
-                                ? "bg-gold text-abyss hover:bg-gold-bright"
-                                : "border border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15",
+                              lockedOutOfTurn || (hasActiveCombat && noSlotLeft)
+                                ? "border border-border bg-surface text-ink-muted"
+                                : hasActiveCombat && !requireDmApproval
+                                  ? "bg-gold text-abyss hover:bg-gold-bright"
+                                  : "border border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15",
                             )}
                           >
                             {busy ? (
@@ -821,11 +890,13 @@ export function PlayerQuickCharacterDrawer({
                             ) : (
                               <Sparkles className="size-3" />
                             )}
-                            {hasActiveCombat
-                              ? noSlotLeft
+                            {lockedOutOfTurn
+                              ? "Tunggu Giliran"
+                              : noSlotLeft
                                 ? "Slot Habis"
-                                : "Pakai"
-                              : "Ajukan Pakai"}
+                                : hasActiveCombat && !requireDmApproval
+                                  ? "Pakai"
+                                  : "Ajukan Pakai"}
                           </Button>
                         </div>
                       );

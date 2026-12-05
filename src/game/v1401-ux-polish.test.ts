@@ -79,7 +79,7 @@ describe("v1.4.0.1 UX Polish Suite", () => {
     it("keeps Action/Bonus Action/Touch while translating Indonesian duration & fallback descriptions", () => {
       expect(translateCastingTime("Action", "id")).toBe("Action");
       expect(translateCastingTime("Bonus Action", "id")).toBe("Bonus Action");
-      expect(translateRangeText("Touch", "id")).toContain("Touch");
+      expect(translateRangeText("Touch", "id")).toContain("1 sq");
       expect(translateDuration("Instantaneous", "id")).toBe("Seketika");
 
       const fallbackHigher = translateSpellHigherLevel(

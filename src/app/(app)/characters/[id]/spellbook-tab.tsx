@@ -44,6 +44,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { FantasySelect } from "@/components/ui/fantasy-select";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
+import { formatRangeFeetTooltip } from "@/game/rules/grid-units";
 import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
 import {
   Dialog,
@@ -495,9 +496,13 @@ export function SpellbookTab({
                   <span className="text-ink-muted">
                     {t.spells.rangeLabel}:{" "}
                   </span>
-                  <span className="text-parchment">
+                  <GlossaryTerm
+                    term="sq"
+                    description={formatRangeFeetTooltip(detailSpell.range_text, locale)}
+                    className="text-parchment"
+                  >
                     {translateRangeText(detailSpell.range_text, locale)}
-                  </span>
+                  </GlossaryTerm>
                 </div>
                 <div>
                   <span className="text-ink-muted">

@@ -1,4 +1,5 @@
 import type { Locale } from "./translations";
+import { convertFeetTextToSquares } from "@/game/rules/grid-units";
 
 const CASTING_TIME_ID: Record<string, string> = {
   Action: "Action",
@@ -10,15 +11,6 @@ const CASTING_TIME_ID: Record<string, string> = {
   "1 minute": "1 menit",
   "10 minutes": "10 menit",
   "1 hour": "1 jam",
-};
-
-const RANGE_ID: Record<string, string> = {
-  Self: "Diri sendiri (Self)",
-  Touch: "Touch (Sentuhan)",
-  "Self (15-ft cube)": "Diri sendiri (kubus 15 ft)",
-  "Self (15-ft emanation)": "Diri sendiri (pancaran 15 ft)",
-  "Self (30-ft aura)": "Diri sendiri (aura 30 ft)",
-  "Self (60-ft cone)": "Diri sendiri (kerucut 60 ft)",
 };
 
 const DURATION_ID: Record<string, string> = {
@@ -417,9 +409,7 @@ export function translateCastingTime(raw: string, locale: Locale): string {
 }
 
 export function translateRangeText(raw: string, locale: Locale): string {
-  if (locale !== "id") return raw;
-  if (RANGE_ID[raw]) return RANGE_ID[raw];
-  return raw.replace(/\bfeet\b/gi, "ft");
+  return convertFeetTextToSquares(raw, locale);
 }
 
 export function translateDuration(raw: string, locale: Locale): string {

@@ -92,6 +92,7 @@ export interface CampaignLiveExtras {
   campaignShop: VillageShopCatalog | null;
   hasActiveCombat: boolean;
   activeEncounterName: string | null;
+  activeTurnCharacterId?: string | null;
 }
 
 const COMPANION_REGEX =
@@ -308,13 +309,33 @@ export async function getCampaignLiveExtras(
     supabase.rpc("get_campaign_shop", { p_campaign_id: campaignId }),
     supabase
       .from("encounters")
-      .select("id, name")
+      .select("id, name, active_turn_index")
       .eq("campaign_id", campaignId)
       .eq("status", "active")
       .order("updated_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
   ]);
+
+  let activeTurnCharacterId: string | null = null;
+  if (activeEncRes.data?.id) {
+    const { data: combs } = await supabase
+      .from("encounter_combatants")
+      .select("id, character_id, initiative, dex_tiebreaker, name")
+      .eq("encounter_id", activeEncRes.data.id);
+    if (combs && combs.length > 0) {
+      const sorted = [...combs].sort((a, b) => {
+        if (b.initiative !== a.initiative) return b.initiative - a.initiative;
+        if (b.dex_tiebreaker !== a.dex_tiebreaker) return b.dex_tiebreaker - a.dex_tiebreaker;
+        return a.name.localeCompare(b.name);
+      });
+      const idx = Math.min(
+        activeEncRes.data.active_turn_index ?? 0,
+        Math.max(0, sorted.length - 1),
+      );
+      activeTurnCharacterId = sorted[idx]?.character_id ?? null;
+    }
+  }
 
   let campaignShop: VillageShopCatalog | null = null;
   const rawShop = shopRpcRes.data;
@@ -343,5 +364,6 @@ export async function getCampaignLiveExtras(
     campaignShop,
     hasActiveCombat: Boolean(activeEncRes.data),
     activeEncounterName: activeEncRes.data?.name ?? null,
+    activeTurnCharacterId,
   };
 }

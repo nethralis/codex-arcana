@@ -405,6 +405,45 @@ export async function resolveSkillCheckRequestAction(input: {
     visibility: "party",
   });
 
+  // Phase 2 Initiative Sync: if this check was a party Initiative roll, automatically
+  // update the character's initiative in the active/prep encounter & broadcast live!
+  if (
+    reqRow.skill_key.toLowerCase() === "initiative" &&
+    effectiveCharId
+  ) {
+    const { data: enc } = await admin
+      .from("encounters")
+      .select("id")
+      .eq("campaign_id", reqRow.campaign_id)
+      .in("status", ["prep", "active"])
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (enc?.id) {
+      const { data: updatedComb } = await admin
+        .from("encounter_combatants")
+        .update({ initiative: rolled.total })
+        .eq("encounter_id", enc.id)
+        .eq("character_id", effectiveCharId)
+        .select("id")
+        .maybeSingle();
+
+      if (updatedComb?.id) {
+        await broadcastCampaignEventServer(
+          reqRow.campaign_id,
+          "combat",
+          "fields_updated",
+          {
+            combatantId: updatedComb.id,
+            encounterId: enc.id,
+            patch: { initiative: rolled.total },
+          },
+        );
+      }
+    }
+  }
+
   await broadcastCampaignEventServer(
     reqRow.campaign_id,
     "skill_check",

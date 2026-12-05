@@ -6,7 +6,10 @@ import { XIcon } from "lucide-react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
-import { useLandscapePortalStore } from "@/components/ui/portal-container-context"
+import {
+  LANDSCAPE_COMPACT_DIALOG_CLASSES,
+  useLandscapePortalStore,
+} from "@/components/ui/portal-container-context"
 
 function Dialog({
   ...props
@@ -68,8 +71,9 @@ function DialogContent({
         data-slot="dialog-content"
         className={cn(
           landscapeContainer ? "absolute" : "fixed",
-          "top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] max-h-[92%] overflow-y-auto overscroll-contain translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
-          className
+          "top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] max-h-[92%] overflow-y-auto overscroll-contain touch-pan-y translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
+          className,
+          landscapeContainer && LANDSCAPE_COMPACT_DIALOG_CLASSES
         )}
         {...props}
       >
@@ -77,7 +81,10 @@ function DialogContent({
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
-            className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+            className={cn(
+              "absolute z-10 rounded-xs opacity-80 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+              landscapeContainer ? "top-2.5 right-2.5" : "top-4 right-4"
+            )}
           >
             <XIcon />
             <span className="sr-only">Close</span>

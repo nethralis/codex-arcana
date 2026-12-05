@@ -106,8 +106,10 @@ function CenterDiceOverlayCard({
         exit={{ scale: 0.9, opacity: 0, y: 10 }}
         transition={{ duration: landed && (isCrit || isFumble) ? 0.45 : 0.24 }}
         className={cn(
-          "relative w-full max-w-sm overflow-hidden rounded-xl border-2 bg-gradient-to-b from-[#1a1814] via-[#13151b] to-[#0d0f14] text-center shadow-2xl",
-          inLandscapePortal ? "p-3.5 max-w-xs" : "p-6",
+          "relative w-full overflow-y-auto overscroll-contain touch-pan-y rounded-xl border-2 bg-gradient-to-b from-[#1a1814] via-[#13151b] to-[#0d0f14] shadow-2xl",
+          inLandscapePortal
+            ? "max-w-[min(28rem,82%)] max-h-[88%] p-3.5 text-left"
+            : "max-w-sm max-h-[90dvh] p-6 text-center",
           landed && isCrit
             ? "border-gold-bright shadow-[0_0_70px_-10px_rgba(245,197,66,0.75)]"
             : landed && isFumble
@@ -145,145 +147,192 @@ function CenterDiceOverlayCard({
           <X className="size-4" />
         </button>
 
-        {/* Title & Subtitle */}
-        <div className="relative space-y-1">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-gold">
-            {landed ? "Hasil Lemparan Dadu" : "Mengocok Dadu d20..."}
-          </p>
-          <h3 className="font-display text-lg font-bold text-parchment leading-snug">
-            {roll.title}
-          </h3>
-          {roll.subtitle && (
-            <p className="text-xs text-ink-secondary">{roll.subtitle}</p>
+        {/* Horizontal Layout in Landscape Fullscreen (~68px die on left, breakdown on right), Vertical in Portrait */}
+        <div
+          className={cn(
+            "relative",
+            inLandscapePortal ? "flex items-center gap-3.5 pr-5" : "block",
           )}
-        </div>
-
-        {/* Center Animated Polyhedral d20 */}
-        <div className="relative my-5 flex items-center justify-center">
+        >
+          {/* Animated Polyhedral d20 */}
           <div
             className={cn(
-              "relative flex items-center justify-center rounded-full p-3 transition-all duration-300",
-              landed && isCrit && "bg-gold/15 ring-2 ring-gold-bright/70",
-              landed && isFumble && "bg-crimson-rpg/15 ring-2 ring-crimson-soft/70",
+              "relative flex items-center justify-center shrink-0",
+              inLandscapePortal ? "my-0" : "my-5",
             )}
           >
-            <PolyhedralDie
-              sides={20}
-              size="lg"
-              value={landed ? roll.naturalD20 : previewDie}
-              isRolling={!landed}
-              isCrit={landed && isCrit}
-              isFail={landed && isFumble}
-              className="size-28"
-            />
+            <div
+              className={cn(
+                "relative flex items-center justify-center rounded-full transition-all duration-300",
+                inLandscapePortal ? "p-1.5" : "p-3",
+                landed && isCrit && "bg-gold/15 ring-2 ring-gold-bright/70",
+                landed && isFumble && "bg-crimson-rpg/15 ring-2 ring-crimson-soft/70",
+              )}
+            >
+              <PolyhedralDie
+                sides={20}
+                size={inLandscapePortal ? "md" : "lg"}
+                value={landed ? roll.naturalD20 : previewDie}
+                isRolling={!landed}
+                isCrit={landed && isCrit}
+                isFail={landed && isFumble}
+                className={inLandscapePortal ? "size-[68px]" : "size-28"}
+              />
+            </div>
           </div>
-        </div>
 
-        {/* Landed Breakdown & Outcome */}
-        {landed ? (
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22 }}
-            className="relative space-y-3"
-          >
-            {/* Nat 20 / Nat 1 Banner */}
-            {isCrit && (
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-gold-bright/70 bg-gold/20 px-3 py-1 text-xs font-bold uppercase tracking-wider text-gold-bright">
-                <Sparkles className="size-3.5" /> Natural 20 · Kritikal!
-              </div>
-            )}
-            {isFumble && (
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-crimson-soft/70 bg-crimson-rpg/25 px-3 py-1 text-xs font-bold uppercase tracking-wider text-red-200">
-                <Skull className="size-3.5" /> Natural 1 · Fumble!
-              </div>
-            )}
-
-            {/* Formula: d20 + mod = TOTAL */}
-            <div className="rounded-lg border border-border/80 bg-abyss/80 px-3.5 py-2.5">
-              <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-sm">
-                <span className="text-ink-secondary">
-                  d20(
-                  <span
-                    className={cn(
-                      "font-bold",
-                      isCrit
-                        ? "text-gold-bright"
-                        : isFumble
-                          ? "text-crimson-soft"
-                          : "text-parchment",
-                    )}
-                  >
-                    {roll.naturalD20}
-                  </span>
-                  )
-                </span>
-                <span className="text-gold">{formatSignedMod(roll.modifier)}</span>
-                <span className="text-ink-muted">=</span>
-                <span className="font-display text-2xl font-bold text-gold-bright">
-                  {roll.total}
-                </span>
-              </div>
-
-              {roll.d20Rolls && roll.d20Rolls.length > 1 && (
-                <p className="mt-1 text-[11px] text-ink-muted font-mono">
-                  {roll.mode === "advantage"
-                    ? "Advantage"
-                    : roll.mode === "disadvantage"
-                      ? "Disadvantage"
-                      : "2d20"}{" "}
-                  · [{roll.d20Rolls.join(", ")}]
-                </p>
+          <div className="min-w-0 flex-1 space-y-2">
+            {/* Title & Subtitle */}
+            <div className="relative space-y-0.5">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-gold">
+                {landed ? "Hasil Lemparan Dadu" : "Mengocok Dadu d20..."}
+              </p>
+              <h3
+                className={cn(
+                  "font-display font-bold text-parchment leading-snug",
+                  inLandscapePortal ? "text-sm" : "text-lg",
+                )}
+              >
+                {roll.title}
+              </h3>
+              {roll.subtitle && (
+                <p className="text-[11px] text-ink-secondary">{roll.subtitle}</p>
               )}
             </div>
 
-            {/* Outcome Badge */}
-            {roll.outcomeLabel && (
-              <div className="flex justify-center">
-                <span
+            {/* Landed Breakdown & Outcome */}
+            {landed ? (
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22 }}
+                className={cn("relative", inLandscapePortal ? "space-y-1.5" : "space-y-3")}
+              >
+                {/* Nat 20 / Nat 1 Banner */}
+                {isCrit && (
+                  <div className="inline-flex items-center gap-1 rounded-full border border-gold-bright/70 bg-gold/20 px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-gold-bright">
+                    <Sparkles className="size-3" /> Natural 20 · Kritikal!
+                  </div>
+                )}
+                {isFumble && (
+                  <div className="inline-flex items-center gap-1 rounded-full border border-crimson-soft/70 bg-crimson-rpg/25 px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-red-200">
+                    <Skull className="size-3" /> Natural 1 · Fumble!
+                  </div>
+                )}
+
+                {/* Formula: d20(x) + mod = TOTAL */}
+                <div
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md border px-3.5 py-1.5 font-display text-sm font-bold uppercase tracking-wider",
-                    effectiveTone === "crit"
-                      ? "border-gold-bright bg-gold text-abyss shadow-md"
-                      : effectiveTone === "success"
-                        ? "border-emerald-400/70 bg-emerald-rpg/30 text-emerald-100"
-                        : effectiveTone === "fumble" || effectiveTone === "fail"
-                          ? "border-crimson-soft/70 bg-crimson-rpg/30 text-red-100"
-                          : "border-gold/50 bg-gold/15 text-gold-bright",
+                    "rounded-lg border border-border/80 bg-abyss/80",
+                    inLandscapePortal ? "px-2.5 py-1.5" : "px-3.5 py-2.5",
                   )}
                 >
-                  {effectiveTone === "crit" ? (
-                    <Flame className="size-4" />
-                  ) : effectiveTone === "success" ? (
-                    <CheckCircle2 className="size-4" />
-                  ) : effectiveTone === "fumble" || effectiveTone === "fail" ? (
-                    <XCircle className="size-4" />
-                  ) : null}
-                  {roll.outcomeLabel}
-                </span>
+                  <div
+                    className={cn(
+                      "flex flex-wrap items-center gap-1.5 font-mono",
+                      inLandscapePortal ? "justify-start text-xs" : "justify-center text-sm",
+                    )}
+                  >
+                    <span className="text-ink-secondary">
+                      d20(
+                      <span
+                        className={cn(
+                          "font-bold",
+                          isCrit
+                            ? "text-gold-bright"
+                            : isFumble
+                              ? "text-crimson-soft"
+                              : "text-parchment",
+                        )}
+                      >
+                        {roll.naturalD20}
+                      </span>
+                      )
+                    </span>
+                    <span className="text-gold">{formatSignedMod(roll.modifier)}</span>
+                    <span className="text-ink-muted">=</span>
+                    <span
+                      className={cn(
+                        "font-display font-bold text-gold-bright",
+                        inLandscapePortal ? "text-lg" : "text-2xl",
+                      )}
+                    >
+                      {roll.total}
+                    </span>
+                  </div>
+
+                  {roll.d20Rolls && roll.d20Rolls.length > 1 && (
+                    <p className="mt-0.5 text-[10.5px] text-ink-muted font-mono">
+                      {roll.mode === "advantage"
+                        ? "Advantage"
+                        : roll.mode === "disadvantage"
+                          ? "Disadvantage"
+                          : "2d20"}{" "}
+                      · [{roll.d20Rolls.join(", ")}]
+                    </p>
+                  )}
+                </div>
+
+                {/* Outcome Badge */}
+                {roll.outcomeLabel && (
+                  <div
+                    className={cn(
+                      "flex",
+                      inLandscapePortal ? "justify-start" : "justify-center",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-md border font-display font-bold uppercase tracking-wider",
+                        inLandscapePortal ? "px-2.5 py-1 text-xs" : "px-3.5 py-1.5 text-sm",
+                        effectiveTone === "crit"
+                          ? "border-gold-bright bg-gold text-abyss shadow-md"
+                          : effectiveTone === "success"
+                            ? "border-emerald-400/70 bg-emerald-rpg/30 text-emerald-100"
+                            : effectiveTone === "fumble" || effectiveTone === "fail"
+                              ? "border-crimson-soft/70 bg-crimson-rpg/30 text-red-100"
+                              : "border-gold/50 bg-gold/15 text-gold-bright",
+                      )}
+                    >
+                      {effectiveTone === "crit" ? (
+                        <Flame className="size-3.5" />
+                      ) : effectiveTone === "success" ? (
+                        <CheckCircle2 className="size-3.5" />
+                      ) : effectiveTone === "fumble" || effectiveTone === "fail" ? (
+                        <XCircle className="size-3.5" />
+                      ) : null}
+                      {roll.outcomeLabel}
+                    </span>
+                  </div>
+                )}
+
+                {roll.extraLine && (
+                  <p className="font-mono text-[11px] text-ink-secondary">
+                    {roll.extraLine}
+                  </p>
+                )}
+
+                <p className="text-[10px] text-ink-muted">
+                  Ketuk area gelap untuk tutup
+                </p>
+              </motion.div>
+            ) : (
+              <div
+                className={cn(
+                  "relative flex flex-col justify-center gap-0.5",
+                  inLandscapePortal ? "h-14 items-start" : "h-24 items-center",
+                )}
+              >
+                <p className="font-mono text-xs text-gold-bright animate-pulse">
+                  Menghitung hasil di server...
+                </p>
+                <p className="text-[10.5px] text-ink-muted">
+                  Ketuk untuk lewati animasi
+                </p>
               </div>
             )}
-
-            {roll.extraLine && (
-              <p className="font-mono text-xs text-ink-secondary">
-                {roll.extraLine}
-              </p>
-            )}
-
-            <p className="pt-1 text-[11px] text-ink-muted">
-              Ketuk di mana saja untuk lanjut
-            </p>
-          </motion.div>
-        ) : (
-          <div className="relative h-24 flex flex-col items-center justify-center gap-1">
-            <p className="font-mono text-xs text-gold-bright animate-pulse">
-              Menghitung hasil di server...
-            </p>
-            <p className="text-[11px] text-ink-muted">
-              Ketuk untuk lewati animasi
-            </p>
           </div>
-        )}
+        </div>
       </motion.div>
     </motion.div>
   );

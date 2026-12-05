@@ -92,6 +92,7 @@ import {
 } from "@/game/rules/grid-units";
 import {
   COMBAT_BASIC_ACTIONS,
+  getHelpEligibleAllies,
   type CombatBasicActionType,
 } from "@/game/combat/official-rules";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
@@ -138,6 +139,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { ActionTooltip } from "@/components/ui/help-tooltip";
 import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
 import { cn } from "@/lib/utils";
@@ -162,6 +168,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const { t } = useI18n();
   const [isPending, startTransition] = useTransition();
   const isLandscapeFullscreen = useLandscapePortalStore((s) => Boolean(s.container));
+  const [portraitHelpOpenForId, setPortraitHelpOpenForId] = useState<string | null>(null);
+  const [portraitHelpFreeMode, setPortraitHelpFreeMode] = useState(false);
 
   // Optimistic & Realtime Broadcast combatant + encounter patches (0ms updates, zero full-page reload!)
   const [liveCombatantPatches, setLiveCombatantPatches] = useState<
@@ -1632,6 +1640,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   function handleBasicAction(
     comb: EncounterCombatantRow,
     actionType: CombatBasicActionType,
+    helpTargetCombatantId?: string | null,
   ) {
     if (!activeEncounter) return;
     startTransition(async () => {
@@ -1639,6 +1648,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         encounterId: activeEncounter.id,
         combatantId: comb.id,
         actionType,
+        helpTargetCombatantId: helpTargetCombatantId ?? null,
       });
       if (!res.ok || !res.data) {
         toast.error(res.error ?? "Gagal menjalankan aksi tempur.");
@@ -1651,6 +1661,14 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           action_used: res.data!.actionUsed,
           conditions: res.data!.conditions,
         },
+        ...(res.data!.helpedAllyId && res.data!.helpedAllyConditions
+          ? {
+              [res.data!.helpedAllyId]: {
+                ...prev[res.data!.helpedAllyId],
+                conditions: res.data!.helpedAllyConditions,
+              },
+            }
+          : {}),
       }));
     });
   }
@@ -2664,16 +2682,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
               {/* Live Synced Combat Attack Feed */}
               {activeEncounterLogs.length > 0 && (
-                <div className="rounded border border-border bg-abyss/70 px-3 py-2 space-y-1">
+                <div className="rounded border border-border bg-abyss/70 px-3 py-2 space-y-1.5">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-gold">
                     Log Serangan Terkini (Sinkron Live)
                   </p>
-                  <div className="space-y-0.5 max-h-24 overflow-y-auto">
-                    {activeEncounterLogs.slice(0, 4).map((entry) => (
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto overscroll-contain pr-1">
+                    {activeEncounterLogs.map((entry) => (
                       <p
                         key={entry.id}
-                        className="font-mono text-[11px] text-ink-secondary truncate"
-                        title={entry.summary}
+                        className="font-mono text-[11px] leading-relaxed text-ink-secondary whitespace-normal break-words"
                       >
                         • {entry.summary}
                       </p>
@@ -3489,6 +3506,131 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                 const usedThisTurn = comb.conditions.includes(
                                   act.conditionTag,
                                 );
+                                if (act.type === "help") {
+                                  const portraitHelp = getHelpEligibleAllies(
+                                    comb,
+                                    activeEncounter.combatants,
+                                    data.isDm || portraitHelpFreeMode,
+                                  );
+                                  return (
+                                    <Popover
+                                      key={act.type}
+                                      open={portraitHelpOpenForId === comb.id}
+                                      onOpenChange={(nextOpen) => {
+                                        if (
+                                          nextOpen &&
+                                          !data.isDm &&
+                                          comb.action_used
+                                        ) {
+                                          toast.info(
+                                            "Action sudah terpakai di giliran ini — kamu masih bisa memakai sisa gerak / Bonus Action, atau klik Akhiri Giliran.",
+                                            { id: "action-used-notice", duration: 4500 },
+                                          );
+                                          return;
+                                        }
+                                        setPortraitHelpOpenForId(
+                                          nextOpen ? comb.id : null,
+                                        );
+                                      }}
+                                    >
+                                      <div
+                                        className={cn(
+                                          "inline-flex items-center rounded border overflow-hidden",
+                                          usedThisTurn
+                                            ? "border-emerald-rpg/60 bg-emerald-rpg/20 text-emerald-soft"
+                                            : "border-border bg-surface text-parchment",
+                                        )}
+                                      >
+                                        <PopoverTrigger asChild>
+                                          <button
+                                            type="button"
+                                            disabled={isPending}
+                                            className={cn(
+                                              "inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium transition-colors hover:text-gold-bright",
+                                              !data.isDm &&
+                                                comb.action_used &&
+                                                "opacity-55",
+                                            )}
+                                          >
+                                            <span>{act.emoji}</span>
+                                            <span>{act.labelId}</span>
+                                          </button>
+                                        </PopoverTrigger>
+                                        <GlossaryTerm
+                                          term={act.glossaryKey}
+                                          className="no-underline border-l border-border/60 px-1.5 py-0.5 text-[10px] text-ink-muted hover:text-gold-bright"
+                                        >
+                                          ?
+                                        </GlossaryTerm>
+                                      </div>
+                                      <PopoverContent
+                                        align="start"
+                                        side="top"
+                                        className="w-60 border-gold/50 bg-obsidian text-parchment p-2.5 space-y-2 text-xs"
+                                      >
+                                        <div className="flex items-center justify-between gap-1">
+                                          <p className="font-display font-bold text-gold-bright text-xs">
+                                            🤝 Pilih Rekan yang Dibantu
+                                          </p>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setPortraitHelpFreeMode((v) => !v)
+                                            }
+                                            className="text-[10px] text-sky-300 hover:underline"
+                                          >
+                                            {portraitHelpFreeMode
+                                              ? "Mode 1 sq"
+                                              : "Semua Rekan"}
+                                          </button>
+                                        </div>
+                                        {portraitHelp.allies.length === 0 ? (
+                                          <div className="space-y-1.5">
+                                            <p className="text-[11px] text-ink-secondary">
+                                              Belum ada rekan/musuh dalam jarak 1 sq darimu.
+                                            </p>
+                                            <Button
+                                              type="button"
+                                              size="xs"
+                                              variant="outline"
+                                              onClick={() =>
+                                                setPortraitHelpFreeMode(true)
+                                              }
+                                              className="w-full border-gold/40 text-gold-bright"
+                                            >
+                                              Tampilkan Semua Rekan Hidup
+                                            </Button>
+                                          </div>
+                                        ) : (
+                                          <div className="space-y-1">
+                                            {portraitHelp.allies.map((ally) => (
+                                              <button
+                                                key={ally.id}
+                                                type="button"
+                                                onClick={() => {
+                                                  setPortraitHelpOpenForId(null);
+                                                  handleBasicAction(
+                                                    comb,
+                                                    "help",
+                                                    ally.id,
+                                                  );
+                                                }}
+                                                className="flex w-full items-center justify-between rounded border border-border bg-abyss/80 px-2 py-1.5 text-left hover:border-gold/60 hover:bg-gold/10"
+                                              >
+                                                <span className="font-semibold text-parchment truncate">
+                                                  {ally.name}
+                                                </span>
+                                                <span className="font-mono text-[10px] text-emerald-soft shrink-0">
+                                                  +Advantage ({ally.distanceSq} sq)
+                                                </span>
+                                              </button>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </PopoverContent>
+                                    </Popover>
+                                  );
+                                }
                                 return (
                                   <div
                                     key={act.type}
@@ -4006,7 +4148,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 </DialogDescription>
               </DialogHeader>
 
-              <form onSubmit={handleResolveAttack} className="space-y-3.5">
+              <form
+                onSubmit={handleResolveAttack}
+                className={
+                  isLandscapeFullscreen
+                    ? "grid grid-cols-2 gap-2.5 items-start"
+                    : "space-y-3.5"
+                }
+              >
+                <div className={isLandscapeFullscreen ? "space-y-2" : "space-y-3.5"}>
                 <div className="space-y-1">
                   <Label className="text-xs">Pilih Target *</Label>
                   <FantasySelect
@@ -4060,7 +4210,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                     ))}
                   </div>
                 </div>
+                </div>
 
+                <div className={isLandscapeFullscreen ? "space-y-2" : "space-y-3.5"}>
                 {data.isDm ? (
                   <>
                     <div className="grid grid-cols-2 gap-3">
@@ -4233,6 +4385,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       : "⚔️ Lempar Serangan"}
                   </Button>
                 </DialogFooter>
+                </div>
               </form>
             </>
           )}
@@ -4443,8 +4596,13 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
               return (
                 <>
-                  <DialogHeader>
-                    <DialogTitle className="font-display text-lg text-sky-300 flex items-center gap-2">
+                  <DialogHeader className={isLandscapeFullscreen ? "gap-1" : undefined}>
+                    <DialogTitle
+                      className={cn(
+                        "font-display text-sky-300 flex items-center gap-2",
+                        isLandscapeFullscreen ? "text-base" : "text-lg",
+                      )}
+                    >
                       <Sparkles className="size-4 text-sky-400" />
                       Rapal Mantra — {spellCaster.name}
                     </DialogTitle>
@@ -4453,123 +4611,134 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                     </DialogDescription>
                   </DialogHeader>
 
-                  <form onSubmit={handleCastCombatSpell} className="space-y-3 text-xs">
-                    <div className="space-y-1">
-                      <Label className="text-xs text-parchment">Pilih Mantra</Label>
-                      <FantasySelect
-                        aria-label="Pilih mantra combat"
-                        value={chosenSpell?.spellId ?? ""}
-                        onValueChange={(nextId) => {
-                          setSelectedSpellId(nextId);
-                          const sp = spells.find((s) => s.spellId === nextId);
-                          if (sp) {
-                            const nextProf = classifyCombatSpell({
-                              name: sp.name,
-                              slug: sp.slug,
-                              level: sp.level,
-                              rangeText: sp.rangeText,
-                              description: sp.description,
-                              casterLevel: pc?.level ?? 1,
-                            });
-                            if (nextProf.category === "heal") {
-                              setSpellTargetId(spellCaster.id);
-                            }
-                          }
-                        }}
-                        options={spells.map((sp) => ({
-                          value: sp.spellId,
-                          label: `${sp.name} (${sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`} · ${getSpellRangeSquares(sp.rangeText).label})`,
-                        }))}
-                      />
-                    </div>
-
-                    {chosenSpell && profile && (
-                      <div className="rounded-md border border-sky-400/35 bg-abyss/85 p-2.5 space-y-1">
-                        <div className="flex flex-wrap items-center justify-between gap-1">
-                          <Badge className="bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[10px]">
-                            {catLabel}
-                          </Badge>
-                          {profile.diceFormula && (
-                            <span className="font-mono text-[11px] font-bold text-gold-bright">
-                              Dadu: {profile.diceFormula}
-                              {profile.addsSpellMod ? " + Spell Mod" : ""}
-                            </span>
-                          )}
-                        </div>
-                        {profile.effectNoteId && (
-                          <p className="text-[11px] text-ink-secondary">
-                            {profile.effectNoteId}
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    {profile && profile.category !== "utility" && (
+                  <form
+                    onSubmit={handleCastCombatSpell}
+                    className={
+                      isLandscapeFullscreen
+                        ? "grid grid-cols-2 gap-2.5 items-start text-xs"
+                        : "space-y-3 text-xs"
+                    }
+                  >
+                    <div className={isLandscapeFullscreen ? "space-y-2" : "space-y-3"}>
                       <div className="space-y-1">
-                        <Label className="text-xs text-parchment">
-                          {profile.category === "heal"
-                            ? "Target Rekan / Diri Sendiri"
-                            : "Target Musuh"}
-                        </Label>
+                        <Label className="text-xs text-parchment">Pilih Mantra</Label>
                         <FantasySelect
-                          aria-label="Target mantra"
-                          value={spellTargetId}
-                          onValueChange={setSpellTargetId}
-                          options={targetList.map((c) => ({
-                            value: c.id,
-                            label: `${c.name}${c.kind === "pc" ? ` (HP ${c.hp_current}/${c.hp_max})` : ` (AC ${c.armor_class})`}`,
+                          aria-label="Pilih mantra combat"
+                          value={chosenSpell?.spellId ?? ""}
+                          onValueChange={(nextId) => {
+                            setSelectedSpellId(nextId);
+                            const sp = spells.find((s) => s.spellId === nextId);
+                            if (sp) {
+                              const nextProf = classifyCombatSpell({
+                                name: sp.name,
+                                slug: sp.slug,
+                                level: sp.level,
+                                rangeText: sp.rangeText,
+                                description: sp.description,
+                                casterLevel: pc?.level ?? 1,
+                              });
+                              if (nextProf.category === "heal") {
+                                setSpellTargetId(spellCaster.id);
+                              }
+                            }
+                          }}
+                          options={spells.map((sp) => ({
+                            value: sp.spellId,
+                            label: `${sp.name} (${sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`} · ${getSpellRangeSquares(sp.rangeText).label})`,
                           }))}
                         />
                       </div>
-                    )}
 
-                    {profile?.category === "attack" && data.isDm && (
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(["normal", "advantage", "disadvantage"] as const).map(
-                          (m) => (
-                            <button
-                              key={m}
-                              type="button"
-                              onClick={() => setSpellRollMode(m)}
-                              className={cn(
-                                "rounded border px-2 py-1 text-[11px] font-semibold capitalize",
-                                spellRollMode === m
-                                  ? "border-gold bg-gold text-abyss"
-                                  : "border-border bg-abyss text-ink-secondary",
-                              )}
-                            >
-                              {m}
-                            </button>
-                          ),
-                        )}
-                      </div>
-                    )}
+                      {chosenSpell && profile && (
+                        <div className="rounded-md border border-sky-400/35 bg-abyss/85 p-2 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <Badge className="bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[10px]">
+                              {catLabel}
+                            </Badge>
+                            {profile.diceFormula && (
+                              <span className="font-mono text-[11px] font-bold text-gold-bright">
+                                Dadu: {profile.diceFormula}
+                                {profile.addsSpellMod ? " + Spell Mod" : ""}
+                              </span>
+                            )}
+                          </div>
+                          {profile.effectNoteId && (
+                            <p className="text-[11px] text-ink-secondary">
+                              {profile.effectNoteId}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
 
-                    <DialogFooter className="gap-2 pt-1">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => setSpellCaster(null)}
-                        className="border-border bg-surface"
-                      >
-                        Batal
-                      </Button>
-                      <Button
-                        type="submit"
-                        disabled={isPending || !chosenSpell}
-                        className="bg-sky-500 text-abyss font-bold hover:bg-sky-400"
-                      >
-                        {isPending && <Loader2 className="size-3.5 animate-spin" />}
-                        <Sparkles className="size-3.5" />
-                        {profile?.category === "attack"
-                          ? "Lempar Serangan Mantra!"
-                          : profile?.category === "heal"
-                            ? "Roll Heal & Pulihkan HP!"
-                            : profile?.category === "save"
-                              ? "Rapal & Roll Damage!"
-                              : "Aktifkan Mantra"}
-                      </Button>
-                    </DialogFooter>
+                    <div className={isLandscapeFullscreen ? "space-y-2" : "space-y-3"}>
+                      {profile && profile.category !== "utility" && (
+                        <div className="space-y-1">
+                          <Label className="text-xs text-parchment">
+                            {profile.category === "heal"
+                              ? "Target Rekan / Diri Sendiri"
+                              : "Target Musuh"}
+                          </Label>
+                          <FantasySelect
+                            aria-label="Target mantra"
+                            value={spellTargetId}
+                            onValueChange={setSpellTargetId}
+                            options={targetList.map((c) => ({
+                              value: c.id,
+                              label: `${c.name}${c.kind === "pc" ? ` (HP ${c.hp_current}/${c.hp_max})` : ` (AC ${c.armor_class})`}`,
+                            }))}
+                          />
+                        </div>
+                      )}
+
+                      {profile?.category === "attack" && data.isDm && (
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(["normal", "advantage", "disadvantage"] as const).map(
+                            (m) => (
+                              <button
+                                key={m}
+                                type="button"
+                                onClick={() => setSpellRollMode(m)}
+                                className={cn(
+                                  "rounded border px-2 py-1 text-[11px] font-semibold capitalize",
+                                  spellRollMode === m
+                                    ? "border-gold bg-gold text-abyss"
+                                    : "border-border bg-abyss text-ink-secondary",
+                                )}
+                              >
+                                {m}
+                              </button>
+                            ),
+                          )}
+                        </div>
+                      )}
+
+                      <DialogFooter className="gap-2 pt-1">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => setSpellCaster(null)}
+                          className="border-border bg-surface"
+                        >
+                          Batal
+                        </Button>
+                        <Button
+                          type="submit"
+                          disabled={isPending || !chosenSpell}
+                          className="bg-sky-500 text-abyss font-bold hover:bg-sky-400"
+                        >
+                          {isPending && <Loader2 className="size-3.5 animate-spin" />}
+                          <Sparkles className="size-3.5" />
+                          {profile?.category === "attack"
+                            ? "Lempar Serangan Mantra!"
+                            : profile?.category === "heal"
+                              ? "Roll Heal & Pulihkan HP!"
+                              : profile?.category === "save"
+                                ? "Rapal & Roll Damage!"
+                                : "Aktifkan Mantra"}
+                        </Button>
+                      </DialogFooter>
+                    </div>
                   </form>
                 </>
               );

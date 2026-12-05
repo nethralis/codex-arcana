@@ -444,6 +444,7 @@ export interface ConditionAttackModifiers {
   autoCritOnHit: boolean;
   reasons: string[];
   consumeGuidingBolt: boolean;
+  consumeHelped: boolean;
 }
 
 const ATTACKER_DISADVANTAGE_CONDITIONS = new Set([
@@ -504,12 +505,18 @@ export function computeConditionAttackModifiers(input: {
   const reasons: string[] = [];
   let autoCritOnHit = false;
   let consumeGuidingBolt = false;
+  let consumeHelped = false;
 
   for (const raw of input.attackerConditions ?? []) {
     const key = raw.trim().toLowerCase();
     if (ATTACKER_DISADVANTAGE_CONDITIONS.has(key)) {
       hasDis = true;
       reasons.push(`Pelaku ${raw} (Disadvantage)`);
+    }
+    if (key === "dibantu (advantage)" || key === "helped") {
+      hasAdv = true;
+      consumeHelped = true;
+      reasons.push("Dibantu (Advantage)");
     }
   }
 
@@ -540,6 +547,7 @@ export function computeConditionAttackModifiers(input: {
     autoCritOnHit,
     reasons,
     consumeGuidingBolt,
+    consumeHelped,
   };
 }
 

@@ -36,6 +36,7 @@ import {
 import {
   canPlayerMoveToken,
   COMBAT_BASIC_ACTIONS,
+  HELPED_CONDITION_LABEL,
   resolveDeathSaveRoll,
   type CombatBasicActionType,
   type DeathSaveOutcome,
@@ -1126,6 +1127,12 @@ export async function stepEncounterTurnAction(
     // Both Next Turn AND Prev Turn ("< Sebelum" Undo!) reset action economy & movement!
     if (activeComb) {
       resetCombatantId = activeComb.id;
+      // Clear expired per-turn statuses ("Helping", "Dashing", "Dodging", "Disengaged") when combatant's turn starts again
+      const rawNextRow = rawCombs.find((c) => c.id === activeComb.id);
+      const wasHelping = (rawNextRow?.conditions ?? []).includes("Helping");
+      const cleanedOwnConditions = (rawNextRow?.conditions ?? []).filter(
+        (c) => !["Helping", "Dashing", "Dodging", "Disengaged"].includes(c),
+      );
       await admin
         .from("encounter_combatants")
         .update({
@@ -1133,8 +1140,37 @@ export async function stepEncounterTurnAction(
           bonus_action_used: false,
           reaction_used: false,
           movement_used: 0,
+          ...(cleanedOwnConditions.length !== (rawNextRow?.conditions ?? []).length
+            ? { conditions: cleanedOwnConditions }
+            : {}),
         })
         .eq("id", activeComb.id);
+
+      // Official D&D 5e Help rule: if the helper's next turn starts and the Help wasn't used yet, clear "Dibantu (Advantage)"!
+      if (wasHelping && direction === "next") {
+        const helpedAllies = rawCombs.filter((c) =>
+          (c.conditions ?? []).includes(HELPED_CONDITION_LABEL),
+        );
+        for (const ally of helpedAllies) {
+          const nextAllyConds = (ally.conditions ?? []).filter(
+            (c) => c !== HELPED_CONDITION_LABEL,
+          );
+          await admin
+            .from("encounter_combatants")
+            .update({ conditions: nextAllyConds })
+            .eq("id", ally.id);
+          await broadcastCampaignEventServer(
+            encRes.data.campaign_id,
+            "combat",
+            "fields_updated",
+            {
+              combatantId: ally.id,
+              encounterId,
+              patch: { conditions: nextAllyConds },
+            },
+          );
+        }
+      }
     }
   }
 
@@ -1582,7 +1618,7 @@ export async function resolveAttackAction(
     ? [...target.conditions]
     : [];
 
-  // Consume Guiding Bolt once the empowered attack has been made
+  // Consume Guiding Bolt on target & Dibantu (Advantage) on attacker once the attack has been made
   if (condMods.consumeGuidingBolt) {
     targetConditions = targetConditions.filter(
       (c) => c.trim().toLowerCase() !== "guiding bolt",
@@ -1591,6 +1627,25 @@ export async function resolveAttackAction(
       .from("encounter_combatants")
       .update({ conditions: targetConditions })
       .eq("id", target.id);
+  }
+  if (condMods.consumeHelped) {
+    const nextAttackerConds = (attacker.conditions ?? []).filter(
+      (c) => c !== HELPED_CONDITION_LABEL && c.trim().toLowerCase() !== "helped",
+    );
+    await admin
+      .from("encounter_combatants")
+      .update({ conditions: nextAttackerConds })
+      .eq("id", attacker.id);
+    await broadcastCampaignEventServer(
+      encounter.campaign_id,
+      "combat",
+      "fields_updated",
+      {
+        combatantId: attacker.id,
+        encounterId: encounter.id,
+        patch: { conditions: nextAttackerConds },
+      },
+    );
   }
 
   if (isDm && resolution.isHit && d.onHitCondition) {
@@ -2550,11 +2605,14 @@ export async function performCombatBasicAction(input: {
   encounterId: string;
   combatantId: string;
   actionType: CombatBasicActionType;
+  helpTargetCombatantId?: string | null;
 }): Promise<
   CombatActionResult<{
     actionType: CombatBasicActionType;
     conditions: string[];
     actionUsed: boolean;
+    helpedAllyId?: string | null;
+    helpedAllyConditions?: string[];
   }>
 > {
   const supabase = await createServerSupabaseClient();
@@ -2631,11 +2689,32 @@ export async function performCombatBasicAction(input: {
 
   if (error) return { ok: false, error: error.message };
 
+  let helpedAlly: (typeof allCombsRes.data extends Array<infer T> | null ? T : never) | null = null;
+  let helpedAllyConditions: string[] | undefined;
+
+  if (input.actionType === "help" && input.helpTargetCombatantId) {
+    const foundAlly =
+      (allCombsRes.data ?? []).find((c) => c.id === input.helpTargetCombatantId) ??
+      null;
+    if (foundAlly && foundAlly.id !== comb.id && foundAlly.hp_current > 0) {
+      helpedAlly = foundAlly;
+      helpedAllyConditions = Array.from(
+        new Set([...(foundAlly.conditions ?? []), HELPED_CONDITION_LABEL]),
+      );
+      await admin
+        .from("encounter_combatants")
+        .update({ conditions: helpedAllyConditions })
+        .eq("id", foundAlly.id);
+    }
+  }
+
   const descByType: Record<CombatBasicActionType, string> = {
     dash: `${comb.name} menggunakan 🏃 Dash (gerak 2× sq giliran ini)!`,
     dodge: `${comb.name} menggunakan 🛡️ Dodge (serangan ke arahnya Disadvantage sampai giliran berikutnya)!`,
     disengage: `${comb.name} menggunakan 💨 Disengage (mundur aman tanpa Opportunity Attack)!`,
-    help: `${comb.name} menggunakan 🤝 Help (memberi Advantage kepada 1 sekutu terdekat)!`,
+    help: helpedAlly
+      ? `🤝 ${comb.name} membantu ${helpedAlly.name}! ${helpedAlly.name} mendapat status "${HELPED_CONDITION_LABEL}" pada serangan/cek skill berikutnya!`
+      : `${comb.name} menggunakan 🤝 Help (memberi Advantage kepada 1 sekutu terdekat)!`,
   };
 
   await admin.from("activity_log").insert({
@@ -2663,12 +2742,29 @@ export async function performCombatBasicAction(input: {
     },
   );
 
+  if (helpedAlly && helpedAllyConditions) {
+    await broadcastCampaignEventServer(
+      encRes.data.campaign_id,
+      "combat",
+      "fields_updated",
+      {
+        combatantId: helpedAlly.id,
+        encounterId: encRes.data.id,
+        patch: {
+          conditions: helpedAllyConditions,
+        },
+      },
+    );
+  }
+
   return {
     ok: true,
     data: {
       actionType: input.actionType,
       conditions: nextConditions,
       actionUsed: true,
+      helpedAllyId: helpedAlly?.id ?? null,
+      helpedAllyConditions,
     },
   };
 }
@@ -3110,6 +3206,25 @@ export async function castCombatSpellAction(input: {
     if (condMods.consumeGuidingBolt) {
       targetConditions = targetConditions.filter(
         (c) => c.trim().toLowerCase() !== "guiding bolt",
+      );
+    }
+    if (condMods.consumeHelped) {
+      const nextCasterConds = (caster.conditions ?? []).filter(
+        (c) => c !== HELPED_CONDITION_LABEL && c.trim().toLowerCase() !== "helped",
+      );
+      await admin
+        .from("encounter_combatants")
+        .update({ conditions: nextCasterConds })
+        .eq("id", caster.id);
+      await broadcastCampaignEventServer(
+        input.campaignId,
+        "combat",
+        "fields_updated",
+        {
+          combatantId: caster.id,
+          encounterId: input.encounterId,
+          patch: { conditions: nextCasterConds },
+        },
       );
     }
 

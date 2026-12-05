@@ -4,7 +4,10 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
-import { useLandscapePortalStore } from "@/components/ui/portal-container-context"
+import {
+  LANDSCAPE_COMPACT_MENU_CLASSES,
+  useLandscapePortalStore,
+} from "@/components/ui/portal-container-context"
 
 function DropdownMenu({
   ...props
@@ -44,7 +47,8 @@ function DropdownMenuContent({
         sideOffset={sideOffset}
         className={cn(
           "z-[70] max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
-          className
+          className,
+          landscapeContainer && LANDSCAPE_COMPACT_MENU_CLASSES
         )}
         {...props}
       />

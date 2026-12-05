@@ -37,6 +37,7 @@ import {
   canPlayerMoveToken,
   clampPinchZoom,
   COMBAT_BASIC_ACTIONS,
+  getHelpEligibleAllies,
   MAX_MAP_ZOOM,
   MIN_MAP_ZOOM,
   pushTokenMoveHistory,
@@ -64,6 +65,11 @@ import { StoryAssetPicker } from "@/components/campaigns/story-asset-picker";
 import { ActionTooltip } from "@/components/ui/help-tooltip";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
 interface BattleMapPanelProps {
@@ -100,6 +106,7 @@ interface BattleMapPanelProps {
   onBasicAction?: (
     comb: EncounterCombatantRow,
     actionType: CombatBasicActionType,
+    helpTargetCombatantId?: string | null,
   ) => void;
   onRollDeathSave?: (comb: EncounterCombatantRow) => void;
   onEndTurn?: () => void;
@@ -224,6 +231,8 @@ export function BattleMapPanel({
   const [isLandscape, setIsLandscape] = useState(false);
   const [cssRotated, setCssRotated] = useState(false);
   const [softRefreshing, setSoftRefreshing] = useState(false);
+  const [helpPopoverOpen, setHelpPopoverOpen] = useState(false);
+  const [helpFreeMode, setHelpFreeMode] = useState(false);
   const [moveHistoryKey, setMoveHistoryKey] = useState("");
   const [moveHistory, setMoveHistory] = useState<TokenMoveHistoryState>({
     past: [],
@@ -484,6 +493,7 @@ export function BattleMapPanel({
   function handleBasicActionTap(
     comb: EncounterCombatantRow,
     actionType: CombatBasicActionType,
+    helpTargetCombatantId?: string | null,
   ) {
     if (!isDm && comb.action_used) {
       notifyMap(
@@ -492,7 +502,7 @@ export function BattleMapPanel({
       );
       return;
     }
-    onBasicAction?.(comb, actionType);
+    onBasicAction?.(comb, actionType, helpTargetCombatantId);
   }
 
   const myActiveTurnCombatant =
@@ -1883,7 +1893,7 @@ export function BattleMapPanel({
         </div>
       </div>
 
-      {/* Fullscreen v2 Bottom-Left Floating Pill + Bottom-Right Floating Game Dock (100% Edge-to-Edge!) */}
+      {/* Fullscreen v2 Non-Overlapping Bottom HUD: Left Active-Turn Pill + Right Floating Akhiri Giliran Pill & Swipeable Dock */}
       {expanded &&
         (() => {
           const controlled = isDm ? activeTurnCombatant : myActiveTurnCombatant;
@@ -1909,26 +1919,33 @@ export function BattleMapPanel({
             controlled!.kind === "pc" &&
             controlled!.death_save_successes < 3 &&
             controlled!.death_save_failures < 3;
+          const helpCandidates = controlled
+            ? getHelpEligibleAllies(
+                controlled,
+                visibleCombatants,
+                helpFreeMode || isDm,
+              )
+            : { allies: [], hasAdjacentEnemy: false };
 
           return (
-            <>
-              {/* Bottom-Left Floating Pill: Active Turn + Remaining sq Movement + 🟢 Aksi & 🟡 Bonus Indicators */}
-              <div className="pointer-events-auto absolute bottom-2.5 left-2.5 z-30 flex flex-wrap items-center gap-1.5 rounded-full border border-gold/45 bg-obsidian/80 px-2.5 py-1 text-xs backdrop-blur-md shadow-xl">
+            <div className="pointer-events-none absolute inset-x-2.5 bottom-2 z-30 flex items-end justify-between gap-2">
+              {/* Bottom-Left Floating Pill: Active Turn + Remaining sq Movement + 🟢 Aksi & 🟡 Bonus */}
+              <div className="pointer-events-auto flex min-w-0 max-w-[44%] shrink-0 items-center gap-1.5 overflow-x-auto rounded-full border border-gold/45 bg-obsidian/80 px-2.5 py-1 text-xs backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {activeTurnCombatant ? (
                   <>
                     <Badge className="bg-gold text-abyss font-bold text-[10px] shrink-0">
-                      {formatCompactTokenName(activeTurnCombatant.name, 14)}
+                      {formatCompactTokenName(activeTurnCombatant.name, 12)}
                     </Badge>
                     <GlossaryTerm
                       term="sq"
-                      className="font-mono text-[11px] font-semibold text-gold-bright shrink-0"
+                      className="font-mono text-[10.5px] font-semibold text-gold-bright shrink-0"
                     >
                       {remSq}/{maxSq} sq
                     </GlossaryTerm>
                     <GlossaryTerm
                       term="action"
                       className={cn(
-                        "rounded-full border px-1.5 py-0 text-[10px] font-semibold shrink-0 transition-opacity",
+                        "rounded-full border px-1.5 py-0 text-[9.5px] font-semibold shrink-0 transition-opacity",
                         activeTurnCombatant.action_used
                           ? "border-border/60 bg-abyss/70 text-ink-muted line-through opacity-60"
                           : "border-emerald-400/50 bg-emerald-500/15 text-emerald-200",
@@ -1939,7 +1956,7 @@ export function BattleMapPanel({
                     <GlossaryTerm
                       term="bonus_action"
                       className={cn(
-                        "rounded-full border px-1.5 py-0 text-[10px] font-semibold shrink-0 transition-opacity",
+                        "rounded-full border px-1.5 py-0 text-[9.5px] font-semibold shrink-0 transition-opacity",
                         activeTurnCombatant.bonus_action_used
                           ? "border-border/60 bg-abyss/70 text-ink-muted line-through opacity-60"
                           : "border-amber-400/50 bg-amber-500/15 text-amber-200",
@@ -1949,7 +1966,7 @@ export function BattleMapPanel({
                     </GlossaryTerm>
                   </>
                 ) : (
-                  <span className="text-[11px] font-medium text-amber-200">
+                  <span className="text-[11px] font-medium text-amber-200 whitespace-nowrap">
                     {encounter.status === "prep"
                       ? "🛡️ Formasi (16×9)"
                       : "Pertarungan Selesai"}
@@ -1957,131 +1974,249 @@ export function BattleMapPanel({
                 )}
               </div>
 
-              {/* Bottom-Right Floating Game Dock: Undo/Redo + ⚔️ Serang, ✨ Mantra, Direct-Tap Dash/Dodge/Disengage/Help + ✅ Akhiri Giliran */}
-              <div className="pointer-events-auto absolute bottom-2.5 right-2.5 z-30 flex max-w-[68%] flex-wrap items-center justify-end gap-1 rounded-2xl border border-gold/45 bg-obsidian/80 px-2 py-1 backdrop-blur-md shadow-xl">
-                {(controlled || isDm) &&
-                  (moveHistory.past.length > 0 || moveHistory.future.length > 0) && (
-                    <div className="flex items-center gap-0.5 mr-0.5">
-                      <button
-                        type="button"
-                        disabled={isPending || moveHistory.past.length === 0}
-                        onClick={handleUndoMove}
-                        title="Undo gerak token giliran ini"
-                        className="rounded border border-gold/40 bg-abyss/90 px-1.5 py-1 text-[10px] font-semibold text-gold-bright hover:bg-gold/15 disabled:opacity-35"
-                      >
-                        ↶ Undo
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isPending || moveHistory.future.length === 0}
-                        onClick={handleRedoMove}
-                        title="Redo gerak token giliran ini"
-                        className="rounded border border-gold/40 bg-abyss/90 px-1.5 py-1 text-[10px] font-semibold text-gold-bright hover:bg-gold/15 disabled:opacity-35"
-                      >
-                        ↷ Redo
-                      </button>
-                    </div>
-                  )}
-
-                {controlled ? (
-                  needsDeathSave && onRollDeathSave ? (
-                    <Button
-                      type="button"
-                      size="xs"
-                      disabled={isPending}
-                      onClick={() => onRollDeathSave(controlled)}
-                      className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 h-7 text-[11px]"
-                    >
-                      💀 Death Save (1d20)
-                    </Button>
-                  ) : (
-                    <>
-                      {onQuickAttack && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          disabled={isPending}
-                          onClick={() => {
-                            if (!isDm && controlled.action_used) {
-                              notifyMap(
-                                "Action sudah terpakai di giliran ini — kamu masih bisa memakai sisa gerak / Bonus Action, atau klik Akhiri Giliran.",
-                                "info",
-                              );
-                              return;
-                            }
-                            onQuickAttack(controlled);
-                          }}
-                          className={cn(
-                            "h-7 px-2 text-[10.5px] font-bold",
-                            !isDm && controlled.action_used
-                              ? "border border-border bg-abyss/70 text-ink-muted opacity-65"
-                              : "bg-gold text-abyss hover:bg-gold-bright",
-                          )}
-                        >
-                          ⚔️ Serang
-                        </Button>
-                      )}
-                      {onQuickSpell && controlled.character_id && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          disabled={isPending}
-                          onClick={() => onQuickSpell(controlled)}
-                          className="border border-sky-400/60 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35 font-semibold h-7 px-2 text-[10.5px]"
-                        >
-                          ✨ Mantra
-                        </Button>
-                      )}
-                      {onBasicAction &&
-                        COMBAT_BASIC_ACTIONS.map((act) => (
-                          <div
-                            key={act.type}
-                            className="inline-flex items-center rounded border border-border/80 bg-abyss/85 overflow-hidden"
-                          >
-                            <button
-                              type="button"
-                              disabled={isPending}
-                              onClick={() =>
-                                handleBasicActionTap(controlled, act.type)
-                              }
-                              className={cn(
-                                "inline-flex items-center gap-0.5 h-7 px-1.5 text-[10px] font-medium transition-colors",
-                                !isDm && controlled.action_used
-                                  ? "text-ink-muted opacity-60"
-                                  : "text-parchment hover:bg-gold/15 hover:text-gold-bright",
-                              )}
-                            >
-                              <span>{act.emoji}</span>
-                              <span>{act.labelId}</span>
-                            </button>
-                            <GlossaryTerm
-                              term={act.glossaryKey}
-                              className="no-underline inline-flex h-7 items-center border-l border-border/60 px-1 text-[9px] text-ink-muted hover:text-gold-bright"
-                            >
-                              ?
-                            </GlossaryTerm>
-                          </div>
-                        ))}
-                      {onEndTurn && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          disabled={isPending}
-                          onClick={onEndTurn}
-                          className="bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90 h-7 px-2 text-[10.5px]"
-                        >
-                          ✅ Akhiri Giliran
-                        </Button>
-                      )}
-                    </>
-                  )
-                ) : (
-                  <span className="px-2 py-1 text-[10.5px] text-ink-secondary">
-                    ⏳ Tunggu giliranmu…
-                  </span>
+              {/* Bottom-Right Stack: Separate Floating "✅ Akhiri Giliran" Pill ABOVE Single-Row Swipeable Action Dock */}
+              <div className="flex min-w-0 flex-1 flex-col items-end gap-1.5">
+                {/* Separate Emerald Pill for Active Player Only (right-aligned above dock) */}
+                {!isDm && myActiveTurnCombatant && onEndTurn && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={isPending}
+                    onClick={onEndTurn}
+                    className="pointer-events-auto rounded-full border border-emerald-300/60 bg-emerald-rpg px-3 h-7 text-[11px] font-bold text-parchment shadow-lg hover:bg-emerald-rpg/90 shrink-0"
+                  >
+                    ✅ Akhiri Giliran
+                  </Button>
                 )}
+
+                {/* Single-Row Horizontally Swipeable Game Dock (scrollbar hidden, never overlaps Left Pill!) */}
+                <div className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-gold/45 bg-obsidian/80 px-2 py-1 backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {(controlled || isDm) &&
+                    (moveHistory.past.length > 0 ||
+                      moveHistory.future.length > 0) && (
+                      <div className="flex shrink-0 items-center gap-0.5 mr-0.5">
+                        <button
+                          type="button"
+                          disabled={isPending || moveHistory.past.length === 0}
+                          onClick={handleUndoMove}
+                          title="Undo gerak token giliran ini"
+                          className="rounded border border-gold/40 bg-abyss/90 px-1.5 py-1 text-[10px] font-semibold text-gold-bright hover:bg-gold/15 disabled:opacity-35 whitespace-nowrap"
+                        >
+                          ↶ Undo
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPending || moveHistory.future.length === 0}
+                          onClick={handleRedoMove}
+                          title="Redo gerak token giliran ini"
+                          className="rounded border border-gold/40 bg-abyss/90 px-1.5 py-1 text-[10px] font-semibold text-gold-bright hover:bg-gold/15 disabled:opacity-35 whitespace-nowrap"
+                        >
+                          ↷ Redo
+                        </button>
+                      </div>
+                    )}
+
+                  {controlled ? (
+                    needsDeathSave && onRollDeathSave ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        disabled={isPending}
+                        onClick={() => onRollDeathSave(controlled)}
+                        className="shrink-0 bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 h-7 text-[11px]"
+                      >
+                        💀 Death Save (1d20)
+                      </Button>
+                    ) : (
+                      <>
+                        {onQuickAttack && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            disabled={isPending}
+                            onClick={() => {
+                              if (!isDm && controlled.action_used) {
+                                notifyMap(
+                                  "Action sudah terpakai di giliran ini — kamu masih bisa memakai sisa gerak / Bonus Action, atau klik Akhiri Giliran.",
+                                  "info",
+                                );
+                                return;
+                              }
+                              onQuickAttack(controlled);
+                            }}
+                            className={cn(
+                              "shrink-0 h-7 px-2 text-[10.5px] font-bold whitespace-nowrap",
+                              !isDm && controlled.action_used
+                                ? "border border-border bg-abyss/70 text-ink-muted opacity-65"
+                                : "bg-gold text-abyss hover:bg-gold-bright",
+                            )}
+                          >
+                            ⚔️ Serang
+                          </Button>
+                        )}
+                        {onQuickSpell && controlled.character_id && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            disabled={isPending}
+                            onClick={() => onQuickSpell(controlled)}
+                            className="shrink-0 border border-sky-400/60 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35 font-semibold h-7 px-2 text-[10.5px] whitespace-nowrap"
+                          >
+                            ✨ Mantra
+                          </Button>
+                        )}
+                        {onBasicAction &&
+                          COMBAT_BASIC_ACTIONS.map((act) => {
+                            if (act.type === "help") {
+                              return (
+                                <Popover
+                                  key={act.type}
+                                  open={helpPopoverOpen}
+                                  onOpenChange={(nextOpen) => {
+                                    if (
+                                      nextOpen &&
+                                      !isDm &&
+                                      controlled.action_used
+                                    ) {
+                                      notifyMap(
+                                        "Action sudah terpakai di giliran ini — kamu masih bisa memakai sisa gerak / Bonus Action, atau klik Akhiri Giliran.",
+                                        "info",
+                                      );
+                                      return;
+                                    }
+                                    setHelpPopoverOpen(nextOpen);
+                                  }}
+                                >
+                                  <div className="inline-flex shrink-0 items-center rounded border border-border/80 bg-abyss/85 overflow-hidden">
+                                    <PopoverTrigger asChild>
+                                      <button
+                                        type="button"
+                                        disabled={isPending}
+                                        className={cn(
+                                          "inline-flex items-center gap-0.5 h-7 px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap",
+                                          !isDm && controlled.action_used
+                                            ? "text-ink-muted opacity-60"
+                                            : "text-parchment hover:bg-gold/15 hover:text-gold-bright",
+                                        )}
+                                      >
+                                        <span>{act.emoji}</span>
+                                        <span>{act.labelId}</span>
+                                      </button>
+                                    </PopoverTrigger>
+                                    <GlossaryTerm
+                                      term={act.glossaryKey}
+                                      className="no-underline inline-flex h-7 items-center border-l border-border/60 px-1 text-[9px] text-ink-muted hover:text-gold-bright"
+                                    >
+                                      ?
+                                    </GlossaryTerm>
+                                  </div>
+                                  <PopoverContent
+                                    align="end"
+                                    side="top"
+                                    className="w-60 border-gold/50 bg-obsidian text-parchment p-2.5 space-y-2 text-xs"
+                                  >
+                                    <div className="flex items-center justify-between gap-1">
+                                      <p className="font-display font-bold text-gold-bright text-xs">
+                                        🤝 Pilih Rekan yang Dibantu
+                                      </p>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setHelpFreeMode((v) => !v)
+                                        }
+                                        className="text-[10px] text-sky-300 hover:underline"
+                                      >
+                                        {helpFreeMode
+                                          ? "Mode 1 sq"
+                                          : "Semua Rekan"}
+                                      </button>
+                                    </div>
+                                    {helpCandidates.allies.length === 0 ? (
+                                      <div className="space-y-1.5">
+                                        <p className="text-[11px] text-ink-secondary">
+                                          Belum ada rekan/musuh dalam jarak 1 sq darimu.
+                                        </p>
+                                        <Button
+                                          type="button"
+                                          size="xs"
+                                          variant="outline"
+                                          onClick={() => setHelpFreeMode(true)}
+                                          className="w-full border-gold/40 text-gold-bright"
+                                        >
+                                          Tampilkan Semua Rekan Hidup
+                                        </Button>
+                                      </div>
+                                    ) : (
+                                      <div className="space-y-1">
+                                        {helpCandidates.allies.map((ally) => (
+                                          <button
+                                            key={ally.id}
+                                            type="button"
+                                            onClick={() => {
+                                              setHelpPopoverOpen(false);
+                                              handleBasicActionTap(
+                                                controlled,
+                                                "help",
+                                                ally.id,
+                                              );
+                                            }}
+                                            className="flex w-full items-center justify-between rounded border border-border bg-abyss/80 px-2 py-1.5 text-left hover:border-gold/60 hover:bg-gold/10"
+                                          >
+                                            <span className="font-semibold text-parchment truncate">
+                                              {ally.name}
+                                            </span>
+                                            <span className="font-mono text-[10px] text-emerald-soft shrink-0">
+                                              +Advantage ({ally.distanceSq} sq)
+                                            </span>
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </PopoverContent>
+                                </Popover>
+                              );
+                            }
+
+                            return (
+                              <div
+                                key={act.type}
+                                className="inline-flex shrink-0 items-center rounded border border-border/80 bg-abyss/85 overflow-hidden"
+                              >
+                                <button
+                                  type="button"
+                                  disabled={isPending}
+                                  onClick={() =>
+                                    handleBasicActionTap(controlled, act.type)
+                                  }
+                                  className={cn(
+                                    "inline-flex items-center gap-0.5 h-7 px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap",
+                                    !isDm && controlled.action_used
+                                      ? "text-ink-muted opacity-60"
+                                      : "text-parchment hover:bg-gold/15 hover:text-gold-bright",
+                                  )}
+                                >
+                                  <span>{act.emoji}</span>
+                                  <span>{act.labelId}</span>
+                                </button>
+                                <GlossaryTerm
+                                  term={act.glossaryKey}
+                                  className="no-underline inline-flex h-7 items-center border-l border-border/60 px-1 text-[9px] text-ink-muted hover:text-gold-bright"
+                                >
+                                  ?
+                                </GlossaryTerm>
+                              </div>
+                            );
+                          })}
+                      </>
+                    )
+                  ) : (
+                    <span className="px-2 py-1 text-[10.5px] text-ink-secondary whitespace-nowrap">
+                      ⏳ Tunggu giliranmu…
+                    </span>
+                  )}
+                </div>
               </div>
-            </>
+            </div>
           );
         })()}
     </div>

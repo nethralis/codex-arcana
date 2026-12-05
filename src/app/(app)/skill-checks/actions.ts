@@ -344,10 +344,57 @@ export async function resolveSkillCheckRequestAction(input: {
     authoritativeDc = secretRow?.secret_dc ?? null;
   }
 
-  const authoritativeMode =
+  let authoritativeMode: "normal" | "advantage" | "disadvantage" =
     reqRow.roll_mode === "advantage" || reqRow.roll_mode === "disadvantage"
       ? reqRow.roll_mode
       : "normal";
+
+  // Official D&D 5e Help rule: if character currently has "Dibantu (Advantage)" in active combat,
+  // grant Advantage on this skill check (cancelling Disadvantage to Normal) & consume the status!
+  if (effectiveCharId) {
+    const { data: activeEnc } = await admin
+      .from("encounters")
+      .select("id")
+      .eq("campaign_id", reqRow.campaign_id)
+      .eq("status", "active")
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (activeEnc?.id) {
+      const { data: pcComb } = await admin
+        .from("encounter_combatants")
+        .select("id, conditions")
+        .eq("encounter_id", activeEnc.id)
+        .eq("character_id", effectiveCharId)
+        .maybeSingle();
+
+      const hasHelped = (pcComb?.conditions ?? []).some(
+        (c) => c === "Dibantu (Advantage)" || c.trim().toLowerCase() === "helped",
+      );
+      if (pcComb && hasHelped) {
+        authoritativeMode =
+          authoritativeMode === "disadvantage" ? "normal" : "advantage";
+        const cleaned = (pcComb.conditions ?? []).filter(
+          (c) => c !== "Dibantu (Advantage)" && c.trim().toLowerCase() !== "helped",
+        );
+        await admin
+          .from("encounter_combatants")
+          .update({ conditions: cleaned })
+          .eq("id", pcComb.id);
+        await broadcastCampaignEventServer(
+          reqRow.campaign_id,
+          "combat",
+          "fields_updated",
+          {
+            combatantId: pcComb.id,
+            encounterId: activeEnc.id,
+            patch: { conditions: cleaned },
+          },
+        );
+      }
+    }
+  }
 
   // Deterministic CSPRNG roll on server
   const rolled = resolveSkillCheckRoll({

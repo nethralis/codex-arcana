@@ -7,6 +7,8 @@
  * - Client-side Pinch-to-Zoom clamping (1.0x – 3.0x)
  */
 
+import { chebyshevGridDistance, percentToGridCell } from "@/game/rules/grid-units";
+
 export type CombatBasicActionType = "dash" | "dodge" | "disengage" | "help";
 
 export interface BasicActionMeta {
@@ -208,6 +210,94 @@ export function resolveDeathSaveRoll(
 
 export const MIN_MAP_ZOOM = 1.0;
 export const MAX_MAP_ZOOM = 3.0;
+
+export const HELPED_CONDITION_LABEL = "Dibantu (Advantage)";
+
+export interface HelpCandidateCombatant {
+  id: string;
+  name: string;
+  kind: "pc" | "npc" | "monster";
+  hp_current: number;
+  is_hidden?: boolean;
+  token_x?: number | null;
+  token_y?: number | null;
+}
+
+export interface HelpEligibleAlly {
+  id: string;
+  name: string;
+  distanceSq: number;
+  isAdjacentToHelper: boolean;
+  hasAdjacentEnemyNearHelper: boolean;
+}
+
+/**
+ * Official D&D 5e Help Action eligibility helper:
+ * - Finds all alive allied PCs/NPCs (`hp_current > 0`, `id !== helper.id`).
+ * - In strict mode (`freeMode === false`): eligible if either an alive enemy is within 1 sq
+ *   of the helper (distracting the enemy for an ally's attack) OR the ally is within 1 sq of
+ *   the helper (aiding an ability check).
+ * - In free mode (`freeMode === true`): all alive allies are selectable regardless of distance.
+ */
+export function getHelpEligibleAllies(
+  helper: HelpCandidateCombatant,
+  combatants: readonly HelpCandidateCombatant[],
+  freeMode = false,
+): { allies: HelpEligibleAlly[]; hasAdjacentEnemy: boolean } {
+  const helperCell =
+    helper.token_x !== null &&
+    helper.token_x !== undefined &&
+    helper.token_y !== null &&
+    helper.token_y !== undefined
+      ? percentToGridCell(Number(helper.token_x), Number(helper.token_y))
+      : null;
+
+  const aliveEnemies = combatants.filter(
+    (c) => c.kind === "monster" && c.hp_current > 0 && !c.is_hidden,
+  );
+  const hasAdjacentEnemy = Boolean(
+    helperCell &&
+      aliveEnemies.some((e) => {
+        if (e.token_x == null || e.token_y == null) return false;
+        const eCell = percentToGridCell(Number(e.token_x), Number(e.token_y));
+        return chebyshevGridDistance(helperCell, eCell) <= 1;
+      }),
+  );
+
+  const aliveAllies = combatants.filter(
+    (c) =>
+      c.id !== helper.id &&
+      c.hp_current > 0 &&
+      (c.kind === "pc" || c.kind === "npc"),
+  );
+
+  const mapped: HelpEligibleAlly[] = aliveAllies.map((ally) => {
+    const distSq =
+      helperCell && ally.token_x != null && ally.token_y != null
+        ? chebyshevGridDistance(
+            helperCell,
+            percentToGridCell(Number(ally.token_x), Number(ally.token_y)),
+          )
+        : 1;
+    return {
+      id: ally.id,
+      name: ally.name,
+      distanceSq: distSq,
+      isAdjacentToHelper: distSq <= 1,
+      hasAdjacentEnemyNearHelper: hasAdjacentEnemy,
+    };
+  });
+
+  if (freeMode || hasAdjacentEnemy) {
+    return { allies: mapped, hasAdjacentEnemy };
+  }
+
+  const adjacentAllies = mapped.filter((a) => a.isAdjacentToHelper);
+  return {
+    allies: adjacentAllies,
+    hasAdjacentEnemy,
+  };
+}
 
 export function clampPinchZoom(scale: number): number {
   if (!Number.isFinite(scale)) return MIN_MAP_ZOOM;

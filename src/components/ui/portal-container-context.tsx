@@ -2,6 +2,24 @@
 
 import { create } from "zustand";
 
+/**
+ * Single source of truth for compact Landscape Fullscreen (~360px phone height)
+ * overlay styling across ALL base UI primitives (Dialog, Sheet, Popover, Select,
+ * DropdownMenu, Tooltip, and custom overlays). Automatically applied whenever
+ * `useLandscapePortalStore.container` is active, and reverts cleanly on exit!
+ */
+export const LANDSCAPE_COMPACT_DIALOG_CLASSES =
+  "!p-3 !gap-2 text-xs !w-[min(28rem,62%)] !max-w-md !max-h-[88%] overflow-y-auto overscroll-contain touch-pan-y";
+
+export const LANDSCAPE_COMPACT_POPOVER_CLASSES =
+  "!p-2.5 text-xs !w-auto !max-w-[min(22rem,55%)] !max-h-[82%] overflow-y-auto overscroll-contain touch-pan-y";
+
+export const LANDSCAPE_COMPACT_MENU_CLASSES =
+  "text-xs !max-h-[70%] overflow-y-auto overscroll-contain touch-pan-y";
+
+export const LANDSCAPE_COMPACT_TOAST_CLASSES =
+  "!py-2 !px-3 !text-xs !max-w-[min(22rem,55%)]";
+
 interface LandscapePortalState {
   /**
    * Active CSS-rotated Landscape container element (e.g. Battle Map Fullscreen on iPhone/Safari).

@@ -55,11 +55,104 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  draggable = true,
+  style,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
+  draggable?: boolean
 }) {
   const landscapeContainer = useLandscapePortalStore((s) => s.container)
+  const contentRef = React.useRef<HTMLDivElement | null>(null)
+  const [dragOffset, setDragOffset] = React.useState<{ x: number; y: number }>({
+    x: 0,
+    y: 0,
+  })
+  const [isDragging, setIsDragging] = React.useState(false)
+  const dragRef = React.useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    origX: number
+    origY: number
+    maxDx: number
+    maxDy: number
+  } | null>(null)
+
+  const canDrag = draggable && !landscapeContainer
+
+  // Reset drag offset cleanly when viewport resizes down to mobile
+  React.useEffect(() => {
+    if (!canDrag) return
+    function handleResize() {
+      if (window.innerWidth < 768) {
+        setDragOffset({ x: 0, y: 0 })
+        setIsDragging(false)
+        dragRef.current = null
+      }
+    }
+    window.addEventListener("resize", handleResize)
+    return () => window.removeEventListener("resize", handleResize)
+  }, [canDrag])
+
+  function handleDragPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (!canDrag) return
+    if (e.pointerType === "touch") return
+    if (typeof window === "undefined" || window.innerWidth < 768) return
+    if (e.button !== 0) return
+
+    e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
+
+    const rect = contentRef.current?.getBoundingClientRect()
+    const modalW = rect?.width ?? 448
+    const modalH = rect?.height ?? 420
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const maxDx = Math.max(0, Math.floor((vw - Math.min(modalW, vw - 24)) / 2) - 12)
+    const maxDy = Math.max(0, Math.floor((vh - Math.min(modalH, vh - 24)) / 2) - 12)
+
+    setIsDragging(true)
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: dragOffset.x,
+      origY: dragOffset.y,
+      maxDx,
+      maxDy,
+    }
+  }
+
+  function handleDragPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    e.stopPropagation()
+    const nextX = Math.max(
+      -drag.maxDx,
+      Math.min(drag.maxDx, drag.origX + (e.clientX - drag.startX)),
+    )
+    const nextY = Math.max(
+      -drag.maxDy,
+      Math.min(drag.maxDy, drag.origY + (e.clientY - drag.startY)),
+    )
+    setDragOffset({ x: Math.round(nextX), y: Math.round(nextY) })
+  }
+
+  function handleDragPointerEnd(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    e.stopPropagation()
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    dragRef.current = null
+    setIsDragging(false)
+  }
+
+  const effectiveTransform = canDrag
+    ? `translate(calc(-50% + ${dragOffset.x}px), calc(-50% + ${dragOffset.y}px))`
+    : "translate(-50%, -50%)"
 
   return (
     <DialogPortal
@@ -68,15 +161,34 @@ function DialogContent({
     >
       <DialogOverlay className={landscapeContainer ? "absolute inset-0" : undefined} />
       <DialogPrimitive.Content
+        ref={contentRef}
         data-slot="dialog-content"
+        style={{
+          ...style,
+          transform: effectiveTransform,
+        }}
         className={cn(
           landscapeContainer ? "absolute" : "fixed",
-          "top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] max-h-[92%] overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
+          "top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] max-h-[92%] overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
+          isDragging && "transition-none duration-0 select-none",
           landscapeContainer && LANDSCAPE_COMPACT_DIALOG_CLASSES,
           className
         )}
         {...props}
       >
+        {canDrag && (
+          <div
+            data-slot="dialog-drag-handle"
+            aria-hidden="true"
+            onPointerDown={handleDragPointerDown}
+            onPointerMove={handleDragPointerMove}
+            onPointerUp={handleDragPointerEnd}
+            onPointerCancel={handleDragPointerEnd}
+            className="hidden md:flex absolute top-0 left-10 right-10 z-20 h-5 cursor-grab active:cursor-grabbing items-center justify-center select-none touch-none group/handle"
+          >
+            <span className="h-1 w-10 rounded-full bg-gold/35 transition-colors group-hover/handle:bg-gold/65 group-active/handle:bg-gold-bright" />
+          </div>
+        )}
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close

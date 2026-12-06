@@ -1090,11 +1090,13 @@ export function DmActionHub({
             }
             className="mb-1 flex max-h-[calc(100dvh-8.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-[calc(100vw-2rem)] max-w-[352px] flex-col overflow-hidden rounded-xl border border-gold/55 bg-obsidian/95 shadow-[0_20px_60px_rgba(0,0,0,0.88)] backdrop-blur-md"
           >
-            {/* Header + Tabs (Desktop drag handle on header bar) */}
+            {/* Header + Tabs (Desktop-only drag handle with thin gold bar) */}
             <div
               onPointerDown={(e) => {
                 if ((e.target as HTMLElement).closest("button")) return;
-                if (typeof window !== "undefined" && window.innerWidth < 640) return;
+                if (e.pointerType === "touch") return;
+                if (typeof window !== "undefined" && window.innerWidth < 768) return;
+                if (e.button !== 0) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
                 hubDragRef.current = {
                   pointerId: e.pointerId,
@@ -1107,23 +1109,39 @@ export function DmActionHub({
               onPointerMove={(e) => {
                 const drag = hubDragRef.current;
                 if (!drag || drag.pointerId !== e.pointerId) return;
+                const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+                const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+                const minX = -Math.max(0, vw - 384);
+                const minY = -Math.max(0, vh - 260);
                 setHubOffset({
-                  x: Math.max(-720, Math.min(80, drag.origX + (e.clientX - drag.startX))),
-                  y: Math.max(-420, Math.min(80, drag.origY + (e.clientY - drag.startY))),
+                  x: Math.max(minX, Math.min(0, drag.origX + (e.clientX - drag.startX))),
+                  y: Math.max(minY, Math.min(48, drag.origY + (e.clientY - drag.startY))),
                 });
               }}
               onPointerUp={(e) => {
                 if (hubDragRef.current?.pointerId === e.pointerId) {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
                   hubDragRef.current = null;
                 }
               }}
               onPointerCancel={(e) => {
                 if (hubDragRef.current?.pointerId === e.pointerId) {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
                   hubDragRef.current = null;
                 }
               }}
-              className="border-b border-border bg-gradient-to-r from-[#282012] via-obsidian to-[#151a24] px-3.5 pt-2.5 pb-2 space-y-2 sm:cursor-grab sm:active:cursor-grabbing select-none"
+              className="border-b border-border bg-gradient-to-r from-[#282012] via-obsidian to-[#151a24] px-3.5 pt-2 pb-2 space-y-2 md:cursor-grab md:active:cursor-grabbing select-none"
             >
+              <div
+                aria-hidden="true"
+                className="hidden md:flex items-center justify-center pb-0.5"
+              >
+                <span className="h-1 w-10 rounded-full bg-gold/35" />
+              </div>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <Crown className="size-4 text-gold-bright shrink-0" />
@@ -1138,7 +1156,10 @@ export function DmActionHub({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setHubOpen(false)}
+                  onClick={() => {
+                    setHubOffset({ x: 0, y: 0 });
+                    setHubOpen(false);
+                  }}
                   aria-label="Tutup panel Aksi DM"
                   className="rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
                 >

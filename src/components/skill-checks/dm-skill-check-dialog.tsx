@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import {
   CheckCircle2,
   Clock,
   Dices,
-  GripHorizontal,
   Loader2,
   Lock,
   Send,
@@ -90,16 +89,6 @@ export function DmSkillCheckDialog({
   const [targetScope, setTargetScope] = useState<"all" | "selected">("all");
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
 
-  // Draggable modal offset on desktop/laptop so DM can read Panduan Cerita behind it
-  const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const dragStartRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-  } | null>(null);
-
   const partyList =
     initialPartyMembers && initialPartyMembers.length > 0
       ? initialPartyMembers
@@ -118,33 +107,6 @@ export function DmSkillCheckDialog({
       cancelled = true;
     };
   }, [open, targetMode, initialPartyMembers, campaignId]);
-
-  function handleDragHeaderDown(e: React.PointerEvent<HTMLDivElement>) {
-    if ((e.target as HTMLElement).closest("button")) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragStartRef.current = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: dragOffset.x,
-      origY: dragOffset.y,
-    };
-  }
-
-  function handleDragHeaderMove(e: React.PointerEvent<HTMLDivElement>) {
-    const drag = dragStartRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    setDragOffset({
-      x: Math.max(-420, Math.min(420, drag.origX + (e.clientX - drag.startX))),
-      y: Math.max(-260, Math.min(260, drag.origY + (e.clientY - drag.startY))),
-    });
-  }
-
-  function handleDragHeaderUp(e: React.PointerEvent<HTMLDivElement>) {
-    if (dragStartRef.current?.pointerId === e.pointerId) {
-      dragStartRef.current = null;
-    }
-  }
 
   function togglePlayerSelection(uid: string) {
     setTargetScope("selected");
@@ -239,35 +201,8 @@ export function DmSkillCheckDialog({
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) setDragOffset({ x: 0, y: 0 });
-        onOpenChange(next);
-      }}
-    >
-      <DialogContent
-        style={
-          dragOffset.x !== 0 || dragOffset.y !== 0
-            ? {
-                transform: `translate(calc(-50% + ${dragOffset.x}px), calc(-50% + ${dragOffset.y}px))`,
-              }
-            : undefined
-        }
-        className="max-h-[88dvh] overflow-y-auto overflow-x-hidden border-gold/40 bg-obsidian text-parchment sm:max-w-md"
-      >
-        <div
-          onPointerDown={handleDragHeaderDown}
-          onPointerMove={handleDragHeaderMove}
-          onPointerUp={handleDragHeaderUp}
-          onPointerCancel={handleDragHeaderUp}
-          title="Seret untuk memindahkan posisi pop-up agar tidak menutupi cerita"
-          className="hidden sm:flex -mt-2 -mx-2 mb-1 cursor-grab active:cursor-grabbing items-center justify-center gap-1.5 rounded-t border-b border-border/60 bg-abyss/70 py-1 text-[10px] text-ink-muted select-none hover:text-gold-bright"
-        >
-          <GripHorizontal className="size-3.5" />
-          <span>Seret untuk geser pop-up</span>
-        </div>
-
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[88dvh] overflow-y-auto overflow-x-hidden border-gold/40 bg-obsidian text-parchment sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="font-display text-xl text-gold-bright flex items-center gap-2">
             <ShieldCheck className="size-5" />

@@ -361,6 +361,30 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
       en: "A Ritual spell can be cast without spending a Spell Slot by adding 10 extra minutes to its casting time.",
     },
   },
+  casting_time: {
+    key: "casting_time",
+    title: { id: "Casting Time (Waktu Rapal)", en: "Casting Time" },
+    summary: {
+      id: "Jenis aksi dan durasi untuk merapal mantra — umumnya 1 Action, 1 Bonus Action, 1 Reaction, atau 1–10 Menit di luar pertarungan.",
+      en: "The action economy and time required to cast a spell — typically 1 Action, 1 Bonus Action, 1 Reaction, or 1–10 Minutes.",
+    },
+    rule: {
+      id: "1 Action = aksi utama giliran; 1 Bonus Action = aksi cepat tambahan; 1 Reaction = reaksi saat dipicu.",
+      en: "1 Action = main turn action; 1 Bonus Action = quick extra action; 1 Reaction = triggered response.",
+    },
+  },
+  ammunition: {
+    key: "ammunition",
+    title: { id: "Amunisi (Ammunition)", en: "Ammunition" },
+    summary: {
+      id: "Peluru fisik seperti Arrows (anak panah) untuk Bow atau Crossbow Bolts untuk Crossbow. Setiap tembakan menghabiskan 1 buah amunisi.",
+      en: "Physical projectiles like Arrows for Bows or Crossbow Bolts for Crossbows. Each shot consumes 1 piece of ammunition.",
+    },
+    rule: {
+      id: "Selalu bawa minimal 1 bundel Arrows (20) untuk Bow atau Crossbow Bolts (20) untuk Crossbow.",
+      en: "Always pack at least one bundle of Arrows (20) for Bows or Crossbow Bolts (20) for Crossbows.",
+    },
+  },
   subclass: {
     key: "subclass",
     title: { id: "Subkelas (Spesialisasi Lv 3)", en: "Subclass (Unlocks at Lv 3)" },

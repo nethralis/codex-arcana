@@ -147,6 +147,7 @@ export async function uploadAssetFileWithTimeout(params: {
     title?: string;
     category: AssetGalleryTabKey;
     biome: string;
+    bestEffort?: boolean;
   };
   timeoutMs?: number;
 }): Promise<UploadAssetResult> {
@@ -169,6 +170,9 @@ export async function uploadAssetFileWithTimeout(params: {
 
   if (params.registerInGallery) {
     formData.append("registerGallery", "1");
+    if (params.registerInGallery.bestEffort) {
+      formData.append("bestEffortGallery", "1");
+    }
     formData.append("category", params.registerInGallery.category);
     formData.append("biome", params.registerInGallery.biome.trim() || "Umum");
     formData.append(

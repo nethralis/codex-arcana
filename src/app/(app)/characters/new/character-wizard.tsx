@@ -54,6 +54,15 @@ import {
   getClassStarterPackItems,
   getRecommendedStarterSpellIds,
 } from "@/game/character/starter-packs";
+import { computeOfficialSpellLimits } from "@/game/character/spell-limits";
+import {
+  detectNeededAmmoForItems,
+  getActiveCombatClassFeatures,
+  getClassProfile5e2024,
+  getSubclassMechanicSummary,
+  isAmmoItem,
+  isWeaponProficientForClass,
+} from "@/game/character/class-profiles";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -95,15 +104,36 @@ import {
 import { cn } from "@/lib/utils";
 
 const STEPS = [
-  { num: 1, title: "Identity" },
-  { num: 2, title: "Species" },
-  { num: 3, title: "Class" },
-  { num: 4, title: "Background" },
-  { num: 5, title: "Abilities" },
-  { num: 6, title: "Skills" },
-  { num: 7, title: "Equipment" },
-  { num: 8, title: "Review" },
+  { num: 1, title: "Identity", labelId: "Identitas" },
+  { num: 2, title: "Species", labelId: "Ras" },
+  { num: 3, title: "Class", labelId: "Kelas" },
+  { num: 4, title: "Background", labelId: "Latar" },
+  { num: 5, title: "Abilities", labelId: "Atribut" },
+  { num: 6, title: "Skills", labelId: "Skill" },
+  { num: 7, title: "Equipment", labelId: "🎒 Perlengkapan" },
+  { num: 8, title: "Spells", labelId: "✨ Mantra" },
+  { num: 9, title: "Review", labelId: "Tinjau" },
 ] as const;
+
+type EquipmentFilterKey =
+  | "all"
+  | "weapon"
+  | "armor_shield"
+  | "ammo"
+  | "consumable"
+  | "gear";
+
+const EQUIPMENT_FILTER_CHIPS: Array<{
+  key: EquipmentFilterKey;
+  label: string;
+}> = [
+  { key: "all", label: "Semua" },
+  { key: "weapon", label: "⚔️ Senjata" },
+  { key: "armor_shield", label: "🛡️ Zirah & Perisai" },
+  { key: "ammo", label: "🏹 Amunisi" },
+  { key: "consumable", label: "🧪 Habis Pakai" },
+  { key: "gear", label: "🎒 Gear" },
+];
 
 const ALIGNMENTS = [
   "Lawful Good",
@@ -239,8 +269,12 @@ export function CharacterWizard({
   const [expertiseSkills, setExpertiseSkills] = useState<string[]>([]);
   const [extraLanguage, setExtraLanguage] = useState<string>("Elvish");
 
-  // Step 7: Starting Equipment & Spells
+  // Step 7: Starting Equipment & Step 8: Spells
   const [itemSearch, setItemSearch] = useState("");
+  const [itemCategoryFilter, setItemCategoryFilter] =
+    useState<EquipmentFilterKey>("all");
+  const [spellSearch, setSpellSearch] = useState("");
+  const [homebrewSpellUnlock, setHomebrewSpellUnlock] = useState(false);
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>(() => {
     const defaultClass =
       compendium.classes.find((c) => c.slug === "fighter") ?? compendium.classes[0];
@@ -289,7 +323,8 @@ export function CharacterWizard({
     setSubclassSlug("");
     setChosenClassSkills([]);
     setExpertiseSkills([]);
-    setSelectedSpellIds(getRecommendedStarterSpellIds(slug, compendium.spells));
+    const rawRec = getRecommendedStarterSpellIds(slug, compendium.spells);
+    setSelectedSpellIds(clampRecommendedSpellsForLimits(rawRec, slug, level));
     setAppearanceConfig((prev) => ({
       ...prev,
       frameTheme: CLASS_FRAME_MAP[slug] ?? "jrpg_gold",
@@ -405,22 +440,120 @@ export function CharacterWizard({
     rulesetId,
   );
 
-  // Spells available to the chosen class
+  // Official D&D 5e 2024 spell limits & filtered class spells
+  const castingAbilityKey = (
+    selectedClass?.spellcasting_ability ?? "int"
+  ) as Ability;
+  const officialSpellLimits = useMemo(
+    () =>
+      computeOfficialSpellLimits({
+        classSlug: selectedClass?.slug,
+        level,
+        castingAbilityMod: abilityModifier(abilities[castingAbilityKey] ?? 10),
+        spellSlots: null,
+        spellcasterProgression: selectedClass?.spellcaster_progression,
+      }),
+    [selectedClass, level, abilities, castingAbilityKey],
+  );
+
+  const selectedSpellLookup = useMemo(
+    () => new Map(compendium.spells.map((sp) => [sp.id, sp])),
+    [compendium.spells],
+  );
+
+  const selectedCantripCount = useMemo(
+    () =>
+      selectedSpellIds.filter(
+        (id) => (selectedSpellLookup.get(id)?.level ?? 1) === 0,
+      ).length,
+    [selectedSpellIds, selectedSpellLookup],
+  );
+  const selectedLeveledSpellCount = useMemo(
+    () =>
+      selectedSpellIds.filter(
+        (id) => (selectedSpellLookup.get(id)?.level ?? 0) > 0,
+      ).length,
+    [selectedSpellIds, selectedSpellLookup],
+  );
+
   const classSpells = useMemo(() => {
-    if (!selectedClass || selectedClass.spellcaster_progression === "none") {
+    if (!selectedClass || !officialSpellLimits.isSpellcaster) {
       return [];
     }
-    const maxSpellLevel =
-      selectedClass.spellcaster_progression === "full"
-        ? Math.min(5, Math.ceil(level / 2))
-        : selectedClass.spellcaster_progression === "pact"
-          ? Math.min(5, Math.ceil(level / 2))
-          : Math.min(3, Math.ceil(level / 4));
-    return compendium.spells.filter(
-      (sp) =>
-        sp.classes.includes(selectedClass.slug) && sp.level <= maxSpellLevel,
-    );
-  }, [compendium.spells, selectedClass, level]);
+    const maxLvl = homebrewSpellUnlock
+      ? 9
+      : Math.max(0, officialSpellLimits.maxSpellSlotLevel);
+    const q = spellSearch.trim().toLowerCase();
+    return compendium.spells.filter((sp) => {
+      if (
+        !homebrewSpellUnlock &&
+        !sp.classes.some(
+          (c) => c.toLowerCase() === selectedClass.slug.toLowerCase(),
+        )
+      ) {
+        return false;
+      }
+      if (!homebrewSpellUnlock && sp.level === 0 && officialSpellLimits.maxCantrips <= 0) {
+        return false;
+      }
+      if (sp.level > maxLvl) return false;
+      if (q && !sp.name.toLowerCase().includes(q) && !sp.school.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    compendium.spells,
+    selectedClass,
+    officialSpellLimits,
+    homebrewSpellUnlock,
+    spellSearch,
+  ]);
+
+  const neededAmmo = useMemo(
+    () => detectNeededAmmoForItems(selectedItems),
+    [selectedItems],
+  );
+
+  const selectedClassProfile = useMemo(
+    () => getClassProfile5e2024(selectedClass?.slug),
+    [selectedClass],
+  );
+
+  function clampRecommendedSpellsForLimits(
+    rawIds: string[],
+    targetClassSlug: string,
+    targetLevel: number,
+  ): string[] {
+    const cls = compendium.classes.find((c) => c.slug === targetClassSlug);
+    const lim = computeOfficialSpellLimits({
+      classSlug: targetClassSlug,
+      level: targetLevel,
+      castingAbilityMod: abilityModifier(
+        abilities[((cls?.spellcasting_ability ?? "int") as Ability)] ?? 10,
+      ),
+      spellSlots: null,
+      spellcasterProgression: cls?.spellcaster_progression,
+    });
+    if (!lim.isSpellcaster) return [];
+    let cantrips = 0;
+    let leveled = 0;
+    const out: string[] = [];
+    for (const id of rawIds) {
+      const sp = selectedSpellLookup.get(id);
+      if (!sp) continue;
+      if (sp.level === 0) {
+        if (cantrips < lim.maxCantrips) {
+          out.push(id);
+          cantrips += 1;
+        }
+      } else if (sp.level <= lim.maxSpellSlotLevel && leveled < lim.maxLeveledSpells) {
+        out.push(id);
+        leveled += 1;
+      }
+    }
+    return out;
+  }
 
   async function handlePortraitUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -520,9 +653,38 @@ export function CharacterWizard({
   }
 
   function toggleStartingSpell(spellId: string) {
-    setSelectedSpellIds((prev) =>
-      prev.includes(spellId) ? prev.filter((id) => id !== spellId) : [...prev, spellId],
-    );
+    setSelectedSpellIds((prev) => {
+      if (prev.includes(spellId)) {
+        return prev.filter((id) => id !== spellId);
+      }
+      if (!homebrewSpellUnlock) {
+        const sp = selectedSpellLookup.get(spellId);
+        if (sp) {
+          if (sp.level === 0) {
+            const curCantrips = prev.filter(
+              (id) => (selectedSpellLookup.get(id)?.level ?? 1) === 0,
+            ).length;
+            if (curCantrips >= officialSpellLimits.maxCantrips) {
+              toast.info(
+                `Kuota Cantrip resmi sudah penuh (${curCantrips}/${officialSpellLimits.maxCantrips}). Lepas 1 Cantrip dulu atau aktifkan Mode Homebrew DM.`,
+              );
+              return prev;
+            }
+          } else {
+            const curLeveled = prev.filter(
+              (id) => (selectedSpellLookup.get(id)?.level ?? 0) > 0,
+            ).length;
+            if (curLeveled >= officialSpellLimits.maxLeveledSpells) {
+              toast.info(
+                `Kuota Mantra Lv 1+ resmi sudah penuh (${curLeveled}/${officialSpellLimits.maxLeveledSpells}). Lepas 1 mantra dulu atau aktifkan Mode Homebrew DM.`,
+              );
+              return prev;
+            }
+          }
+        }
+      }
+      return [...prev, spellId];
+    });
   }
 
   function canAdvanceFromStep(currentStep: number): string | null {
@@ -541,7 +703,7 @@ export function CharacterWizard({
       toast.error(err);
       return;
     }
-    setStep((s) => Math.min(8, s + 1));
+    setStep((s) => Math.min(9, s + 1));
   }
 
   function handleCreateSubmit() {
@@ -598,13 +760,58 @@ export function CharacterWizard({
 
   const filteredItems = useMemo(() => {
     const q = itemSearch.trim().toLowerCase();
-    if (!q) return compendium.items;
-    return compendium.items.filter(
-      (i) =>
-        i.name.toLowerCase().includes(q) ||
-        i.category.toLowerCase().includes(q),
-    );
-  }, [compendium.items, itemSearch]);
+    const list = compendium.items.filter((i) => {
+      if (itemCategoryFilter === "weapon" && i.category !== "weapon") {
+        return false;
+      }
+      if (
+        itemCategoryFilter === "armor_shield" &&
+        i.category !== "armor" &&
+        i.category !== "shield"
+      ) {
+        return false;
+      }
+      if (itemCategoryFilter === "ammo" && !isAmmoItem(i)) {
+        return false;
+      }
+      if (itemCategoryFilter === "consumable" && i.category !== "consumable") {
+        return false;
+      }
+      if (
+        itemCategoryFilter === "gear" &&
+        (i.category === "weapon" ||
+          i.category === "armor" ||
+          i.category === "shield" ||
+          i.category === "consumable" ||
+          isAmmoItem(i))
+      ) {
+        return false;
+      }
+      if (
+        q &&
+        !i.name.toLowerCase().includes(q) &&
+        !i.category.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    // Pin highlighted required ammo to the very top when Bow/Crossbow is picked
+    if (neededAmmo.needsArrows || neededAmmo.needsBolts) {
+      return [...list].sort((a, b) => {
+        const aMatch =
+          (neededAmmo.needsArrows && a.name.toLowerCase().includes("arrow")) ||
+          (neededAmmo.needsBolts && a.name.toLowerCase().includes("bolt"));
+        const bMatch =
+          (neededAmmo.needsArrows && b.name.toLowerCase().includes("arrow")) ||
+          (neededAmmo.needsBolts && b.name.toLowerCase().includes("bolt"));
+        if (aMatch !== bMatch) return aMatch ? -1 : 1;
+        return 0;
+      });
+    }
+    return list;
+  }, [compendium.items, itemSearch, itemCategoryFilter, neededAmmo]);
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 pb-24 sm:pb-16">
@@ -671,7 +878,10 @@ export function CharacterWizard({
                     {step}
                   </span>
                   <span className="truncate text-xs font-semibold text-gold-bright">
-                    Langkah {step}/8: {t.builder.steps[step - 1] ?? STEPS[step - 1]?.title}
+                    Langkah {step}/{STEPS.length}:{" "}
+                    {locale === "en"
+                      ? (STEPS[step - 1]?.title ?? "")
+                      : (STEPS[step - 1]?.labelId ?? STEPS[step - 1]?.title ?? "")}
                   </span>
                 </span>
                 <ChevronDown className="size-4 shrink-0 text-gold" />
@@ -711,7 +921,9 @@ export function CharacterWizard({
                     >
                       {isDone ? <Check className="size-3" /> : s.num}
                     </span>
-                    <span className="truncate">{t.builder.steps[s.num - 1] ?? s.title}</span>
+                    <span className="truncate">
+                      {locale === "en" ? s.title : s.labelId}
+                    </span>
                   </DropdownMenuItem>
                 );
               })}
@@ -721,13 +933,13 @@ export function CharacterWizard({
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
           <div
             className="h-full bg-gold transition-all duration-200"
-            style={{ width: `${(step / 8) * 100}%` }}
+            style={{ width: `${(step / STEPS.length) * 100}%` }}
           />
         </div>
       </div>
 
-      {/* Desktop 8-Step Stepper Navigation */}
-      <ol className="hidden sm:grid gap-1.5 sm:grid-cols-4 lg:grid-cols-8">
+      {/* Desktop 9-Step Stepper Navigation */}
+      <ol className="hidden sm:grid gap-1.5 sm:grid-cols-3 lg:grid-cols-9">
         {STEPS.map((s) => {
           const isCurrent = step === s.num;
           const isDone = step > s.num;
@@ -763,7 +975,9 @@ export function CharacterWizard({
                 >
                   {isDone ? <Check className="size-3" /> : s.num}
                 </span>
-                <span className="truncate">{t.builder.steps[s.num - 1] ?? s.title}</span>
+                <span className="truncate">
+                  {locale === "en" ? s.title : s.labelId}
+                </span>
               </button>
             </li>
           );
@@ -1098,33 +1312,52 @@ export function CharacterWizard({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {compendium.classes.map((cls) => {
                 const active = cls.slug === classSlug;
+                const prof = getClassProfile5e2024(cls.slug);
                 return (
                   <button
                     key={cls.slug}
                     type="button"
                     onClick={() => selectClassCard(cls.slug)}
                     className={cn(
-                      "min-w-0 rounded-md border p-4 text-left transition-colors space-y-1.5",
+                      "min-w-0 rounded-md border p-3.5 text-left transition-colors space-y-1.5",
                       active
-                        ? "border-gold bg-gold/10"
+                        ? "border-gold bg-gold/10 ring-1 ring-gold/40"
                         : "border-border bg-surface/60 hover:border-bronze/60",
                     )}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <span className="font-display text-base font-semibold leading-tight text-parchment">
                         {cls.name}
                       </span>
-                      <Badge
-                        variant="outline"
-                        className="shrink-0 whitespace-nowrap border-gold/40 font-mono text-[10px] text-gold"
-                      >
-                        d{cls.hit_die}
-                      </Badge>
+                      <div className="flex items-center gap-1">
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "shrink-0 whitespace-nowrap text-[9.5px] px-1.5 py-0",
+                            prof.isSpellcaster
+                              ? "border-purple-400/50 bg-purple-500/15 text-purple-200"
+                              : "border-amber-400/50 bg-amber-500/15 text-amber-200",
+                          )}
+                        >
+                          {prof.isSpellcaster
+                            ? "✨ Pengguna Mantra"
+                            : "⚔️ Non-Mantra (Fisik)"}
+                        </Badge>
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 whitespace-nowrap border-gold/40 font-mono text-[10px] text-gold"
+                        >
+                          d{cls.hit_die}
+                        </Badge>
+                      </div>
                     </div>
+                    <p className="text-[11px] font-medium text-gold-bright/90">
+                      {prof.roleTag}
+                    </p>
                     <p className="text-xs text-ink-secondary line-clamp-2">
                       {translateClassDesc(cls.slug, cls.description, locale)}
                     </p>
-                    <p className="text-[11px] text-ink-muted uppercase break-words">
+                    <p className="text-[10.5px] text-ink-muted uppercase break-words">
                       {t.builder.primaryLabel}: {cls.primary_abilities.join("/")} ·{" "}
                       {t.builder.savesLabel}: {cls.saving_throw_proficiencies.join(", ")}
                     </p>
@@ -1135,11 +1368,26 @@ export function CharacterWizard({
 
             {selectedClass && (
               <div className="rounded-md border border-border bg-abyss/70 p-4 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-display text-base font-semibold text-gold-bright">
-                      {selectedClass.name} · {t.builder.overviewLabel}
-                    </h3>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-display text-base font-semibold text-gold-bright">
+                        {selectedClass.name} · {t.builder.overviewLabel}
+                      </h3>
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "text-[10px]",
+                          selectedClassProfile.isSpellcaster
+                            ? "border-purple-400/50 bg-purple-500/15 text-purple-200"
+                            : "border-amber-400/50 bg-amber-500/15 text-amber-200",
+                        )}
+                      >
+                        {selectedClassProfile.isSpellcaster
+                          ? "✨ Pengguna Mantra"
+                          : "⚔️ Non-Mantra (Fisik)"}
+                      </Badge>
+                    </div>
                     <p className="text-xs text-ink-muted">
                       {t.builder.weaponsLabel}:{" "}
                       {selectedClass.weapon_proficiencies
@@ -1152,43 +1400,144 @@ export function CharacterWizard({
                     </p>
                   </div>
 
+                  {/* Subclass selector: hidden/locked at Lv 1-2, active at Lv 3+ */}
                   {availableSubclasses.length > 0 && (
                     <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Label htmlFor="wiz-subclass" className="text-xs text-ink-secondary shrink-0">
-                          <GlossaryTerm term="subclass">
-                            {t.builder.subclassLabel}
+                      {level < 3 ? (
+                        <div className="rounded-md border border-border bg-obsidian/90 px-3 py-1.5 text-[11px] text-ink-muted">
+                          🔒{" "}
+                          <GlossaryTerm term="subclass" className="text-parchment font-medium">
+                            Subkelas
                           </GlossaryTerm>{" "}
-                          {level < 3 ? "(terbuka Lv 3)" : ""}:
-                        </Label>
-                        <div className="w-52">
-                          <FantasySelect
-                            id="wiz-subclass"
-                            size="sm"
-                            value={subclassSlug}
-                            onValueChange={setSubclassSlug}
-                            options={[
-                              {
-                                value: "",
-                                label:
-                                  level < 3 ? "Pilih nanti di Level 3" : t.builder.selectSubclass,
-                              },
-                              ...availableSubclasses.map((sc) => ({
-                                value: sc.slug,
-                                label: sc.name,
-                              })),
-                            ]}
-                          />
+                          otomatis terbuka saat karakter mencapai <strong className="text-gold-bright">Level 3+</strong>.
                         </div>
-                      </div>
-                      {level < 3 && (
-                        <p className="text-[11px] text-ink-muted">
-                          Catatan: Subkelas (terbuka Lv 3) adalah spesialisasi lanjutan — untuk Level 1–2 boleh dibiarkan kosong.
-                        </p>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Label
+                            htmlFor="wiz-subclass"
+                            className="text-xs text-ink-secondary shrink-0"
+                          >
+                            <GlossaryTerm term="subclass">
+                              {t.builder.subclassLabel}
+                            </GlossaryTerm>{" "}
+                            (Lv 3+):
+                          </Label>
+                          <div className="w-56">
+                            <FantasySelect
+                              id="wiz-subclass"
+                              size="sm"
+                              value={subclassSlug}
+                              onValueChange={setSubclassSlug}
+                              options={[
+                                {
+                                  value: "",
+                                  label: t.builder.selectSubclass,
+                                },
+                                ...availableSubclasses.map((sc) => ({
+                                  value: sc.slug,
+                                  label: sc.name,
+                                })),
+                              ]}
+                            />
+                          </div>
+                        </div>
                       )}
                     </div>
                   )}
                 </div>
+
+                {/* Pros (+) & Cons (-) + Martial Spotlight */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded-md border border-emerald-500/30 bg-emerald-950/20 p-3 space-y-1.5 text-xs">
+                    <p className="font-semibold text-emerald-300">
+                      ✅ Kelebihan (+) {selectedClass.name}
+                    </p>
+                    <ul className="space-y-1 text-parchment/90">
+                      {selectedClassProfile.pros.map((pro, idx) => (
+                        <li key={idx} className="flex items-start gap-1.5">
+                          <span className="text-emerald-400 font-bold shrink-0">+</span>
+                          <span>{pro}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="rounded-md border border-amber-500/30 bg-amber-950/20 p-3 space-y-1.5 text-xs">
+                    <p className="font-semibold text-amber-300">
+                      ⚠️ Kekurangan (-) &amp; Catatan
+                    </p>
+                    <ul className="space-y-1 text-parchment/90">
+                      {selectedClassProfile.cons.map((con, idx) => (
+                        <li key={idx} className="flex items-start gap-1.5">
+                          <span className="text-amber-400 font-bold shrink-0">−</span>
+                          <span>{con}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                {selectedClassProfile.martialSpotlight && (
+                  <div className="rounded-md border border-gold/40 bg-gradient-to-r from-[#231b0e] via-obsidian to-[#161a24] p-3 text-xs space-y-1">
+                    <p className="font-semibold text-gold-bright">
+                      ⚔️ Mengapa {selectedClass.name} Tetap Seru &amp; Kuat Tanpa Spell Slot?
+                    </p>
+                    <p className="text-parchment/90 leading-relaxed">
+                      {selectedClassProfile.martialSpotlight}
+                    </p>
+                  </div>
+                )}
+
+                {/* Subclass Mechanic Summary Card when Lv 3+ and a subclass is chosen */}
+                {level >= 3 && selectedSubclass && (() => {
+                  const scSummary = getSubclassMechanicSummary(
+                    selectedSubclass.slug,
+                    selectedSubclass.description,
+                  );
+                  const scDbFeatures = Array.isArray(selectedSubclass.features)
+                    ? (selectedSubclass.features as unknown as TraitItem[]).filter(
+                        (f) => (f.level ?? 3) <= level,
+                      )
+                    : [];
+                  return (
+                    <div className="rounded-md border border-purple-400/45 bg-purple-950/25 p-3.5 space-y-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-display text-sm font-semibold text-purple-200">
+                          ⭐ Subkelas Terpilih: {selectedSubclass.name} — {scSummary.headline}
+                        </p>
+                        <Badge className="bg-purple-500/20 border border-purple-400/40 text-purple-200 text-[10px]">
+                          Aktif di Lv {level}
+                        </Badge>
+                      </div>
+                      <ul className="list-disc pl-4 space-y-1 text-parchment/90">
+                        {scSummary.features.map((line, i) => (
+                          <li key={i}>{line}</li>
+                        ))}
+                      </ul>
+                      {scDbFeatures.length > 0 && (
+                        <div className="grid grid-cols-1 gap-1.5 pt-1 sm:grid-cols-2">
+                          {scDbFeatures.map((f) => (
+                            <div
+                              key={f.name}
+                              className="rounded border border-purple-400/25 bg-obsidian/80 px-2.5 py-1.5"
+                            >
+                              <p className="font-semibold text-purple-200 text-[11px]">
+                                {f.name}{" "}
+                                <span className="font-mono text-[9.5px] text-gold">
+                                  Lv {f.level ?? 3}
+                                </span>
+                              </p>
+                              {(f.description || f.summary) && (
+                                <p className="text-[10.5px] text-ink-secondary line-clamp-2">
+                                  {f.description ?? f.summary}
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {(Array.isArray(selectedClass.features)
@@ -1622,13 +1971,13 @@ export function CharacterWizard({
           </div>
         )}
 
-        {/* STEP 7: STARTING EQUIPMENT & SPELLS */}
+        {/* STEP 7: STARTING EQUIPMENT (SEPARATE FROM SPELLS) */}
         {step === 7 && (
-          <div className="space-y-6">
+          <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-display text-xl font-semibold text-parchment">
-                  {t.builder.stepPrefix} 7 · {t.builder.step7Title}
+                  {t.builder.stepPrefix} 7 · 🎒 Perlengkapan Awal
                 </h2>
                 <p className="text-xs text-ink-secondary">
                   {t.builder.step7Subtitle}{" "}
@@ -1707,21 +2056,95 @@ export function CharacterWizard({
                   ))}
                 </div>
                 <p className="text-[11px] text-ink-muted">
-                  Auto-Amunisi aktif: memilih Shortbow/Longbow otomatis menambah 20× Arrows, dan Light/Heavy Crossbow otomatis menambah 20× Crossbow Bolts. Ketuk nama item bergaris titik untuk melihat kegunaannya.
+                  Auto-<GlossaryTerm term="ammunition">Amunisi</GlossaryTerm> aktif: memilih Shortbow/Longbow otomatis menandai <strong>Arrows (20)</strong>, dan Crossbow menandai <strong>Crossbow Bolts (20)</strong>.
                 </p>
               </div>
             )}
 
-            <Input
-              value={itemSearch}
-              onChange={(e) => setItemSearch(e.target.value)}
-              placeholder={t.builder.searchEquipment}
-              className="bg-surface border-border"
-            />
+            {/* Smart Ammunition Highlight Banner when Bow / Crossbow is equipped */}
+            {(neededAmmo.needsArrows || neededAmmo.needsBolts) && (
+              <div className="rounded-md border border-amber-400/60 bg-amber-500/10 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                <p className="text-amber-100">
+                  🏹 Kamu memilih senjata jarak jauh — pastikan{" "}
+                  <GlossaryTerm term="ammunition" className="font-semibold text-gold-bright">
+                    Amunisi
+                  </GlossaryTerm>{" "}
+                  <strong className="text-gold-bright">
+                    {[
+                      neededAmmo.needsArrows ? "Arrows (20)" : null,
+                      neededAmmo.needsBolts ? "Crossbow Bolts (20)" : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" & ")}
+                  </strong>{" "}
+                  sudah masuk perlengkapanmu!
+                </p>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setItemCategoryFilter("ammo")}
+                  className="border-amber-400/60 bg-obsidian text-amber-200 hover:bg-amber-500/20"
+                >
+                  🏹 Lihat Amunisi
+                </Button>
+              </div>
+            )}
 
-            <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+            {/* Category Filter Chips + Search */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {EQUIPMENT_FILTER_CHIPS.map((chip) => {
+                  const active = itemCategoryFilter === chip.key;
+                  const highlightAmmoChip =
+                    chip.key === "ammo" &&
+                    (neededAmmo.needsArrows || neededAmmo.needsBolts);
+                  return (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      onClick={() => setItemCategoryFilter(chip.key)}
+                      className={cn(
+                        "rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                        active
+                          ? "border-gold bg-gold text-abyss font-bold"
+                          : highlightAmmoChip
+                            ? "border-amber-400/75 bg-amber-500/15 text-amber-200 animate-pulse"
+                            : "border-border bg-abyss text-ink-secondary hover:border-gold/45 hover:text-parchment",
+                      )}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <Input
+                value={itemSearch}
+                onChange={(e) => setItemSearch(e.target.value)}
+                placeholder={t.builder.searchEquipment}
+                className="bg-surface border-border"
+              />
+            </div>
+
+            <div className="grid max-h-80 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
               {filteredItems.map((item) => {
                 const picked = selectedItemIds.includes(item.id);
+                const isWeapon = item.category === "weapon";
+                const proficient = isWeapon
+                  ? isWeaponProficientForClass(
+                      { name: item.name, slug: item.slug, category: item.category },
+                      selectedClass?.weapon_proficiencies ?? [],
+                      selectedClass?.slug,
+                    )
+                  : true;
+                const lowerName = item.name.toLowerCase();
+                const isHighlightedArrows =
+                  neededAmmo.needsArrows && lowerName.includes("arrow");
+                const isHighlightedBolts =
+                  neededAmmo.needsBolts && lowerName.includes("bolt");
+                const isRequiredAmmo = isHighlightedArrows || isHighlightedBolts;
+
                 return (
                   <div
                     key={item.id}
@@ -1735,15 +2158,17 @@ export function CharacterWizard({
                       }
                     }}
                     className={cn(
-                      "flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded border px-3 py-2 text-left text-xs transition-colors",
+                      "flex min-w-0 cursor-pointer items-start justify-between gap-2 rounded border px-3 py-2 text-left text-xs transition-colors",
                       picked
                         ? "border-gold bg-gold/15 text-parchment"
-                        : "border-border bg-surface/40 text-ink-secondary hover:text-parchment",
+                        : isRequiredAmmo
+                          ? "border-amber-400/80 bg-amber-500/15 text-parchment ring-1 ring-amber-400/40"
+                          : "border-border bg-surface/40 text-ink-secondary hover:text-parchment",
                     )}
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 space-y-1">
                       <div
-                        className="truncate font-medium"
+                        className="flex flex-wrap items-center gap-1.5 font-medium"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <ItemDetailTooltip
@@ -1760,7 +2185,33 @@ export function CharacterWizard({
                         >
                           {item.name}
                         </ItemDetailTooltip>
+                        {isWeapon && (
+                          <span
+                            className={cn(
+                              "inline-flex items-center rounded px-1.5 py-0.5 text-[9.5px] font-semibold",
+                              proficient
+                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
+                                : "bg-amber-500/20 text-amber-200 border border-amber-400/45",
+                            )}
+                          >
+                            {proficient ? "✓ Mahir" : "⚠️ Tidak Mahir"}
+                          </span>
+                        )}
                       </div>
+                      {isRequiredAmmo && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 rounded bg-amber-400/20 border border-amber-400/60 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200"
+                        >
+                          <span>
+                            🏹 Wajib untuk{" "}
+                            {isHighlightedArrows ? "Bow" : "Crossbow"} kamu ·
+                          </span>
+                          <GlossaryTerm term="ammunition" className="text-gold-bright">
+                            Amunisi
+                          </GlossaryTerm>
+                        </div>
+                      )}
                       <p className="truncate text-[10px] text-ink-muted">
                         {t.builder.itemCategories[item.category] ?? item.category}
                         {item.damage_dice ? ` · ${item.damage_dice}` : ""}
@@ -1770,44 +2221,185 @@ export function CharacterWizard({
                         · {Number(item.weight)} lb
                       </p>
                     </div>
-                    {picked && <Check className="size-4 text-gold shrink-0" />}
+                    {picked && <Check className="size-4 text-gold shrink-0 mt-0.5" />}
                   </div>
                 );
               })}
             </div>
+          </div>
+        )}
 
-            {classSpells.length > 0 && (
-              <div className="space-y-3 border-t border-border pt-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-display text-base font-semibold text-gold-bright flex items-center gap-1.5">
-                      <Sparkles className="size-4" /> {t.builder.initialSpells} (
-                      {selectedSpellIds.length} {t.builder.selectedCount})
-                    </h3>
-                    <span className="text-xs text-ink-muted">
-                      Rekomendasi mantra awal untuk {selectedClass?.name ?? "Class"} sudah otomatis dipilih (bebas diubah).
-                    </span>
-                  </div>
+        {/* STEP 8: SPELLS (SEPARATED FROM EQUIPMENT — OFFICIAL D&D 5E 2024 QUOTAS) */}
+        {step === 8 && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-xl font-semibold text-parchment flex items-center gap-2">
+                  <Sparkles className="size-5 text-gold" />
+                  {t.builder.stepPrefix} 8 · ✨ Mantra ({selectedClass?.name ?? ""})
+                </h2>
+                <p className="text-xs text-ink-secondary">
+                  {officialSpellLimits.isSpellcaster
+                    ? "Aturan resmi D&D 5e 2024: hanya mantra kelas ini yang ditampilkan sesuai kuota Cantrip & Mantra Lv 1+ pada level saat ini."
+                    : `${selectedClass?.name ?? "Kelas ini"} adalah kelas tempur fisik (Non-Mantra) yang mengandalkan kekuatan senjata & fitur kelas aktif.`}
+                </p>
+              </div>
+
+              {officialSpellLimits.isSpellcaster && (
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
                     size="xs"
                     variant="outline"
-                    onClick={() =>
+                    onClick={() => {
+                      const rawRec = getRecommendedStarterSpellIds(
+                        selectedClass?.slug,
+                        compendium.spells,
+                      );
                       setSelectedSpellIds(
-                        getRecommendedStarterSpellIds(
-                          selectedClass?.slug,
-                          compendium.spells,
+                        clampRecommendedSpellsForLimits(
+                          rawRec,
+                          selectedClass?.slug ?? "",
+                          level,
                         ),
-                      )
-                    }
+                      );
+                    }}
                     className="border-gold/35 bg-surface text-xs text-gold-bright"
                   >
-                    <RotateCcw className="size-3" /> Reset Mantra Rekomendasi
+                    <RotateCcw className="size-3" /> Reset Rekomendasi
                   </Button>
+                  <button
+                    type="button"
+                    onClick={() => setHomebrewSpellUnlock((v) => !v)}
+                    className={cn(
+                      "rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                      homebrewSpellUnlock
+                        ? "border-purple-400 bg-purple-500/20 text-purple-100"
+                        : "border-border bg-abyss text-ink-muted hover:text-parchment",
+                    )}
+                  >
+                    {homebrewSpellUnlock
+                      ? "🔓 Mode Homebrew DM Aktif"
+                      : "🔒 Aturan Resmi 5e 2024"}
+                  </button>
                 </div>
-                <div className="grid max-h-80 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+              )}
+            </div>
+
+            {!officialSpellLimits.isSpellcaster ? (
+              <div className="rounded-lg border border-gold/40 bg-gradient-to-br from-[#231b0e] via-obsidian to-[#141a24] p-5 space-y-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge className="bg-amber-500/20 border border-amber-400/50 text-amber-200 text-xs">
+                    ⚔️ Non-Mantra (Kelas Fisik)
+                  </Badge>
+                  <span className="text-xs font-semibold text-gold-bright">
+                    {selectedClassProfile.roleTag}
+                  </span>
+                </div>
+                <p className="text-sm text-parchment leading-relaxed">
+                  {selectedClassProfile.martialSpotlight ??
+                    "Kelas ini tidak memerlukan Spell Slot untuk tetap kuat dan berpengaruh besar di medan tempur."}
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded-md border border-emerald-500/30 bg-abyss/80 p-3 space-y-1.5 text-xs">
+                    <p className="font-semibold text-emerald-300">
+                      ✅ Keunggulan Utama Tanpa Sihir
+                    </p>
+                    <ul className="space-y-1 text-parchment/90">
+                      {selectedClassProfile.pros.map((p, idx) => (
+                        <li key={idx}>• {p}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="rounded-md border border-gold/30 bg-abyss/80 p-3 space-y-1.5 text-xs">
+                    <p className="font-semibold text-gold-bright">
+                      ⭐ Fitur Tempur Khas {selectedClass?.name} (Lv {level})
+                    </p>
+                    {(() => {
+                      const unlocked = getActiveCombatClassFeatures(
+                        selectedClass?.slug,
+                        level,
+                      );
+                      if (unlocked.length === 0) {
+                        return (
+                          <p className="text-ink-secondary">
+                            Fitur aktif khusus (seperti Cunning Action / Flurry of Blows) akan otomatis terbuka mulai <strong>Level 2</strong> dan muncul di Battle Map!
+                          </p>
+                        );
+                      }
+                      return (
+                        <ul className="space-y-1 text-parchment/90">
+                          {unlocked.map((feat) => (
+                            <li key={feat.id}>
+                              <strong>
+                                {feat.icon} {feat.name}
+                              </strong>{" "}
+                              — {feat.shortEffect}
+                            </li>
+                          ))}
+                        </ul>
+                      );
+                    })()}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {/* Official 5e 2024 Quota Meter */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gold/35 bg-abyss/80 px-3.5 py-2.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {officialSpellLimits.maxCantrips > 0 && (
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold",
+                          selectedCantripCount >= officialSpellLimits.maxCantrips
+                            ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                            : "border-gold/40 bg-obsidian text-gold-bright",
+                        )}
+                      >
+                        <GlossaryTerm term="cantrip" className="no-underline">
+                          Cantrip
+                        </GlossaryTerm>{" "}
+                        {selectedCantripCount}/{officialSpellLimits.maxCantrips}
+                      </span>
+                    )}
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold",
+                        selectedLeveledSpellCount >=
+                          officialSpellLimits.maxLeveledSpells
+                          ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                          : "border-gold/40 bg-obsidian text-gold-bright",
+                      )}
+                    >
+                      <GlossaryTerm term="spell_slot" className="no-underline">
+                        Mantra Lv 1+
+                      </GlossaryTerm>{" "}
+                      {selectedLeveledSpellCount}/
+                      {officialSpellLimits.maxLeveledSpells}
+                    </span>
+                    <span className="text-[11px] text-ink-muted">
+                      Maks Slot: Lv {officialSpellLimits.maxSpellSlotLevel}
+                    </span>
+                  </div>
+                  <Input
+                    value={spellSearch}
+                    onChange={(e) => setSpellSearch(e.target.value)}
+                    placeholder="Cari mantra…"
+                    className="h-7 w-48 bg-obsidian border-border text-xs"
+                  />
+                </div>
+
+                <div className="grid max-h-[26rem] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
                   {classSpells.map((sp) => {
                     const picked = selectedSpellIds.includes(sp.id);
+                    const quotaFullForThisSpell =
+                      !picked &&
+                      !homebrewSpellUnlock &&
+                      (sp.level === 0
+                        ? selectedCantripCount >= officialSpellLimits.maxCantrips
+                        : selectedLeveledSpellCount >=
+                          officialSpellLimits.maxLeveledSpells);
                     const rangeSpec = getSpellRangeSquares(sp.range_text);
                     const rangeSqLabel =
                       rangeSpec.maxSq === 0
@@ -1829,6 +2421,7 @@ export function CharacterWizard({
                         key={sp.id}
                         role="button"
                         tabIndex={0}
+                        aria-disabled={quotaFullForThisSpell}
                         onClick={() => toggleStartingSpell(sp.id)}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {
@@ -1837,10 +2430,12 @@ export function CharacterWizard({
                           }
                         }}
                         className={cn(
-                          "flex min-w-0 flex-col justify-between gap-1.5 rounded-md border px-3 py-2 text-left text-xs cursor-pointer transition-colors",
+                          "flex min-w-0 flex-col justify-between gap-1.5 rounded-md border px-3 py-2 text-left text-xs transition-colors",
                           picked
-                            ? "border-gold bg-gold/15 text-parchment shadow-sm"
-                            : "border-border bg-surface/40 text-ink-secondary hover:border-gold/45 hover:text-parchment",
+                            ? "border-gold bg-gold/15 text-parchment shadow-sm cursor-pointer"
+                            : quotaFullForThisSpell
+                              ? "border-border/50 bg-surface/20 text-ink-muted opacity-60 cursor-not-allowed"
+                              : "border-border bg-surface/40 text-ink-secondary hover:border-gold/45 hover:text-parchment cursor-pointer",
                         )}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -1887,7 +2482,17 @@ export function CharacterWizard({
                               </span>
                             </div>
                           </div>
-                          {picked && <Check className="size-4 text-gold shrink-0 mt-0.5" />}
+                          {picked ? (
+                            <Check className="size-4 text-gold shrink-0 mt-0.5" />
+                          ) : quotaFullForThisSpell ? (
+                            <span className="shrink-0 rounded bg-obsidian px-1.5 py-0.5 text-[9px] text-ink-muted">
+                              Penuh
+                            </span>
+                          ) : (
+                            <span className="shrink-0 rounded border border-gold/40 bg-abyss px-1.5 py-0.5 text-[9.5px] font-semibold text-gold-bright">
+                              + Pelajari
+                            </span>
+                          )}
                         </div>
                         <p className="line-clamp-1 text-[10.5px] text-ink-secondary">
                           {summary.effectLabel}
@@ -1901,13 +2506,13 @@ export function CharacterWizard({
           </div>
         )}
 
-        {/* STEP 8: REVIEW & VALIDATE */}
-        {step === 8 && (
+        {/* STEP 9: REVIEW & VALIDATE */}
+        {step === 9 && (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-display text-xl font-semibold text-parchment">
-                  {t.builder.stepPrefix} 8 · {t.builder.step8Title}
+                  {t.builder.stepPrefix} 9 · {t.builder.step8Title}
                 </h2>
                 <p className="text-xs text-ink-secondary">
                   {t.builder.step8Subtitle}
@@ -2017,7 +2622,7 @@ export function CharacterWizard({
             <ArrowLeft className="size-4" /> {t.builder.previous}
           </Button>
 
-          {step < 8 ? (
+          {step < 9 ? (
             <Button
               type="button"
               onClick={goNext}

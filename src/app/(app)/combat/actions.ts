@@ -4,7 +4,15 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { roll } from "@/game/dice";
 import { abilityModifier, proficiencyBonus } from "@/game/rules/core";
-import { spellAttackBonus, spellSaveDc } from "@/game/character/calculations";
+import {
+  spellAttackBonus,
+  spellSaveDc,
+  type SpellSlotsMap,
+} from "@/game/character/calculations";
+import {
+  getActiveCombatClassFeatures,
+  type ClassCombatFeatureId,
+} from "@/game/character/class-profiles";
 import {
   advanceCombatTurn,
   applyCombatantHpDelta,
@@ -3304,6 +3312,319 @@ export async function performCombatBasicAction(input: {
       actionUsed: true,
       helpedAllyId: helpedAlly?.id ?? null,
       helpedAllyConditions,
+    },
+  };
+}
+
+/**
+ * Activates a class-specific tactical combat feature (Second Wind, Action Surge,
+ * Rage, Cunning Action Dash/Disengage, Flurry of Blows, Divine Smite, Lay on Hands,
+ * Bardic Inspiration, Arcane Recovery, Wild Shape, etc.) directly from the Battle Map ⭐ tray.
+ */
+export async function activateClassCombatFeatureAction(input: {
+  encounterId: string;
+  combatantId: string;
+  featureId: ClassCombatFeatureId;
+}): Promise<
+  CombatActionResult<{
+    featureName: string;
+    summary: string;
+    patch: Partial<EncounterCombatantRow>;
+  }>
+> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Harus login terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const [encRes, combRes] = await Promise.all([
+    admin
+      .from("encounters")
+      .select("id, campaign_id, status")
+      .eq("id", input.encounterId)
+      .maybeSingle(),
+    admin
+      .from("encounter_combatants")
+      .select("*")
+      .eq("id", input.combatantId)
+      .eq("encounter_id", input.encounterId)
+      .maybeSingle(),
+  ]);
+
+  if (!encRes.data || !combRes.data) {
+    return { ok: false, error: "Peserta pertarungan tidak ditemukan." };
+  }
+
+  const comb = combRes.data;
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", encRes.data.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership) {
+    return { ok: false, error: "Bukan anggota campaign ini." };
+  }
+  const isDm = membership.role === "dm";
+
+  if (!comb.character_id) {
+    return { ok: false, error: "Fitur kelas hanya berlaku untuk karakter pemain." };
+  }
+
+  const { data: charRow } = await admin
+    .from("characters")
+    .select("id, owner_id, name, class_slug, level, hit_points_current, hit_points_max, hit_points_temp, spell_slots")
+    .eq("id", comb.character_id)
+    .maybeSingle();
+
+  if (!charRow) {
+    return { ok: false, error: "Data karakter tidak ditemukan." };
+  }
+
+  if (!isDm && charRow.owner_id !== user.id) {
+    return { ok: false, error: "Kamu hanya bisa memakai fitur kelas karaktermu sendiri." };
+  }
+
+  const unlocked = getActiveCombatClassFeatures(charRow.class_slug, charRow.level);
+  const spec = unlocked.find((f) => f.id === input.featureId);
+  if (!spec) {
+    return {
+      ok: false,
+      error: "Fitur kelas ini belum terbuka di level karaktermu saat ini.",
+    };
+  }
+
+  if (!isDm && spec.economy === "action" && comb.action_used) {
+    return { ok: false, error: "Action utama giliran ini sudah terpakai." };
+  }
+  if (!isDm && spec.economy === "bonus_action" && comb.bonus_action_used) {
+    return { ok: false, error: "Bonus Action giliran ini sudah terpakai." };
+  }
+
+  const lvl = Math.max(1, charRow.level || 1);
+  let nextConditions = [...(comb.conditions ?? [])];
+  let nextHpCurrent = comb.hp_current;
+  let nextHpTemp = comb.hp_temp;
+  let nextActionUsed = comb.action_used;
+  let nextBonusUsed = comb.bonus_action_used;
+  let summary = `${comb.name} mengaktifkan ${spec.icon} ${spec.name}!`;
+  let floatingText: string | null = null;
+  let floatingKind: "heal" | "buff" = "buff";
+
+  if (spec.economy === "action") nextActionUsed = true;
+  if (spec.economy === "bonus_action") nextBonusUsed = true;
+
+  const addCond = (tag: string) => {
+    if (!nextConditions.includes(tag)) nextConditions = [...nextConditions, tag];
+  };
+
+  switch (spec.id) {
+    case "fighter_second_wind": {
+      const roll = Math.floor(Math.random() * 10) + 1;
+      const healAmt = roll + lvl;
+      nextHpCurrent = Math.min(comb.hp_max, comb.hp_current + healAmt);
+      summary = `${comb.name} memakai 💚 Second Wind (1d10[${roll}]+${lvl}) dan memulihkan +${healAmt} HP!`;
+      floatingText = `+${healAmt} HP`;
+      floatingKind = "heal";
+      break;
+    }
+    case "fighter_action_surge": {
+      nextActionUsed = false;
+      addCond("Action Surge");
+      summary = `${comb.name} mengaktifkan ⚡ Action Surge — mendapatkan +1 Action penuh di giliran ini!`;
+      floatingText = "+1 Action!";
+      break;
+    }
+    case "barbarian_rage": {
+      const rageDmg = lvl >= 16 ? 4 : lvl >= 9 ? 3 : 2;
+      addCond(`Rage (+${rageDmg} DMG)`);
+      summary = `${comb.name} memasuki 🔥 Rage (+${rageDmg} damage melee & Resistensi damage fisik)!`;
+      floatingText = "🔥 RAGE!";
+      break;
+    }
+    case "barbarian_reckless_attack": {
+      addCond("Reckless (Adv)");
+      summary = `${comb.name} memakai 🪓 Reckless Attack — Advantage serangan melee giliran ini!`;
+      floatingText = "ADV Melee!";
+      break;
+    }
+    case "rogue_cunning_dash": {
+      addCond("Dashing");
+      summary = `${comb.name} memakai 💨 Cunning Action: Dash (gerak 2× sq via Bonus Action)!`;
+      floatingText = "2× Speed!";
+      break;
+    }
+    case "rogue_cunning_disengage": {
+      addCond("Disengaged");
+      summary = `${comb.name} memakai 🌀 Cunning Action: Disengage (mundur aman tanpa Opportunity Attack)!`;
+      floatingText = "Aman OA!";
+      break;
+    }
+    case "rogue_sneak_attack": {
+      const sneakDice = Math.ceil(lvl / 2);
+      addCond(`Sneak Attack (+${sneakDice}d6)`);
+      summary = `${comb.name} menyiapkan 🗡️ Sneak Attack (+${sneakDice}d6 damage ekstra)!`;
+      floatingText = `+${sneakDice}d6 Sneak`;
+      break;
+    }
+    case "monk_flurry_of_blows": {
+      addCond("Flurry of Blows");
+      summary = `${comb.name} melancarkan 👊 Flurry of Blows (2× Unarmed Strike cepat via Bonus Action)!`;
+      floatingText = "2× Unarmed!";
+      break;
+    }
+    case "monk_patient_defense": {
+      addCond("Dodging");
+      addCond("Disengaged");
+      summary = `${comb.name} memakai 🛡️ Patient Defense (Disengage + Dodge via Bonus Action)!`;
+      floatingText = "Dodge+Safe";
+      break;
+    }
+    case "paladin_lay_on_hands": {
+      const pool = Math.max(5, lvl * 5);
+      const healAmt = Math.min(pool, Math.max(1, comb.hp_max - comb.hp_current));
+      nextHpCurrent = Math.min(comb.hp_max, comb.hp_current + healAmt);
+      summary = `${comb.name} memakai ✨ Lay on Hands dan memulihkan +${healAmt} HP!`;
+      floatingText = `+${healAmt} HP`;
+      floatingKind = "heal";
+      break;
+    }
+    case "paladin_divine_smite": {
+      addCond("Divine Smite (+2d8)");
+      summary = `${comb.name} menyalakan ⚡ Divine Smite (+2d8 Radiant pada serangan melee)!`;
+      floatingText = "+2d8 Radiant";
+      break;
+    }
+    case "bard_inspiration": {
+      const die = lvl >= 15 ? "1d12" : lvl >= 10 ? "1d10" : lvl >= 5 ? "1d8" : "1d6";
+      addCond(`Inspiring (${die})`);
+      summary = `${comb.name} memainkan 🎵 Bardic Inspiration (${die}) untuk menyemangati party!`;
+      floatingText = `🎵 +${die}`;
+      break;
+    }
+    case "wizard_arcane_recovery":
+    case "warlock_magical_cunning": {
+      const slots = (charRow.spell_slots ?? {}) as unknown as SpellSlotsMap;
+      const nextSlots: SpellSlotsMap = { ...slots };
+      let restoredLvl: string | null = null;
+      for (const k of Object.keys(nextSlots).sort((a, b) => Number(a) - Number(b))) {
+        const pool = nextSlots[k];
+        if (pool && pool.used > 0) {
+          nextSlots[k] = { ...pool, used: Math.max(0, pool.used - 1) };
+          restoredLvl = k;
+          break;
+        }
+      }
+      if (restoredLvl) {
+        await admin
+          .from("characters")
+          .update({ spell_slots: nextSlots as unknown as NonNullable<Json> })
+          .eq("id", charRow.id);
+        summary = `${comb.name} memakai ${spec.icon} ${spec.name} dan memulihkan +1 Spell Slot Lv ${restoredLvl}!`;
+        floatingText = `+1 Slot Lv${restoredLvl}`;
+      } else {
+        summary = `${comb.name} memakai ${spec.icon} ${spec.name} (semua Spell Slot sudah penuh).`;
+        floatingText = "Slot Penuh";
+      }
+      break;
+    }
+    case "cleric_channel_divinity": {
+      const roll = Math.floor(Math.random() * 8) + 1;
+      const healAmt = roll + lvl;
+      nextHpCurrent = Math.min(comb.hp_max, comb.hp_current + healAmt);
+      summary = `${comb.name} menyalurkan ☀️ Channel Divinity: Divine Spark (+${healAmt} HP)!`;
+      floatingText = `+${healAmt} HP`;
+      floatingKind = "heal";
+      break;
+    }
+    case "druid_wild_shape": {
+      const gainTemp = Math.max(4, lvl * 3);
+      nextHpTemp = Math.max(comb.hp_temp, gainTemp);
+      addCond("Wild Shape");
+      summary = `${comb.name} berubah wujud dengan 🐻 Wild Shape (+${gainTemp} Temp HP)!`;
+      floatingText = `+${gainTemp} Temp HP`;
+      break;
+    }
+    case "sorcerer_innate_sorcery": {
+      addCond("Innate Sorcery (+1 DC)");
+      summary = `${comb.name} membangkitkan 🌟 Innate Sorcery (+1 Spell Save DC & Advantage Spell Attack)!`;
+      floatingText = "+1 DC / Adv";
+      break;
+    }
+    case "ranger_hunters_mark": {
+      addCond("Hunter's Mark (+1d6)");
+      summary = `${comb.name} mengunci target dengan 🏹 Hunter's Mark (+1d6 damage ekstra)!`;
+      floatingText = "+1d6 Mark";
+      break;
+    }
+  }
+
+  const combatantPatch: Partial<EncounterCombatantRow> = {
+    action_used: nextActionUsed,
+    bonus_action_used: nextBonusUsed,
+    conditions: nextConditions,
+    hp_current: nextHpCurrent,
+    hp_temp: nextHpTemp,
+  };
+
+  const { error: updErr } = await admin
+    .from("encounter_combatants")
+    .update(combatantPatch)
+    .eq("id", comb.id);
+
+  if (updErr) return { ok: false, error: updErr.message };
+
+  if (nextHpCurrent !== comb.hp_current || nextHpTemp !== comb.hp_temp) {
+    await admin
+      .from("characters")
+      .update({
+        hit_points_current: Math.min(charRow.hit_points_max, nextHpCurrent),
+        hit_points_temp: nextHpTemp,
+      })
+      .eq("id", charRow.id);
+  }
+
+  await admin.from("activity_log").insert({
+    campaign_id: encRes.data.campaign_id,
+    actor_id: user.id,
+    verb: `combat.class_feature.${spec.id}`,
+    entity_type: "encounter_combatant",
+    entity_id: comb.id,
+    summary: summary.slice(0, 300),
+    visibility: "party",
+  });
+
+  await broadcastCampaignEventServer(
+    encRes.data.campaign_id,
+    "combat",
+    "fields_updated",
+    {
+      combatantId: comb.id,
+      encounterId: encRes.data.id,
+      patch: combatantPatch,
+      toastSummary: summary,
+      ...(floatingText
+        ? {
+            floatingFx: {
+              id: `cfx-${Date.now()}`,
+              combatantId: comb.id,
+              text: floatingText,
+              kind: floatingKind,
+            },
+          }
+        : {}),
+    },
+  );
+
+  return {
+    ok: true,
+    data: {
+      featureName: spec.name,
+      summary,
+      patch: combatantPatch,
     },
   };
 }

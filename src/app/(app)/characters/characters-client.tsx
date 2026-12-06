@@ -5,6 +5,7 @@ import { BookOpen, Plus, Printer, ScrollText, Shield } from "lucide-react";
 import type { CharacterRow } from "@/types/database";
 import type { SpellSlotsMap } from "@/game/character/calculations";
 import { formatModifier, proficiencyBonus } from "@/game/rules/core";
+import { getNewlyUnlockedSkillsAtLevel } from "@/game/character/class-profiles";
 import { getRuleset } from "@/game/rulesets";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { useI18n } from "@/lib/i18n/use-i18n";
@@ -109,6 +110,10 @@ export function CharactersClient({
                 ? Math.round((slots.remaining / slots.max) * 100)
                 : 100;
             const hdRemaining = Math.max(0, char.level - char.hit_dice_used);
+            const newlyUnlockedSkills = getNewlyUnlockedSkillsAtLevel(
+              char.class_slug,
+              char.level,
+            );
 
             return (
               <article
@@ -127,6 +132,17 @@ export function CharactersClient({
                       size="card"
                       className="rounded-none border-0 group-hover:scale-[1.03] transition-transform duration-300"
                     />
+
+                    {newlyUnlockedSkills.length > 0 && (
+                      <div className="absolute top-2 left-2 z-10">
+                        <Badge
+                          title={`Skill baru Lv ${char.level}: ${newlyUnlockedSkills.join(", ")}`}
+                          className="border border-gold-bright/80 bg-gradient-to-r from-[#2c210b]/95 to-[#1c1507]/95 text-[9.5px] font-bold text-gold-bright shadow-[0_0_12px_rgba(245,197,66,0.45)] backdrop-blur-xs"
+                        >
+                          ✨ Skill Baru Terbuka!
+                        </Badge>
+                      </div>
+                    )}
 
                     <div className="absolute top-2 right-2 flex items-center gap-1">
                       <Badge className="bg-black/75 border border-gold/40 font-mono text-[10px] text-gold-bright backdrop-blur-xs">

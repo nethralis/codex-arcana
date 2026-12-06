@@ -62,6 +62,8 @@ import { SpellActionBadge } from "@/components/spells/spell-action-badge";
 import { codexConfirm } from "@/stores/confirm-dialog-store";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { FantasySelect } from "@/components/ui/fantasy-select";
+import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -118,6 +120,15 @@ const SPELL_SCHOOLS: SpellSchool[] = [
   "Necromancy",
   "Transmutation",
 ];
+
+const CASTING_TIME_OPTIONS = [
+  "1 Action",
+  "1 Bonus Action",
+  "1 Reaction",
+  "1 Minute",
+  "10 Minutes",
+  "1 Hour",
+] as const;
 
 const FALLBACK_SPECIES = [
   { slug: "human", name: "Human" },
@@ -1210,18 +1221,21 @@ export function DevStudioClient({
                   className="pl-8 bg-abyss border-border text-xs"
                 />
               </div>
-              <select
-                value={itemCatFilter}
-                onChange={(e) => setItemCatFilter(e.target.value)}
-                className="h-9 rounded-md border border-border bg-abyss px-2.5 text-xs text-parchment"
-              >
-                <option value="all">Semua Kategori</option>
-                {ITEM_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
+              <div className="w-44 shrink-0">
+                <FantasySelect
+                  size="sm"
+                  aria-label="Filter kategori item"
+                  value={itemCatFilter}
+                  onValueChange={setItemCatFilter}
+                  options={[
+                    { value: "all", label: "Semua Kategori" },
+                    ...ITEM_CATEGORIES.map((cat) => ({
+                      value: cat,
+                      label: cat.charAt(0).toUpperCase() + cat.slice(1),
+                    })),
+                  ]}
+                />
+              </div>
             </div>
             <Button
               type="button"
@@ -1579,13 +1593,43 @@ export function DevStudioClient({
                         {sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`}
                       </Badge>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <SpellActionBadge
                         castingTime={sp.casting_time}
                         spellName={sp.name}
                       />
+                      <GlossaryTerm
+                        term={
+                          sp.casting_time.toLowerCase().includes("bonus")
+                            ? "bonus_action"
+                            : sp.casting_time.toLowerCase().includes("reaction")
+                              ? "reaction"
+                              : sp.casting_time.toLowerCase().includes("action")
+                                ? "action"
+                                : "casting_time"
+                        }
+                        className="text-[10px] text-ink-secondary"
+                      >
+                        {sp.casting_time}
+                      </GlossaryTerm>
+                      {sp.concentration && (
+                        <GlossaryTerm
+                          term="concentration"
+                          className="text-[10px] font-medium text-amber-300"
+                        >
+                          Concentration
+                        </GlossaryTerm>
+                      )}
+                      {sp.ritual && (
+                        <GlossaryTerm
+                          term="ritual"
+                          className="text-[10px] font-medium text-sky-300"
+                        >
+                          Ritual
+                        </GlossaryTerm>
+                      )}
                       <span className="font-mono text-[10px] text-ink-muted">
-                        {sp.range_text} · {sp.school}
+                        · {sp.range_text} · {sp.school}
                       </span>
                     </div>
                     <p className="text-[11px] text-ink-secondary line-clamp-2">
@@ -1634,31 +1678,30 @@ export function DevStudioClient({
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <label className="text-[11px] text-ink-muted">Ras (Species)</label>
-                <select
+                <FantasySelect
+                  size="sm"
                   value={pSpecies}
-                  onChange={(e) => setPSpecies(e.target.value)}
-                  className="h-9 w-full rounded-md border border-border bg-abyss px-2 text-xs text-parchment"
-                >
-                  {speciesOptions.map((sp) => (
-                    <option key={sp.slug} value={sp.slug}>
-                      {sp.name}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={setPSpecies}
+                  options={speciesOptions.map((sp) => ({
+                    value: sp.slug,
+                    label: sp.name,
+                  }))}
+                />
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] text-ink-muted">Gender</label>
-                <select
+                <FantasySelect
+                  size="sm"
                   value={pGender}
-                  onChange={(e) =>
-                    setPGender(e.target.value as "masculine" | "feminine" | "androgynous")
+                  onValueChange={(v) =>
+                    setPGender(v as "masculine" | "feminine" | "androgynous")
                   }
-                  className="h-9 w-full rounded-md border border-border bg-abyss px-2 text-xs text-parchment"
-                >
-                  <option value="masculine">Pria / Masculine</option>
-                  <option value="feminine">Wanita / Feminine</option>
-                  <option value="androgynous">Netral / Androgynous</option>
-                </select>
+                  options={[
+                    { value: "masculine", label: "Pria / Masculine" },
+                    { value: "feminine", label: "Wanita / Feminine" },
+                    { value: "androgynous", label: "Netral / Androgynous" },
+                  ]}
+                />
               </div>
             </div>
             <div className="grid grid-cols-3 gap-2">
@@ -1756,31 +1799,27 @@ export function DevStudioClient({
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] text-ink-muted">Kategori</label>
-                <select
+                <FantasySelect
+                  size="sm"
                   value={iCategory}
-                  onChange={(e) => setICategory(e.target.value as ItemCategory)}
-                  className="h-9 w-full rounded-md border border-border bg-abyss px-2 text-xs text-parchment"
-                >
-                  {ITEM_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={(v) => setICategory(v as ItemCategory)}
+                  options={ITEM_CATEGORIES.map((c) => ({
+                    value: c,
+                    label: c.charAt(0).toUpperCase() + c.slice(1),
+                  }))}
+                />
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] text-ink-muted">Kelangkaan</label>
-                <select
+                <FantasySelect
+                  size="sm"
                   value={iRarity}
-                  onChange={(e) => setIRarity(e.target.value as ItemRarity)}
-                  className="h-9 w-full rounded-md border border-border bg-abyss px-2 text-xs text-parchment"
-                >
-                  {ITEM_RARITIES.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={(v) => setIRarity(v as ItemRarity)}
+                  options={ITEM_RARITIES.map((r) => ({
+                    value: r,
+                    label: r.replace(/_/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase()),
+                  }))}
+                />
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] text-ink-muted">Harga (GP)</label>
@@ -1939,17 +1978,17 @@ export function DevStudioClient({
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <label className="text-[11px] text-ink-muted">Kategori</label>
-                <select
+                <FantasySelect
+                  size="sm"
                   value={aCategory}
-                  onChange={(e) => setACategory(e.target.value)}
-                  className="h-9 w-full rounded-md border border-border bg-abyss px-2 text-xs text-parchment"
-                >
-                  {ASSET_CATEGORIES.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={(v) =>
+                    setACategory(v as GlobalAssetRow["category"])
+                  }
+                  options={ASSET_CATEGORIES.map((c) => ({
+                    value: c.value,
+                    label: c.label,
+                  }))}
+                />
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] text-ink-muted">Bioma / Grup</label>
@@ -2213,26 +2252,42 @@ export function DevStudioClient({
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] text-ink-muted">School</label>
-                <select
+                <FantasySelect
+                  size="sm"
                   value={sSchool}
-                  onChange={(e) => setSSchool(e.target.value as SpellSchool)}
-                  className="h-9 w-full rounded-md border border-border bg-abyss px-2 text-xs text-parchment"
-                >
-                  {SPELL_SCHOOLS.map((sc) => (
-                    <option key={sc} value={sc}>
-                      {sc}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={(v) => setSSchool(v as SpellSchool)}
+                  options={SPELL_SCHOOLS.map((sc) => ({
+                    value: sc,
+                    label: sc,
+                  }))}
+                />
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] text-ink-muted">Casting Time</label>
-                <Input
+                <label className="text-[11px] text-ink-muted">
+                  <GlossaryTerm term="casting_time">Casting Time</GlossaryTerm>
+                </label>
+                <FantasySelect
+                  size="sm"
                   value={sCastTime}
-                  onChange={(e) => setSCastTime(e.target.value)}
-                  placeholder="1 Action / 1 Bonus Action / 1 Reaction"
-                  className="bg-abyss border-border text-xs"
+                  onValueChange={setSCastTime}
+                  options={[
+                    ...CASTING_TIME_OPTIONS.map((ct) => ({
+                      value: ct,
+                      label: ct,
+                    })),
+                    ...(CASTING_TIME_OPTIONS.includes(
+                      sCastTime as (typeof CASTING_TIME_OPTIONS)[number],
+                    ) || !sCastTime.trim()
+                      ? []
+                      : [{ value: sCastTime, label: sCastTime }]),
+                  ]}
                 />
+                <p className="text-[10px] text-ink-muted">
+                  Ekonomi aksi:{" "}
+                  <GlossaryTerm term="action">Action</GlossaryTerm> ·{" "}
+                  <GlossaryTerm term="bonus_action">Bonus Action</GlossaryTerm> ·{" "}
+                  <GlossaryTerm term="reaction">Reaction</GlossaryTerm>
+                </p>
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] text-ink-muted">Jarak (Range)</label>
@@ -2267,7 +2322,7 @@ export function DevStudioClient({
                   checked={sConc}
                   onChange={(e) => setSConc(e.target.checked)}
                 />
-                Concentration
+                <GlossaryTerm term="concentration">Concentration</GlossaryTerm>
               </label>
               <label className="inline-flex items-center gap-1.5">
                 <input
@@ -2275,7 +2330,7 @@ export function DevStudioClient({
                   checked={sRitual}
                   onChange={(e) => setSRitual(e.target.checked)}
                 />
-                Ritual
+                <GlossaryTerm term="ritual">Ritual</GlossaryTerm>
               </label>
             </div>
             <div className="space-y-1">
@@ -2486,22 +2541,18 @@ export function DevStudioClient({
           <div className="space-y-3.5">
             <div className="space-y-1">
               <label className="text-[11px] text-ink-muted">Kategori Aset</label>
-              <select
+              <FantasySelect
+                size="sm"
                 value={bulkAssetCategory}
                 disabled={bulkAssetProgress !== null}
-                onChange={(e) =>
-                  setBulkAssetCategory(
-                    e.target.value as GlobalAssetRow["category"],
-                  )
+                onValueChange={(v) =>
+                  setBulkAssetCategory(v as GlobalAssetRow["category"])
                 }
-                className="h-9 w-full rounded-md border border-border bg-abyss px-2.5 text-xs text-parchment"
-              >
-                {ASSET_CATEGORIES.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
+                options={ASSET_CATEGORIES.map((c) => ({
+                  value: c.value,
+                  label: c.label,
+                }))}
+              />
             </div>
 
             <div className="space-y-1.5">

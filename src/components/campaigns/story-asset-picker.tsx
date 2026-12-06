@@ -31,6 +31,7 @@ import {
 } from "@/lib/media/image-upload";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { FantasySelect } from "@/components/ui/fantasy-select";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
@@ -240,17 +241,31 @@ export function StoryAssetPicker({
 
     setUploading(true);
     try {
+      const targetGalleryCategory = resolveDefaultGalleryTabForKind(kind);
       const result = await uploadAssetFileWithTimeout({
         file,
         folder: kind,
         isWide: isWideUpload,
         scope: "campaign",
+        registerInGallery: {
+          title: formatAssetTitleFromFilename(file.name),
+          category: targetGalleryCategory,
+          biome: "Umum",
+          bestEffort: true,
+        },
         timeoutMs: 25_000,
       });
 
       if (mountedRef.current) {
         onChange(result.url);
-        toast.success("Gambar berhasil diunggah!");
+        if (result.asset) {
+          setDevAssets((prev) => [result.asset!, ...prev]);
+        }
+        toast.success(
+          result.asset
+            ? "Gambar berhasil diunggah & otomatis tersimpan di Galeri Aset!"
+            : "Gambar berhasil diunggah!",
+        );
       }
     } catch (err) {
       toast.error(
@@ -461,20 +476,18 @@ export function StoryAssetPicker({
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <div className="space-y-1">
                     <label className="text-[10px] text-ink-muted">Kategori</label>
-                    <select
+                    <FantasySelect
+                      size="sm"
                       value={bulkCategory}
                       disabled={bulkProgress !== null}
-                      onChange={(e) =>
-                        setBulkCategory(e.target.value as AssetGalleryTabKey)
+                      onValueChange={(v) =>
+                        setBulkCategory(v as AssetGalleryTabKey)
                       }
-                      className="h-8 w-full rounded-md border border-border bg-obsidian px-2 text-[11px] text-parchment"
-                    >
-                      {PICKER_TABS.map((t) => (
-                        <option key={t.key} value={t.key}>
-                          {t.label}
-                        </option>
-                      ))}
-                    </select>
+                      options={PICKER_TABS.map((t) => ({
+                        value: t.key,
+                        label: t.label,
+                      }))}
+                    />
                   </div>
 
                   <div className="space-y-1">

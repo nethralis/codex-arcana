@@ -48,6 +48,7 @@ import type { CombatWorkspaceData } from "@/lib/data/combat-data";
 import type { CombatantKindEnum, EncounterCombatantRow } from "@/types/database";
 import type { RollMode } from "@/game/dice";
 import {
+  activateClassCombatFeatureAction,
   addAdHocCombatantAction,
   addMonsterToEncounterAction,
   addPartyToEncounterAction,
@@ -131,6 +132,7 @@ import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { resolveCombatantVisual } from "@/components/monsters/monster-sprites";
 import { BattleMapPanel } from "@/components/combat/battle-map-panel";
+import type { ClassCombatFeatureId } from "@/game/character/class-profiles";
 import { CombatRewardsDialog } from "@/components/combat/combat-rewards-dialog";
 import {
   DmTokenPlayerTabs,
@@ -2556,6 +2558,44 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     });
   }
 
+  function handleActivateClassFeature(
+    comb: EncounterCombatantRow,
+    featureId: ClassCombatFeatureId,
+  ) {
+    if (!activeEncounter) return;
+    recordTurnUndoPoint(`Fitur Kelas (${comb.name})`);
+    startTransition(async () => {
+      const res = await activateClassCombatFeatureAction({
+        encounterId: activeEncounter.id,
+        combatantId: comb.id,
+        featureId,
+      });
+      if (!res.ok || !res.data) {
+        const errMsg = res.error ?? "Gagal mengaktifkan fitur kelas.";
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore.getState().showInStageToast(errMsg, "error");
+        } else {
+          toast.error(errMsg);
+        }
+        return;
+      }
+      setLiveCombatantPatches((prev) => ({
+        ...prev,
+        [comb.id]: {
+          ...prev[comb.id],
+          ...res.data!.patch,
+        },
+      }));
+      if (useLandscapePortalStore.getState().isFullscreen) {
+        useLandscapePortalStore
+          .getState()
+          .showInStageToast(res.data.summary, "success");
+      } else {
+        toast.success(res.data.summary);
+      }
+    });
+  }
+
   function handleRollConcentrationCheck(combatantId: string, dc: number) {
     if (!activeEncounter) return;
     startTransition(async () => {
@@ -3977,6 +4017,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 onToggleVisibility={handleToggleEncounterVisibility}
                 onRequestPartyInitiative={handleRequestPartyInitiative}
                 onBasicAction={handleBasicAction}
+                onActivateClassFeature={handleActivateClassFeature}
                 onRollDeathSave={handleRollDeathSave}
                 pendingConcentrationChecks={pendingConcentrationChecks}
                 onRollConcentrationCheck={handleRollConcentrationCheck}

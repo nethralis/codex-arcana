@@ -68,6 +68,8 @@ export async function POST(request: Request) {
       .replace(/[^a-z0-9_-]/gi, "")
       .toLowerCase() || "general";
     const registerGallery = String(formData.get("registerGallery") ?? "") === "1";
+    const bestEffortGallery =
+      String(formData.get("bestEffortGallery") ?? "") === "1";
 
     if (!(file instanceof File) || file.size === 0) {
       return NextResponse.json(
@@ -101,7 +103,8 @@ export async function POST(request: Request) {
 
     const admin = createAdminSupabaseClient();
 
-    // If registering into Galeri Aset (bulk upload), ensure caller is a Dev or Campaign DM
+    // If registering into Galeri Aset (bulk or DM single upload), ensure caller is a Dev or Campaign DM
+    let canWriteGallery = userIsDev;
     if (registerGallery && !userIsDev) {
       const [ownedCampaignsRes, dmMemberRes] = await Promise.all([
         admin
@@ -119,7 +122,8 @@ export async function POST(request: Request) {
       const isDm =
         (ownedCampaignsRes.data?.length ?? 0) > 0 ||
         (dmMemberRes.data?.length ?? 0) > 0;
-      if (!isDm) {
+      canWriteGallery = isDm;
+      if (!isDm && !bestEffortGallery) {
         return NextResponse.json(
           { ok: false, error: "Hanya DM atau Dev yang dapat menambahkan aset ke Galeri Aset." },
           { status: 403 },
@@ -201,7 +205,7 @@ export async function POST(request: Request) {
     }
 
     let createdAsset: GlobalAssetRow | undefined;
-    if (registerGallery) {
+    if (registerGallery && canWriteGallery) {
       const rawCategory = String(formData.get("category") ?? "scene") as GlobalAssetRow["category"];
       const category: GlobalAssetRow["category"] = VALID_GALLERY_CATEGORIES.has(
         rawCategory,
@@ -227,7 +231,7 @@ export async function POST(request: Request) {
         .select("*")
         .single();
 
-      if (assetErr) {
+      if (assetErr && !bestEffortGallery) {
         return NextResponse.json(
           {
             ok: false,
@@ -237,7 +241,9 @@ export async function POST(request: Request) {
         );
       }
 
-      createdAsset = assetRow;
+      if (assetRow) {
+        createdAsset = assetRow;
+      }
     }
 
     return NextResponse.json(

@@ -86,6 +86,9 @@ import {
 import { ActionTooltip } from "@/components/ui/help-tooltip";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
+import {
+  getNewlyUnlockedSkillsAtLevel,
+} from "@/game/character/class-profiles";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { FactionReputationBadges } from "@/components/world/faction-reputation-badges";
 import type { CampaignFactionReputationSummary } from "@/game/world/faction-reputation";
@@ -906,14 +909,31 @@ export function CharacterSheetClient({
       <section className="panel-parchment-edge rounded-md p-5 sm:p-6 space-y-5">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-4">
-            <CharacterAvatar
-              config={character.appearance_config}
-              portraitUrl={character.portrait_path}
-              speciesSlug={character.species_slug}
-              classSlug={character.class_slug}
-              name={character.name}
-              size="md"
-            />
+            <div className="relative shrink-0">
+              <CharacterAvatar
+                config={character.appearance_config}
+                portraitUrl={character.portrait_path}
+                speciesSlug={character.species_slug}
+                classSlug={character.class_slug}
+                name={character.name}
+                size="md"
+              />
+              {(() => {
+                const newlyUnlocked = getNewlyUnlockedSkillsAtLevel(
+                  character.class_slug,
+                  character.level,
+                );
+                if (newlyUnlocked.length === 0) return null;
+                return (
+                  <span
+                    title={`Terbuka di Lv ${character.level}: ${newlyUnlocked.join(", ")}`}
+                    className="absolute -bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-gold-bright/85 bg-[#231a09]/95 px-2 py-0.5 text-[9.5px] font-bold text-gold-bright shadow-md"
+                  >
+                    ✨ Skill Baru Terbuka!
+                  </span>
+                );
+              })()}
+            </div>
 
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">

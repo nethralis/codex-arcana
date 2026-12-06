@@ -166,9 +166,9 @@ function PopoverContent({
           data-slot="popover-content"
           onClick={(e) => e.stopPropagation()}
           className={cn(
-            "relative z-10 rounded-lg border border-gold/45 bg-popover p-3 text-xs text-popover-foreground shadow-2xl outline-hidden overflow-y-auto overscroll-contain touch-pan-y",
+            "relative z-10 rounded-lg border border-gold/45 bg-popover p-2.5 text-xs text-popover-foreground shadow-2xl outline-hidden overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
             className,
-            "!w-[min(21rem,78%)] !max-w-[82%] !max-h-[84%]",
+            "!w-[min(20rem,76%)] !max-w-[80%] !max-h-[82%]",
           )}
         >
           {children}

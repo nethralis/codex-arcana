@@ -11,6 +11,182 @@
 
 export type CombatSpellCategory = "attack" | "heal" | "save" | "utility";
 
+export type SpellActionEconomy = "action" | "bonus_action" | "reaction" | "other";
+
+const KNOWN_BONUS_ACTION_SPELL_PATTERN =
+  /\b(hunter'?s[\s_-]?mark|healing[\s_-]?word|mass[\s_-]?healing[\s_-]?word|misty[\s_-]?step|hex|spiritual[\s_-]?weapon|shield[\s_-]?of[\s_-]?faith|expeditious[\s_-]?retreat|sanctuary|shillelagh|magic[\s_-]?stone|compelled[\s_-]?duel|divine[\s_-]?favor|searing[\s_-]?smite|thunderous[\s_-]?smite|wrathful[\s_-]?smite|ensnaring[\s_-]?strike|hail[\s_-]?of[\s_-]?thorns|zephyr[\s_-]?strike|flame[\s_-]?blade|magic[\s_-]?weapon|shadow[\s_-]?blade|holy[\s_-]?weapon|far[\s_-]?step)\b/i;
+
+const KNOWN_REACTION_SPELL_PATTERN =
+  /^(shield|absorb[\s_-]?elements|counterspell|hellish[\s_-]?rebuke|feather[\s_-]?fall|silvery[\s_-]?barbs)$/i;
+
+const BONUS_ACTION_FEATURE_OR_ITEM_PATTERN =
+  /\b(potion\s+of\s+.*healing|ramuan\s+penyembuh|second\s+wind|cunning\s+action|rage|bardic\s+inspiration|step\s+of\s+the\s+wind|patient\s+defense|flurry\s+of\s+blows|quickened\s+spell|wild\s+shape)\b/i;
+
+/** Automatically classifies a spell's D&D 5e Action Economy (`action` | `bonus_action` | `reaction` | `other`). */
+export function getSpellActionEconomy(
+  castingTime: string | null | undefined,
+  spellName?: string | null,
+): SpellActionEconomy {
+  const ct = (castingTime ?? "").trim().toLowerCase();
+  if (/bonus/i.test(ct)) return "bonus_action";
+  if (/reaction|reaksi/i.test(ct)) return "reaction";
+  if (spellName) {
+    if (KNOWN_BONUS_ACTION_SPELL_PATTERN.test(spellName)) return "bonus_action";
+    if (KNOWN_REACTION_SPELL_PATTERN.test(spellName.trim())) return "reaction";
+  }
+  if (!ct || /action|aksi/i.test(ct)) return "action";
+  return "other";
+}
+
+/** Detects 5e 2024 Bonus Action consumables (Potion of Healing) and class features. */
+export function isBonusActionItemOrFeature(name: string): boolean {
+  return BONUS_ACTION_FEATURE_OR_ITEM_PATTERN.test(name.trim());
+}
+
+/** Evaluates whether a spell can be cast right now given Action/Bonus/Reaction economy and spell slots. */
+export function evaluateSpellCastEligibility(opts: {
+  castingTime: string;
+  spellName: string;
+  spellLevel: number;
+  actionUsed: boolean;
+  bonusActionUsed: boolean;
+  reactionUsed?: boolean;
+  spellSlots?: Record<string, { max: number; used: number }>;
+  isDm?: boolean;
+}): {
+  allowed: boolean;
+  economy: SpellActionEconomy;
+  reason?: string;
+} {
+  const economy = getSpellActionEconomy(opts.castingTime, opts.spellName);
+  if (opts.isDm) {
+    return { allowed: true, economy };
+  }
+  if (opts.spellLevel > 0 && opts.spellSlots) {
+    const pool = opts.spellSlots[String(opts.spellLevel)];
+    if (pool && pool.used >= pool.max) {
+      return {
+        allowed: false,
+        economy,
+        reason: `Slot Lv ${opts.spellLevel} habis`,
+      };
+    }
+  }
+  if (economy === "action" && opts.actionUsed) {
+    return {
+      allowed: false,
+      economy,
+      reason: "Action sudah terpakai",
+    };
+  }
+  if (economy === "bonus_action" && opts.bonusActionUsed) {
+    return {
+      allowed: false,
+      economy,
+      reason: "Bonus Action sudah terpakai",
+    };
+  }
+  if (economy === "reaction" && opts.reactionUsed) {
+    return {
+      allowed: false,
+      economy,
+      reason: "Reaction sudah terpakai",
+    };
+  }
+  return { allowed: true, economy };
+}
+
+/** Returns true if the character has at least one castable spell left for their remaining turn economy. */
+export function hasAnyEligibleSpellForTurn(opts: {
+  spells: ReadonlyArray<{
+    name: string;
+    level: number;
+    castingTime: string;
+  }>;
+  actionUsed: boolean;
+  bonusActionUsed: boolean;
+  reactionUsed?: boolean;
+  spellSlots?: Record<string, { max: number; used: number }>;
+  isDm?: boolean;
+}): boolean {
+  if (opts.spells.length === 0) return false;
+  if (opts.isDm) return true;
+  return opts.spells.some(
+    (sp) =>
+      evaluateSpellCastEligibility({
+        castingTime: sp.castingTime,
+        spellName: sp.name,
+        spellLevel: sp.level,
+        actionUsed: opts.actionUsed,
+        bonusActionUsed: opts.bonusActionUsed,
+        reactionUsed: opts.reactionUsed,
+        spellSlots: opts.spellSlots,
+        isDm: false,
+      }).allowed,
+  );
+}
+
+/** Formats a concise 1-line spell summary (Casting Time, Range, Dice/Effect) for the Battle Map Spell Bar. */
+export function formatSpellQuickSummary(
+  spell: {
+    name: string;
+    slug?: string | null;
+    level: number;
+    castingTime: string;
+    rangeText: string;
+    description?: string | null;
+  },
+  opts?: { casterLevel?: number; rangeSqLabel?: string },
+): {
+  economy: SpellActionEconomy;
+  castingLabel: string;
+  rangeLabel: string;
+  effectLabel: string;
+} {
+  const economy = getSpellActionEconomy(spell.castingTime, spell.name);
+  const castingLabel =
+    economy === "bonus_action"
+      ? "Bonus Action"
+      : economy === "reaction"
+        ? "Reaction"
+        : economy === "action"
+          ? "1 Action"
+          : spell.castingTime || "1 Action";
+  const profile = classifyCombatSpell({
+    name: spell.name,
+    slug: spell.slug,
+    level: spell.level,
+    rangeText: spell.rangeText,
+    description: spell.description,
+    casterLevel: opts?.casterLevel,
+  });
+
+  let effectLabel = "Utilitas / Buff";
+  if (profile.category === "attack") {
+    effectLabel = profile.diceFormula
+      ? `${profile.diceFormula}${profile.damageType ? ` ${profile.damageType}` : ""}`
+      : "Spell Attack";
+  } else if (profile.category === "heal") {
+    effectLabel = profile.diceFormula
+      ? `Heal ${profile.diceFormula}${profile.addsSpellMod ? "+Mod" : ""}`
+      : "Pulihkan HP";
+  } else if (profile.category === "save") {
+    const ab = (profile.saveAbility ?? "DEX").toUpperCase();
+    effectLabel = profile.diceFormula
+      ? `${ab} Save · ${profile.diceFormula}`
+      : `${ab} Save${profile.appliesCondition ? ` · ${profile.appliesCondition}` : ""}`;
+  } else if (profile.appliesCondition) {
+    effectLabel = profile.appliesCondition;
+  }
+
+  return {
+    economy,
+    castingLabel,
+    rangeLabel: opts?.rangeSqLabel ?? spell.rangeText ?? "Self",
+    effectLabel,
+  };
+}
+
 export interface SpellCombatProfile {
   category: CombatSpellCategory;
   /** Base dice notation (already scaled by cantrip caster level if level === 0). */

@@ -9,13 +9,13 @@ import { create } from "zustand";
  * `useLandscapePortalStore.container` is active, and reverts cleanly on exit!
  */
 export const LANDSCAPE_COMPACT_DIALOG_CLASSES =
-  "!p-3 !gap-2 text-xs !w-[min(28rem,62%)] !max-w-md !max-h-[88%] overflow-y-auto overscroll-contain touch-pan-y";
+  "!p-3 !gap-2 text-xs !w-[min(26rem,62%)] !max-w-md !max-h-[88%] overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [scrollbar-gutter:stable]";
 
 export const LANDSCAPE_COMPACT_POPOVER_CLASSES =
-  "!p-2.5 text-xs !w-auto !max-w-[min(22rem,55%)] !max-h-[82%] overflow-y-auto overscroll-contain touch-pan-y";
+  "!p-2 text-xs !w-auto !max-w-[min(20rem,54%)] !max-h-[80%] overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [scrollbar-gutter:stable]";
 
 export const LANDSCAPE_COMPACT_MENU_CLASSES =
-  "text-xs !max-h-[70%] overflow-y-auto overscroll-contain touch-pan-y";
+  "text-xs !max-h-[68%] overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [scrollbar-gutter:stable]";
 
 export const LANDSCAPE_COMPACT_TOAST_CLASSES =
   "!w-full !max-w-[275px] !h-auto !min-h-0 !py-2 !pl-3 !pr-11 !text-xs !leading-snug !overflow-hidden pointer-events-auto";

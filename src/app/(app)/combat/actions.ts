@@ -20,7 +20,9 @@ import {
 } from "@/game/combat/engine";
 import {
   classifyCombatSpell,
+  getSpellActionEconomy,
   type CombatSpellCategory,
+  type SpellActionEconomy,
 } from "@/game/combat/spell-mechanics";
 import {
   chebyshevGridDistance,
@@ -3528,6 +3530,7 @@ export async function toggleEncounterVisibilityAction(input: {
 
 export interface CastCombatSpellResultData {
   category: CombatSpellCategory;
+  economy: SpellActionEconomy;
   spellName: string;
   spellLevel: number;
   casterName: string;
@@ -3618,8 +3621,9 @@ export async function castCombatSpellAction(input: {
   }
 
   const sp = spellRes.data;
-  const isReaction = /reaction|reaksi/i.test(sp.casting_time);
-  const isBonus = /bonus/i.test(sp.casting_time);
+  const spellEconomy = getSpellActionEconomy(sp.casting_time, sp.name);
+  const isReaction = spellEconomy === "reaction";
+  const isBonus = spellEconomy === "bonus_action";
 
   if (!isDm) {
     const incap = getIncapacitatingCondition(caster.conditions);
@@ -3639,6 +3643,25 @@ export async function castCombatSpellAction(input: {
           error: "Tunggu giliran aktifmu untuk merapal mantra ini (kecuali Reaction).",
         };
       }
+      if (spellEconomy === "action" && caster.action_used) {
+        return {
+          ok: false,
+          error:
+            "Action giliran ini sudah terpakai — hanya mantra Bonus Action yang bisa dirapal!",
+        };
+      }
+      if (spellEconomy === "bonus_action" && caster.bonus_action_used) {
+        return {
+          ok: false,
+          error: "Bonus Action giliran ini sudah terpakai!",
+        };
+      }
+    }
+    if (isReaction && caster.reaction_used) {
+      return {
+        ok: false,
+        error: "Reaction ronde ini sudah terpakai!",
+      };
     }
   }
 
@@ -3907,6 +3930,7 @@ export async function castCombatSpellAction(input: {
       ok: true,
       data: {
         category: "attack",
+        economy: spellEconomy,
         spellName: sp.name,
         spellLevel: sp.level,
         casterName: caster.name,
@@ -4005,6 +4029,7 @@ export async function castCombatSpellAction(input: {
       ok: true,
       data: {
         category: "heal",
+        economy: spellEconomy,
         spellName: sp.name,
         spellLevel: sp.level,
         casterName: caster.name,
@@ -4093,6 +4118,7 @@ export async function castCombatSpellAction(input: {
       ok: true,
       data: {
         category: "save",
+        economy: spellEconomy,
         spellName: sp.name,
         spellLevel: sp.level,
         casterName: caster.name,
@@ -4157,6 +4183,7 @@ export async function castCombatSpellAction(input: {
     ok: true,
     data: {
       category: "utility",
+      economy: spellEconomy,
       spellName: sp.name,
       spellLevel: sp.level,
       casterName: caster.name,

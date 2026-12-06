@@ -52,10 +52,19 @@ import {
   classifyTargetDistance,
   computeReachableCells,
   feetToSquares,
+  getSpellRangeSquares,
+  getWeaponRangeSquares,
   percentToGridCell,
   snapPercentToGridCenter,
   type TacticalRangeSpec,
 } from "@/game/rules/grid-units";
+import {
+  classifyCombatSpell,
+  evaluateSpellCastEligibility,
+  formatSpellQuickSummary,
+  hasAnyEligibleSpellForTurn,
+} from "@/game/combat/spell-mechanics";
+import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
 import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
@@ -100,6 +109,19 @@ interface BattleMapPanelProps {
     caster: EncounterCombatantRow,
     preselectedTargetId?: string,
   ) => void;
+  /** Direct Battle Map tap-to-attack callback (no blocking modal!) */
+  onDirectAttackTarget?: (opts: {
+    attacker: EncounterCombatantRow;
+    target: EncounterCombatantRow;
+    inventoryItemId: string | null;
+    weaponName: string;
+  }) => void;
+  /** Direct Battle Map tap-to-cast-spell callback (no blocking modal!) */
+  onDirectCastSpell?: (opts: {
+    caster: EncounterCombatantRow;
+    spellId: string;
+    targetId: string | null;
+  }) => void;
   onStartCombat?: () => void;
   onToggleVisibility?: (visible: boolean) => void;
   onRequestPartyInitiative?: () => void;
@@ -258,6 +280,8 @@ export function BattleMapPanel({
   onDeleteCombatant,
   onQuickAttack,
   onQuickSpell,
+  onDirectAttackTarget,
+  onDirectCastSpell,
   onStartCombat,
   onToggleVisibility,
   onBasicAction,
@@ -292,6 +316,20 @@ export function BattleMapPanel({
   const [localPositions, setLocalPositions] = useState<
     Record<string, { x: number; y: number }>
   >({});
+
+  // Toggle Targeting Mode (⚔️ Serang / ✨ Mantra) — direct map targeting without blocking modal!
+  const [targetingMode, setTargetingMode] = useState<{
+    kind: "attack" | "spell";
+    actorId: string;
+    weaponId: string;
+    spellId: string;
+    recommendation: {
+      message: string;
+      switchKind: "attack" | "spell";
+      switchId: string;
+      switchLabel: string;
+    } | null;
+  } | null>(null);
 
   // Global anti scroll-bleed while Battle Map is Fullscreen
   useBodyScrollLock(expanded);
@@ -354,10 +392,43 @@ export function BattleMapPanel({
     lastY: number;
   } | null>(null);
 
-  // Unlock orientation cleanly on unmount if left locked
+  // Sync native fullscreen exit (e.g., Android system Back / swipe-down exit)
+  useEffect(() => {
+    function onFsChange() {
+      const fsEl =
+        document.fullscreenElement ??
+        (document as Document & { webkitFullscreenElement?: Element | null })
+          .webkitFullscreenElement ??
+        null;
+      if (!fsEl && expanded && !cssRotated) {
+        setExpanded(false);
+        setIsLandscape(false);
+        setZoom(1);
+        try {
+          const orient = window.screen?.orientation as
+            | (ScreenOrientation & { unlock?: () => void })
+            | undefined;
+          orient?.unlock?.();
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    document.addEventListener("fullscreenchange", onFsChange);
+    document.addEventListener("webkitfullscreenchange", onFsChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      document.removeEventListener("webkitfullscreenchange", onFsChange);
+    };
+  }, [expanded, cssRotated]);
+
+  // Unlock orientation & exit fullscreen cleanly on unmount
   useEffect(() => {
     return () => {
       try {
+        if (document.fullscreenElement) {
+          void document.exitFullscreen?.().catch(() => undefined);
+        }
         const orient = window.screen?.orientation as
           | (ScreenOrientation & { unlock?: () => void })
           | undefined;
@@ -370,11 +441,29 @@ export function BattleMapPanel({
 
   async function handleEnterFullscreen() {
     setExpanded(true);
-    // Auto-Landscape 16:9 on mobile portrait screens (with CSS 90deg fallback for iPhone/Safari)
-    if (
-      typeof window !== "undefined" &&
-      (window.innerWidth < 768 || window.innerHeight > window.innerWidth)
-    ) {
+
+    if (typeof window === "undefined") return;
+    const isMobileScreen =
+      window.innerWidth < 768 ||
+      window.innerHeight > window.innerWidth ||
+      window.matchMedia?.("(pointer: coarse)").matches;
+
+    // 1. Call native requestFullscreen() FIRST inside the user click gesture (required by Android Chrome/PWA!)
+    const fsTarget = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (typeof fsTarget.requestFullscreen === "function") {
+        await fsTarget.requestFullscreen();
+      } else if (typeof fsTarget.webkitRequestFullscreen === "function") {
+        await fsTarget.webkitRequestFullscreen();
+      }
+    } catch {
+      // iOS Safari or blocked fullscreen — safely continue to CSS fallback below
+    }
+
+    // 2. THEN lock native landscape orientation (works natively on Android Chrome/PWA once fullscreen!)
+    if (isMobileScreen) {
       const orient = window.screen?.orientation as
         | (ScreenOrientation & {
             lock?: (o: string) => Promise<void>;
@@ -391,6 +480,7 @@ export function BattleMapPanel({
         lockedNative = false;
       }
       setIsLandscape(true);
+      // Only fall back to CSS 90deg rotation if native orientation lock failed (e.g. iOS Safari)
       setCssRotated(!lockedNative);
     }
   }
@@ -400,6 +490,7 @@ export function BattleMapPanel({
     setIsLandscape(false);
     setCssRotated(false);
     setZoom(1);
+    setTargetingMode(null);
     try {
       const orient = window.screen?.orientation as
         | (ScreenOrientation & {
@@ -407,10 +498,15 @@ export function BattleMapPanel({
             unlock?: () => void;
           })
         | undefined;
-      if (orient?.lock) {
-        await orient.lock("portrait").catch(() => undefined);
-      }
       orient?.unlock?.();
+      const doc = document as Document & {
+        webkitExitFullscreen?: () => Promise<void> | void;
+      };
+      if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
+        await document.exitFullscreen().catch(() => undefined);
+      } else if (typeof doc.webkitExitFullscreen === "function") {
+        await doc.webkitExitFullscreen();
+      }
     } catch {
       // Safe fallback on iOS Safari / desktop
     }
@@ -483,12 +579,15 @@ export function BattleMapPanel({
   ]);
   const activeTurnId = activeTurnCombatant?.id ?? null;
 
-  // Reset per-turn token Undo/Redo stack automatically whenever turn or round changes
+  // Reset per-turn token Undo/Redo stack & Targeting Mode automatically whenever turn or round changes
   const currentTurnHistoryKey = `${encounter.id}:${encounter.round_number}:${activeTurnId ?? "prep"}`;
   if (moveHistoryKey !== currentTurnHistoryKey) {
     setMoveHistoryKey(currentTurnHistoryKey);
     if (moveHistory.past.length > 0 || moveHistory.future.length > 0) {
       setMoveHistory({ past: [], future: [] });
+    }
+    if (targetingMode !== null) {
+      setTargetingMode(null);
     }
   }
 
@@ -617,20 +716,152 @@ export function BattleMapPanel({
     };
   }, [encounter.status, movementHighlightCombatant, visibleCombatants]);
 
-  // Compute Attack / Spell range cells on 16x9 grid (red translucent highlight, 0% server load)
+  // Compute active Toggle Targeting Mode metadata (range spec, eligible targets, in-range emerald tokens!)
+  const targetingMeta = useMemo(() => {
+    if (!targetingMode) return null;
+    const actor = visibleCombatants.find((c) => c.id === targetingMode.actorId);
+    if (!actor || actor.hp_current <= 0) return null;
+    const pc = actor.character_id ? partyCharMap.get(actor.character_id) ?? null : null;
+    const actorPos = computeDefaultTokenPos(actor, visibleCombatants);
+    const actorCell = percentToGridCell(actorPos.x, actorPos.y);
+
+    if (targetingMode.kind === "attack") {
+      const chosenWeapon =
+        pc?.weapons.find((w) => w.id === targetingMode.weaponId) ?? null;
+      const weaponName =
+        chosenWeapon?.name ??
+        pc?.unarmedAttack.weaponName ??
+        "Serangan Melee";
+      const rangeSpec = getWeaponRangeSquares(weaponName, chosenWeapon?.ranged);
+
+      const validTargetIds = new Set<string>();
+      const inRangeTargetIds = new Set<string>();
+      for (const c of visibleCombatants) {
+        if (c.id === actor.id || c.hp_current <= 0) continue;
+        const isValidEnemy = isDm ? true : c.kind === "monster";
+        if (!isValidEnemy) continue;
+        validTargetIds.add(c.id);
+        const cPos = computeDefaultTokenPos(c, visibleCombatants);
+        const distSq = chebyshevGridDistance(
+          actorCell,
+          percentToGridCell(cPos.x, cPos.y),
+        );
+        if (distSq <= rangeSpec.maxSq) {
+          inRangeTargetIds.add(c.id);
+        }
+      }
+
+      return {
+        kind: "attack" as const,
+        actor,
+        pc,
+        actorCell,
+        label: weaponName,
+        rangeSpec,
+        validTargetIds,
+        inRangeTargetIds,
+        spell: null,
+        spellProfile: null,
+        spellSummary: null,
+      };
+    }
+
+    // Spell targeting mode
+    const spell =
+      pc?.spells.find((s) => s.spellId === targetingMode.spellId) ??
+      pc?.spells[0] ??
+      null;
+    if (!spell || !pc) return null;
+
+    const spellProfile = classifyCombatSpell({
+      name: spell.name,
+      slug: spell.slug,
+      level: spell.level,
+      rangeText: spell.rangeText,
+      description: spell.description,
+      casterLevel: pc.level,
+    });
+    const rangeSpec = getSpellRangeSquares(spell.rangeText);
+    const spellSummary = formatSpellQuickSummary(spell, {
+      casterLevel: pc.level,
+      rangeSqLabel:
+        rangeSpec.maxSq === 0
+          ? "Diri Sendiri"
+          : `${rangeSpec.maxSq} sq`,
+    });
+
+    const validTargetIds = new Set<string>();
+    const inRangeTargetIds = new Set<string>();
+    for (const c of visibleCombatants) {
+      const isOffensive =
+        spellProfile.category === "attack" || spellProfile.category === "save";
+      const isHeal = spellProfile.category === "heal";
+
+      if (isOffensive) {
+        if (c.id === actor.id || c.hp_current <= 0) continue;
+        if (!isDm && c.kind !== "monster") continue;
+      } else if (isHeal) {
+        if (!isDm && c.kind === "monster") continue;
+      } else {
+        // Utility/Buff: self or allies
+        if (!isDm && c.kind === "monster") continue;
+      }
+
+      validTargetIds.add(c.id);
+      if (rangeSpec.maxSq === 0) {
+        if (c.id === actor.id) inRangeTargetIds.add(c.id);
+      } else {
+        const cPos = computeDefaultTokenPos(c, visibleCombatants);
+        const distSq = chebyshevGridDistance(
+          actorCell,
+          percentToGridCell(cPos.x, cPos.y),
+        );
+        if (distSq <= rangeSpec.maxSq) {
+          inRangeTargetIds.add(c.id);
+        }
+      }
+    }
+
+    return {
+      kind: "spell" as const,
+      actor,
+      pc,
+      actorCell,
+      label: spell.name,
+      rangeSpec,
+      validTargetIds,
+      inRangeTargetIds,
+      spell,
+      spellProfile,
+      spellSummary,
+    };
+  }, [targetingMode, visibleCombatants, partyCharMap, isDm]);
+
+  const effectiveRangeOverlay = useMemo(() => {
+    if (targetingMeta) {
+      return {
+        originCombatantId: targetingMeta.actor.id,
+        label: targetingMeta.label,
+        range: targetingMeta.rangeSpec,
+      };
+    }
+    return activeRangeOverlay;
+  }, [targetingMeta, activeRangeOverlay]);
+
+  // Compute Attack / Spell range cells on 16x9 grid (translucent highlight, 0% server load)
   const attackRangeData = useMemo(() => {
-    if (!activeRangeOverlay) return null;
+    if (!effectiveRangeOverlay) return null;
     const originComb = visibleCombatants.find(
-      (c) => c.id === activeRangeOverlay.originCombatantId,
+      (c) => c.id === effectiveRangeOverlay.originCombatantId,
     );
     if (!originComb) return null;
     const originPos = computeDefaultTokenPos(originComb, visibleCombatants);
     const originCell = percentToGridCell(originPos.x, originPos.y);
     const cells =
-      activeRangeOverlay.range.maxSq > 0
+      effectiveRangeOverlay.range.maxSq > 0
         ? computeReachableCells(
             originCell,
-            activeRangeOverlay.range.maxSq,
+            effectiveRangeOverlay.range.maxSq,
             BATTLE_MAP_GRID_COLS,
             BATTLE_MAP_GRID_ROWS,
           )
@@ -638,11 +869,240 @@ export function BattleMapPanel({
     return {
       originComb,
       originCell,
-      label: activeRangeOverlay.label,
-      range: activeRangeOverlay.range,
+      label: effectiveRangeOverlay.label,
+      range: effectiveRangeOverlay.range,
       cells,
     };
-  }, [activeRangeOverlay, visibleCombatants]);
+  }, [effectiveRangeOverlay, visibleCombatants]);
+
+  function enterAttackTargeting(actor: EncounterCombatantRow) {
+    if (targetingMode?.kind === "attack" && targetingMode.actorId === actor.id) {
+      setTargetingMode(null);
+      return;
+    }
+    if (!isDm && actor.action_used) {
+      notifyMap(
+        "Action sudah terpakai di giliran ini — kamu masih bisa memakai sisa gerak / Bonus Action, atau klik Akhiri Giliran.",
+        "info",
+      );
+      return;
+    }
+    // DM controlling a non-PC monster keeps custom DM attack dialog
+    if (isDm && !actor.character_id) {
+      onQuickAttack?.(actor);
+      return;
+    }
+    const pc = actor.character_id ? partyCharMap.get(actor.character_id) : null;
+    const defaultWeapon =
+      pc?.weapons.find((w) => w.equipped) ?? pc?.weapons[0] ?? null;
+    setSelectedTokenId(null);
+    setTargetingMode({
+      kind: "attack",
+      actorId: actor.id,
+      weaponId: defaultWeapon?.id ?? "",
+      spellId: "",
+      recommendation: null,
+    });
+  }
+
+  function enterSpellTargeting(actor: EncounterCombatantRow) {
+    if (targetingMode?.kind === "spell" && targetingMode.actorId === actor.id) {
+      setTargetingMode(null);
+      return;
+    }
+    const pc = actor.character_id ? partyCharMap.get(actor.character_id) : null;
+    if (!pc || pc.spells.length === 0) {
+      notifyMap(`${actor.name} belum memiliki mantra di Spellbook.`, "info");
+      return;
+    }
+    const firstEligible = pc.spells.find(
+      (sp) =>
+        evaluateSpellCastEligibility({
+          castingTime: sp.castingTime,
+          spellName: sp.name,
+          spellLevel: sp.level,
+          actionUsed: actor.action_used,
+          bonusActionUsed: actor.bonus_action_used,
+          reactionUsed: actor.reaction_used,
+          spellSlots: pc.spellSlots,
+          isDm,
+        }).allowed,
+    );
+    if (!firstEligible) {
+      notifyMap(
+        actor.action_used
+          ? "Action sudah terpakai dan tidak ada mantra Bonus Action yang tersedia."
+          : "Tidak ada mantra yang dapat dirapal saat ini (Slot habis).",
+        "info",
+      );
+      return;
+    }
+    setSelectedTokenId(null);
+    setTargetingMode({
+      kind: "spell",
+      actorId: actor.id,
+      weaponId: "",
+      spellId: firstEligible.spellId,
+      recommendation: null,
+    });
+  }
+
+  function handleTargetingTokenTap(targetComb: EncounterCombatantRow): boolean {
+    if (!targetingMeta || !targetingMode) return false;
+    const { actor, pc, actorCell, validTargetIds, inRangeTargetIds } = targetingMeta;
+
+    // Clicking own token during attack cancels/selects self unless heal/utility spell
+    if (
+      targetComb.id === actor.id &&
+      (targetingMeta.kind === "attack" ||
+        targetingMeta.spellProfile?.category === "attack" ||
+        targetingMeta.spellProfile?.category === "save")
+    ) {
+      return false;
+    }
+
+    // Anti Friendly-Fire feedback when player taps ally during offensive attack/spell
+    if (!validTargetIds.has(targetComb.id)) {
+      if (
+        targetingMeta.kind === "attack" ||
+        targetingMeta.spellProfile?.category === "attack" ||
+        targetingMeta.spellProfile?.category === "save"
+      ) {
+        notifyMap(
+          "Anti Friendly-Fire: tap token musuh yang menyala hijau di peta!",
+          "info",
+        );
+      } else {
+        notifyMap("Pilih dirimu atau rekan satu party untuk mantra ini.", "info");
+      }
+      return true;
+    }
+
+    // Target IS IN RANGE -> Fire attack or cast spell immediately!
+    if (inRangeTargetIds.has(targetComb.id)) {
+      if (targetingMeta.kind === "attack") {
+        if (onDirectAttackTarget) {
+          onDirectAttackTarget({
+            attacker: actor,
+            target: targetComb,
+            inventoryItemId: targetingMode.weaponId || null,
+            weaponName: targetingMeta.label,
+          });
+        } else {
+          onQuickAttack?.(actor, targetComb.id);
+        }
+        setTargetingMode(null);
+        return true;
+      }
+
+      if (targetingMeta.spell) {
+        if (onDirectCastSpell) {
+          onDirectCastSpell({
+            caster: actor,
+            spellId: targetingMeta.spell.spellId,
+            targetId: targetComb.id,
+          });
+        } else {
+          onQuickSpell?.(actor, targetComb.id);
+        }
+        setTargetingMode(null);
+        return true;
+      }
+    }
+
+    // Target is OUT OF RANGE -> Smart recommendation check for alternative weapons or eligible spells!
+    const targetPos = computeDefaultTokenPos(targetComb, visibleCombatants);
+    const distSq = chebyshevGridDistance(
+      actorCell,
+      percentToGridCell(targetPos.x, targetPos.y),
+    );
+
+    if (pc) {
+      // 1. Check other weapons (only if Action not yet used or DM)
+      if (isDm || !actor.action_used) {
+        const altWeapon = pc.weapons.find((w) => {
+          if (targetingMode.kind === "attack" && w.id === targetingMode.weaponId) {
+            return false;
+          }
+          const spec = getWeaponRangeSquares(w.name, w.ranged);
+          return distSq <= spec.maxSq;
+        });
+        if (altWeapon) {
+          setTargetingMode((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  recommendation: {
+                    message: `${targetingMeta.label} terlalu jauh (${distSq} sq) — ganti ke ${altWeapon.name}?`,
+                    switchKind: "attack",
+                    switchId: altWeapon.id,
+                    switchLabel: altWeapon.name,
+                  },
+                }
+              : null,
+          );
+          return true;
+        }
+      }
+
+      // 2. Check eligible offensive/heal spells that reach `distSq`
+      const wantHeal = targetingMeta.spellProfile?.category === "heal";
+      const altSpell = pc.spells.find((sp) => {
+        if (targetingMode.kind === "spell" && sp.spellId === targetingMode.spellId) {
+          return false;
+        }
+        const elig = evaluateSpellCastEligibility({
+          castingTime: sp.castingTime,
+          spellName: sp.name,
+          spellLevel: sp.level,
+          actionUsed: actor.action_used,
+          bonusActionUsed: actor.bonus_action_used,
+          reactionUsed: actor.reaction_used,
+          spellSlots: pc.spellSlots,
+          isDm,
+        });
+        if (!elig.allowed) return false;
+        const prof = classifyCombatSpell({
+          name: sp.name,
+          slug: sp.slug,
+          level: sp.level,
+          rangeText: sp.rangeText,
+          description: sp.description,
+          casterLevel: pc.level,
+        });
+        const matchesKind = wantHeal
+          ? prof.category === "heal"
+          : prof.category === "attack" || prof.category === "save";
+        if (!matchesKind) return false;
+        const spec = getSpellRangeSquares(sp.rangeText);
+        return distSq <= spec.maxSq;
+      });
+      if (altSpell) {
+        setTargetingMode((prev) =>
+          prev
+            ? {
+                ...prev,
+                recommendation: {
+                  message: `${targetingMeta.label} terlalu jauh (${distSq} sq) — ganti ke ${altSpell.name}?`,
+                  switchKind: "spell",
+                  switchId: altSpell.spellId,
+                  switchLabel: altSpell.name,
+                },
+              }
+            : null,
+        );
+        return true;
+      }
+    }
+
+    // Nothing reaches -> concise anti-clutter top-center pill
+    setTargetingMode((prev) => (prev ? { ...prev, recommendation: null } : null));
+    notifyMap(
+      "Target terlalu jauh — dekati musuh dulu atau klik Batal lalu pakai Dash!",
+      "error",
+    );
+    return true;
+  }
 
   const selectedCombatant =
     visibleCombatants.find((c) => c.id === selectedTokenId) ?? null;
@@ -668,6 +1128,15 @@ export function BattleMapPanel({
   ) {
     e.stopPropagation();
     suppressStageClickRef.current = true;
+
+    // Intercept token tap when Mode Bidik (⚔️ Serang / ✨ Mantra) is active!
+    if (targetingMode && handleTargetingTokenTap(comb)) {
+      window.setTimeout(() => {
+        suppressStageClickRef.current = false;
+      }, 120);
+      return;
+    }
+
     const initial =
       localPositions[comb.id] ?? computeDefaultTokenPos(comb, visibleCombatants);
     setSelectedTokenId(comb.id);
@@ -1191,13 +1660,13 @@ export function BattleMapPanel({
         </div>
       )}
 
-      {/* Fullscreen v2 Top-Left Floating Pill: Translucent Ronde + Turn-Order Mini-Portraits (scrollbar hidden + smooth right fade) */}
+      {/* Fullscreen Compact Top-Left Floating Pill: Translucent Ronde + Turn-Order Mini-Portraits */}
       {expanded && visibleCombatants.length > 0 && (
-        <div className="pointer-events-auto absolute top-2.5 left-2.5 z-30 flex max-w-[68%] items-center gap-1.5 overflow-hidden rounded-full border border-gold/40 bg-obsidian/75 px-2.5 py-1 backdrop-blur-md shadow-lg">
-          <Badge className="shrink-0 bg-gold/25 border border-gold/50 text-gold-bright font-mono text-[10px]">
-            Ronde {encounter.round_number}
+        <div className="pointer-events-auto absolute top-2 left-2 z-30 flex max-w-[60%] items-center gap-1 overflow-hidden rounded-full border border-gold/40 bg-obsidian/78 px-2 py-0.5 backdrop-blur-md shadow-lg">
+          <Badge className="shrink-0 bg-gold/25 border border-gold/50 text-gold-bright font-mono text-[9.5px] px-1.5 py-0">
+            R{encounter.round_number}
           </Badge>
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_88%,transparent)]">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_88%,transparent)]">
             {visibleCombatants.map((c) => {
               const isCActive = c.id === activeTurnId;
               const isCSel = c.id === selectedTokenId;
@@ -1208,7 +1677,7 @@ export function BattleMapPanel({
                   type="button"
                   onClick={() => setSelectedTokenId(c.id)}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium shrink-0 transition-all",
+                    "inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[9.5px] leading-5 font-medium shrink-0 transition-all",
                     isCActive
                       ? "border-gold-bright bg-gold text-abyss font-bold shadow"
                       : isCSel
@@ -1217,11 +1686,11 @@ export function BattleMapPanel({
                     c.hp_current <= 0 && "opacity-45 line-through",
                   )}
                 >
-                  <span className="font-mono text-[9px] opacity-80">
+                  <span className="font-mono text-[8.5px] opacity-80">
                     {c.initiative}
                   </span>
-                  <span className="max-w-[62px] truncate">
-                    {cPc ? cPc.name : formatCompactTokenName(c.name, 9)}
+                  <span className="max-w-[56px] truncate">
+                    {cPc ? cPc.name : formatCompactTokenName(c.name, 8)}
                   </span>
                 </button>
               );
@@ -1230,9 +1699,9 @@ export function BattleMapPanel({
         </div>
       )}
 
-      {/* Fullscreen v2 Top-Right Floating Mini-Icons: Undo, Redo, 🏷️ Label, Unified RefreshCw, ✕ Exit */}
+      {/* Fullscreen Compact Top-Right Floating Mini-Icons: Undo, Redo, 🏷️ Label, RefreshCw, ✕ Exit */}
       {expanded && (
-        <div className="pointer-events-auto absolute top-2.5 right-2.5 z-30 flex items-center gap-1.5">
+        <div className="pointer-events-auto absolute top-2 right-2 z-30 flex items-center gap-1">
           {(isDm || Boolean(myActiveTurnCombatant) || encounter.status === "prep") && (
             <div className="inline-flex items-center gap-0.5 rounded-full border border-gold/45 bg-obsidian/85 p-0.5 backdrop-blur-md shadow-lg">
               <button
@@ -1247,7 +1716,7 @@ export function BattleMapPanel({
                 }}
                 title="Undo langkah giliran ini"
                 aria-label="Undo"
-                className="flex h-7 items-center justify-center rounded-full px-2 text-[10.5px] font-semibold text-gold-bright hover:bg-gold/20 disabled:opacity-35 whitespace-nowrap"
+                className="flex h-6 items-center justify-center rounded-full px-1.5 text-[9.5px] font-semibold text-gold-bright hover:bg-gold/20 disabled:opacity-35 whitespace-nowrap"
               >
                 ↶ Undo
               </button>
@@ -1263,7 +1732,7 @@ export function BattleMapPanel({
                 }}
                 title="Redo langkah giliran ini"
                 aria-label="Redo"
-                className="flex h-7 items-center justify-center rounded-full px-2 text-[10.5px] font-semibold text-gold-bright hover:bg-gold/20 disabled:opacity-35 whitespace-nowrap"
+                className="flex h-6 items-center justify-center rounded-full px-1.5 text-[9.5px] font-semibold text-gold-bright hover:bg-gold/20 disabled:opacity-35 whitespace-nowrap"
               >
                 ↷ Redo
               </button>
@@ -1281,7 +1750,7 @@ export function BattleMapPanel({
             }
             aria-label="Toggle kepadatan nama token"
             className={cn(
-              "flex size-8 items-center justify-center rounded-full border text-xs backdrop-blur-md shadow-lg transition-colors",
+              "flex size-7 items-center justify-center rounded-full border text-[11px] backdrop-blur-md shadow-lg transition-colors",
               labelMode === "all"
                 ? "border-gold-bright bg-gold/85 text-abyss font-bold"
                 : "border-gold/40 bg-obsidian/75 text-parchment hover:border-gold-bright",
@@ -1295,10 +1764,10 @@ export function BattleMapPanel({
             disabled={softRefreshing}
             title="Sinkronkan Data — Segarkan status pertarungan terbaru"
             aria-label="Sinkronkan Data"
-            className="flex size-8 items-center justify-center rounded-full border border-gold/55 bg-obsidian/95 text-gold-bright shadow-[0_6px_20px_rgba(0,0,0,0.7)] backdrop-blur-md transition-all hover:border-gold-bright hover:bg-gold hover:text-abyss active:scale-95 disabled:opacity-80"
+            className="flex size-7 items-center justify-center rounded-full border border-gold/55 bg-obsidian/95 text-gold-bright shadow-[0_6px_20px_rgba(0,0,0,0.7)] backdrop-blur-md transition-all hover:border-gold-bright hover:bg-gold hover:text-abyss active:scale-95 disabled:opacity-80"
           >
             <RefreshCw
-              className={cn("size-3.5", softRefreshing && "animate-spin")}
+              className={cn("size-3", softRefreshing && "animate-spin")}
             />
           </button>
           <button
@@ -1306,9 +1775,9 @@ export function BattleMapPanel({
             onClick={() => void handleExitFullscreen()}
             title="Keluar Layar Penuh"
             aria-label="Keluar Layar Penuh"
-            className="flex size-8 items-center justify-center rounded-full border border-crimson-soft/70 bg-obsidian/80 text-parchment hover:bg-crimson-rpg backdrop-blur-md shadow-lg transition-colors"
+            className="flex size-7 items-center justify-center rounded-full border border-crimson-soft/70 bg-obsidian/80 text-parchment hover:bg-crimson-rpg backdrop-blur-md shadow-lg transition-colors"
           >
-            <X className="size-4" />
+            <X className="size-3.5" />
           </button>
         </div>
       )}
@@ -1633,6 +2102,14 @@ export function BattleMapPanel({
                                 : tokenFx?.flash === "orange"
                                   ? "bg-orange-500/55 ring-2 ring-orange-300"
                                   : "";
+                    const isTargetInRange = Boolean(
+                      targetingMeta?.inRangeTargetIds.has(comb.id),
+                    );
+                    const isTargetOutOfRange = Boolean(
+                      targetingMeta &&
+                        targetingMeta.validTargetIds.has(comb.id) &&
+                        !isTargetInRange,
+                    );
                     return (
                   <div
                     key={tokenFx ? `fx-${tokenFx.seq}` : "fx-idle"}
@@ -1640,20 +2117,32 @@ export function BattleMapPanel({
                       "relative rounded-full border-2 overflow-hidden flex items-center justify-center bg-obsidian shadow-[0_4px_16px_rgba(0,0,0,0.8)]",
                       sizeClass,
                       shakeClass,
-                      isTurn
-                        ? "border-gold-bright ring-2 sm:ring-4 ring-gold/85 animate-pulse sm:animate-none shadow-[0_0_20px_rgba(198,167,107,0.95)]"
-                        : isSelected
-                          ? "border-gold ring-2 ring-gold/60"
-                          : comb.kind === "pc"
-                            ? "border-emerald-400/90"
-                            : visual.isBoss
-                              ? "border-amber-400 ring-2 ring-crimson-soft/75"
-                              : comb.kind === "monster"
-                                ? "border-crimson-soft/90"
-                                : "border-sky-400/85",
+                      isTargetInRange
+                        ? "border-emerald-300 ring-2 sm:ring-4 ring-emerald-400/90 shadow-[0_0_20px_rgba(52,211,153,0.95)] animate-pulse cursor-crosshair"
+                        : isTargetOutOfRange
+                          ? "border-crimson-soft/60 opacity-60"
+                          : isTurn
+                            ? "border-gold-bright ring-2 sm:ring-4 ring-gold/85 animate-pulse sm:animate-none shadow-[0_0_20px_rgba(198,167,107,0.95)]"
+                            : isSelected
+                              ? "border-gold ring-2 ring-gold/60"
+                              : comb.kind === "pc"
+                                ? "border-emerald-400/90"
+                                : visual.isBoss
+                                  ? "border-amber-400 ring-2 ring-crimson-soft/75"
+                                  : comb.kind === "monster"
+                                    ? "border-crimson-soft/90"
+                                    : "border-sky-400/85",
                       isDead && "grayscale opacity-65",
                     )}
                   >
+                  {isTargetInRange && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-0.5 -left-0.5 z-20 flex size-4 items-center justify-center rounded-full bg-emerald-500 text-[9px] shadow"
+                    >
+                      🎯
+                    </span>
+                  )}
                   {tokenFx && flashBgClass && (
                     <span
                       aria-hidden="true"
@@ -2044,7 +2533,19 @@ export function BattleMapPanel({
                             const myPc = myActiveTurnCombatant.character_id
                               ? partyCharMap.get(myActiveTurnCombatant.character_id)
                               : null;
-                            const hasSpells = Boolean(myPc && myPc.spells.length > 0);
+                            const canCastAnySpell = Boolean(
+                              myPc &&
+                                hasAnyEligibleSpellForTurn({
+                                  spells: myPc.spells,
+                                  actionUsed: myActiveTurnCombatant.action_used,
+                                  bonusActionUsed:
+                                    myActiveTurnCombatant.bonus_action_used,
+                                  reactionUsed:
+                                    myActiveTurnCombatant.reaction_used,
+                                  spellSlots: myPc.spellSlots,
+                                  isDm,
+                                }),
+                            );
                             return (
                               <>
                                 <div className="grid grid-cols-2 gap-1">
@@ -2053,11 +2554,8 @@ export function BattleMapPanel({
                                     size="xs"
                                     disabled={isPending || actionUsed}
                                     onClick={() => {
-                                      onQuickAttack?.(
-                                        myActiveTurnCombatant,
-                                        selectedCombatant.id,
-                                      );
                                       setSelectedTokenId(null);
+                                      enterAttackTargeting(myActiveTurnCombatant);
                                     }}
                                     className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 text-[10.5px] h-7 disabled:opacity-45"
                                   >
@@ -2066,22 +2564,28 @@ export function BattleMapPanel({
                                   <Button
                                     type="button"
                                     size="xs"
-                                    disabled={isPending || actionUsed || !hasSpells}
+                                    disabled={isPending || !canCastAnySpell}
                                     onClick={() => {
-                                      onQuickSpell?.(
-                                        myActiveTurnCombatant,
-                                        selectedCombatant.id,
-                                      );
                                       setSelectedTokenId(null);
+                                      enterSpellTargeting(myActiveTurnCombatant);
                                     }}
-                                    className="border border-sky-400/60 bg-sky-500/25 text-sky-100 font-bold hover:bg-sky-500/40 text-[10.5px] h-7 disabled:opacity-45"
+                                    className={cn(
+                                      "font-bold text-[10.5px] h-7 disabled:opacity-45",
+                                      actionUsed && canCastAnySpell
+                                        ? "border border-amber-400/65 bg-amber-500/20 text-amber-100 hover:bg-amber-500/35"
+                                        : "border border-sky-400/60 bg-sky-500/25 text-sky-100 hover:bg-sky-500/40",
+                                    )}
                                   >
-                                    ✨ Mantra
+                                    {actionUsed && canCastAnySpell
+                                      ? "🟡 Mantra"
+                                      : "✨ Mantra"}
                                   </Button>
                                 </div>
                                 {actionUsed && (
                                   <p className="text-center text-[10px] font-medium text-amber-300/90">
-                                    Action giliran ini sudah terpakai
+                                    {canCastAnySpell
+                                      ? "Action terpakai · Tersedia mantra Bonus Action"
+                                      : "Action giliran ini sudah terpakai"}
                                   </p>
                                 )}
                               </>
@@ -2116,10 +2620,217 @@ export function BattleMapPanel({
         </div>
       </div>
 
-      {/* Fullscreen v2 Non-Overlapping Bottom HUD: Left Active-Turn Pill + Right Floating Akhiri Giliran Pill & Swipeable Dock */}
+      {/* Portrait Embedded Targeting Bar (when Mode Bidik is active outside Fullscreen!) */}
+      {!expanded && targetingMode && targetingMeta && (
+        <div className="border-t border-emerald-400/45 bg-obsidian/95 px-2.5 py-2 space-y-1.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            {targetingMeta.kind === "attack" ? (
+              <span className="font-semibold text-[11px] text-emerald-300">
+                🎯 Mode Serang ({targetingMeta.label} · {targetingMeta.rangeSpec.maxSq} sq) — Tap musuh hijau di peta
+              </span>
+            ) : targetingMeta.spell && targetingMeta.spellSummary ? (
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px]">
+                <span className="font-semibold text-sky-200 truncate">
+                  ✨ {targetingMeta.spell.name}
+                </span>
+                <span className="text-ink-secondary truncate">
+                  · {targetingMeta.spellSummary.castingLabel} · {targetingMeta.spellSummary.rangeLabel} · {targetingMeta.spellSummary.effectLabel}
+                </span>
+                <SpellDetailTooltip
+                  spell={{
+                    name: targetingMeta.spell.name,
+                    level: targetingMeta.spell.level,
+                    school: targetingMeta.spell.school,
+                    castingTime: targetingMeta.spell.castingTime,
+                    rangeText: targetingMeta.spell.rangeText,
+                    duration: targetingMeta.spell.duration,
+                    concentration: targetingMeta.spell.concentration,
+                    ritual: targetingMeta.spell.ritual,
+                    description: targetingMeta.spell.description,
+                    higherLevel: targetingMeta.spell.higherLevel,
+                  }}
+                  className="no-underline shrink-0 inline-flex size-4 items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-[9.5px] font-bold text-sky-100"
+                >
+                  ?
+                </SpellDetailTooltip>
+              </div>
+            ) : null}
+            <div className="flex items-center gap-1 shrink-0">
+              {targetingMeta.kind === "spell" &&
+                targetingMeta.spell &&
+                (targetingMeta.spellProfile?.category === "utility" ||
+                  targetingMeta.rangeSpec.maxSq === 0) && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={isPending}
+                    onClick={() => {
+                      if (onDirectCastSpell) {
+                        onDirectCastSpell({
+                          caster: targetingMeta.actor,
+                          spellId: targetingMeta.spell!.spellId,
+                          targetId: targetingMeta.actor.id,
+                        });
+                      } else {
+                        onQuickSpell?.(targetingMeta.actor, targetingMeta.actor.id);
+                      }
+                      setTargetingMode(null);
+                    }}
+                    className="h-6 bg-sky-500 text-abyss font-bold hover:bg-sky-400 px-2 text-[10px]"
+                  >
+                    ✨ Rapal Sekarang
+                  </Button>
+                )}
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setTargetingMode(null)}
+                className="h-6 border-crimson-soft/60 bg-crimson-rpg/15 text-crimson-soft px-2 text-[10px]"
+              >
+                ✕ Batal
+              </Button>
+            </div>
+          </div>
+
+          {targetingMode.recommendation && (
+            <div className="flex items-center justify-between gap-2 rounded border border-amber-400/50 bg-amber-500/15 px-2 py-1 text-[10.5px] text-amber-100">
+              <span className="truncate">💡 {targetingMode.recommendation.message}</span>
+              <Button
+                type="button"
+                size="xs"
+                onClick={() => {
+                  const rec = targetingMode.recommendation!;
+                  setTargetingMode((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          kind: rec.switchKind,
+                          weaponId: rec.switchKind === "attack" ? rec.switchId : "",
+                          spellId: rec.switchKind === "spell" ? rec.switchId : "",
+                          recommendation: null,
+                        }
+                      : null,
+                  );
+                }}
+                className="h-6 shrink-0 bg-gold text-abyss font-bold px-2 text-[10px]"
+              >
+                Ganti ke {targetingMode.recommendation.switchLabel}
+              </Button>
+            </div>
+          )}
+
+          {/* Swipeable Weapon / Spell Selector Pills */}
+          <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {targetingMeta.kind === "attack" ? (
+              <>
+                {(targetingMeta.pc?.weapons ?? []).map((w) => {
+                  const spec = getWeaponRangeSquares(w.name, w.ranged);
+                  const active = targetingMode.weaponId === w.id;
+                  return (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() =>
+                        setTargetingMode((prev) =>
+                          prev ? { ...prev, weaponId: w.id, recommendation: null } : null,
+                        )
+                      }
+                      className={cn(
+                        "shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap",
+                        active
+                          ? "border-gold bg-gold text-abyss"
+                          : "border-border bg-abyss text-parchment hover:border-gold/50",
+                      )}
+                    >
+                      {w.ranged ? "🏹 " : "⚔️ "}
+                      {w.name} ({spec.maxSq} sq)
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTargetingMode((prev) =>
+                      prev ? { ...prev, weaponId: "", recommendation: null } : null,
+                    )
+                  }
+                  className={cn(
+                    "shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap",
+                    targetingMode.weaponId === ""
+                      ? "border-gold bg-gold text-abyss"
+                      : "border-border bg-abyss text-parchment hover:border-gold/50",
+                  )}
+                >
+                  👊 Tangan Kosong (1 sq)
+                </button>
+              </>
+            ) : (
+              (targetingMeta.pc?.spells ?? []).map((sp) => {
+                const elig = evaluateSpellCastEligibility({
+                  castingTime: sp.castingTime,
+                  spellName: sp.name,
+                  spellLevel: sp.level,
+                  actionUsed: targetingMeta.actor.action_used,
+                  bonusActionUsed: targetingMeta.actor.bonus_action_used,
+                  reactionUsed: targetingMeta.actor.reaction_used,
+                  spellSlots: targetingMeta.pc?.spellSlots,
+                  isDm,
+                });
+                const spec = getSpellRangeSquares(sp.rangeText);
+                const active = targetingMode.spellId === sp.spellId;
+                return (
+                  <button
+                    key={sp.spellId}
+                    type="button"
+                    disabled={!elig.allowed}
+                    title={elig.reason}
+                    onClick={() =>
+                      setTargetingMode((prev) =>
+                        prev ? { ...prev, spellId: sp.spellId, recommendation: null } : null,
+                      )
+                    }
+                    className={cn(
+                      "shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap",
+                      !elig.allowed
+                        ? "border-border/50 bg-abyss/50 text-ink-muted opacity-45 cursor-not-allowed line-through"
+                        : active
+                          ? "border-sky-300 bg-sky-400 text-abyss"
+                          : elig.economy === "bonus_action"
+                            ? "border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                            : "border-sky-400/45 bg-abyss text-sky-100 hover:border-sky-300",
+                    )}
+                  >
+                    {elig.economy === "bonus_action" ? "🟡 " : "✨ "}
+                    {sp.name} ({spec.maxSq === 0 ? "Self" : `${spec.maxSq} sq`})
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen Compact Non-Overlapping Bottom HUD: Left Active-Turn Pill + Right Targeting Bar / Swipeable Dock */}
       {expanded &&
         (() => {
           const controlled = isDm ? activeTurnCombatant : myActiveTurnCombatant;
+          const controlledPc = controlled?.character_id
+            ? partyCharMap.get(controlled.character_id) ?? null
+            : null;
+          const hasEligibleSpell =
+            controlled && controlledPc
+              ? hasAnyEligibleSpellForTurn({
+                  spells: controlledPc.spells,
+                  actionUsed: controlled.action_used,
+                  bonusActionUsed: controlled.bonus_action_used,
+                  reactionUsed: controlled.reaction_used,
+                  spellSlots: controlledPc.spellSlots,
+                  isDm,
+                })
+              : false;
+          const onlyBonusSpellsLeft =
+            Boolean(!isDm && controlled?.action_used && hasEligibleSpell);
           const isDashing = (activeTurnCombatant?.conditions ?? []).includes(
             "Dashing",
           );
@@ -2151,24 +2862,24 @@ export function BattleMapPanel({
             : { allies: [], hasAdjacentEnemy: false };
 
           return (
-            <div className="pointer-events-none absolute inset-x-2.5 bottom-2 z-30 flex items-end justify-between gap-2">
-              {/* Bottom-Left Floating Pill: Active Turn + Remaining sq Movement + 🟢 Aksi & 🟡 Bonus */}
-              <div className="pointer-events-auto flex min-w-0 max-w-[44%] shrink-0 items-center gap-1.5 overflow-x-auto rounded-full border border-gold/45 bg-obsidian/80 px-2.5 py-1 text-xs backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="pointer-events-none absolute inset-x-2 bottom-1.5 z-30 flex items-end justify-between gap-1.5">
+              {/* Bottom-Left Compact Floating Pill: Active Turn + Remaining sq Movement + 🟢 Aksi & 🟡 Bonus */}
+              <div className="pointer-events-auto flex min-w-0 max-w-[40%] shrink-0 items-center gap-1 overflow-x-auto rounded-full border border-gold/45 bg-obsidian/82 px-2 py-0.5 text-[10px] backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {activeTurnCombatant ? (
                   <>
-                    <Badge className="bg-gold text-abyss font-bold text-[10px] shrink-0">
-                      {formatCompactTokenName(activeTurnCombatant.name, 12)}
+                    <Badge className="bg-gold text-abyss font-bold text-[9.5px] px-1.5 py-0 shrink-0">
+                      {formatCompactTokenName(activeTurnCombatant.name, 10)}
                     </Badge>
                     <GlossaryTerm
                       term="sq"
-                      className="font-mono text-[10.5px] font-semibold text-gold-bright shrink-0"
+                      className="font-mono text-[9.5px] font-semibold text-gold-bright shrink-0"
                     >
                       {remSq}/{maxSq} sq
                     </GlossaryTerm>
                     <GlossaryTerm
                       term="action"
                       className={cn(
-                        "rounded-full border px-1.5 py-0 text-[9.5px] font-semibold shrink-0 transition-opacity",
+                        "rounded-full border px-1 py-0 text-[9px] font-semibold shrink-0 transition-opacity",
                         activeTurnCombatant.action_used
                           ? "border-border/60 bg-abyss/70 text-ink-muted line-through opacity-60"
                           : "border-emerald-400/50 bg-emerald-500/15 text-emerald-200",
@@ -2179,7 +2890,7 @@ export function BattleMapPanel({
                     <GlossaryTerm
                       term="bonus_action"
                       className={cn(
-                        "rounded-full border px-1.5 py-0 text-[9.5px] font-semibold shrink-0 transition-opacity",
+                        "rounded-full border px-1 py-0 text-[9px] font-semibold shrink-0 transition-opacity",
                         activeTurnCombatant.bonus_action_used
                           ? "border-border/60 bg-abyss/70 text-ink-muted line-through opacity-60"
                           : "border-amber-400/50 bg-amber-500/15 text-amber-200",
@@ -2189,7 +2900,7 @@ export function BattleMapPanel({
                     </GlossaryTerm>
                   </>
                 ) : (
-                  <span className="text-[11px] font-medium text-amber-200 whitespace-nowrap">
+                  <span className="text-[10px] font-medium text-amber-200 whitespace-nowrap">
                     {encounter.status === "prep" ? (
                       <GlossaryTerm term="fase_formasi" className="text-amber-200">
                         🛡️ Fase Formasi
@@ -2201,23 +2912,214 @@ export function BattleMapPanel({
                 )}
               </div>
 
-              {/* Bottom-Right Stack: Separate Floating "✅ Akhiri Giliran" Pill ABOVE Single-Row Swipeable Action Dock */}
-              <div className="flex min-w-0 flex-1 flex-col items-end gap-1.5">
-                {/* Separate Emerald Pill for Active Player Only (right-aligned above dock) */}
-                {!isDm && myActiveTurnCombatant && onEndTurn && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    disabled={isPending}
-                    onClick={onEndTurn}
-                    className="pointer-events-auto rounded-full border border-emerald-300/60 bg-emerald-rpg px-3 h-7 text-[11px] font-bold text-parchment shadow-lg hover:bg-emerald-rpg/90 shrink-0"
-                  >
-                    ✅ Akhiri Giliran
-                  </Button>
+              {/* Bottom-Right Stack: Compact Toggle Targeting Bar / Separate "✅ Akhiri Giliran" Pill ABOVE Single-Row Swipeable Dock */}
+              <div className="flex min-w-0 flex-1 flex-col items-end gap-1">
+                {/* Compact Fullscreen Targeting Bar (appears right above dock when Mode Serang / Mantra is toggled ON!) */}
+                {targetingMode && targetingMeta ? (
+                  <div className="pointer-events-auto w-full max-w-[min(430px,100%)] rounded-xl border border-emerald-400/60 bg-obsidian/92 px-2 py-1.5 backdrop-blur-md shadow-2xl space-y-1">
+                    {/* Row 1: Mode Label or 1-Line Spell Summary + ? Tooltip + Instant Cast + ✕ Batal */}
+                    <div className="flex items-center justify-between gap-1.5">
+                      {targetingMeta.kind === "attack" ? (
+                        <span className="min-w-0 truncate text-[10px] font-semibold text-emerald-300">
+                          🎯 Tap musuh hijau ({targetingMeta.label} · {targetingMeta.rangeSpec.maxSq} sq)
+                        </span>
+                      ) : targetingMeta.spell && targetingMeta.spellSummary ? (
+                        <div className="flex min-w-0 flex-1 items-center gap-1 text-[10px]">
+                          <span className="font-semibold text-sky-200 truncate">
+                            ✨ {targetingMeta.spellSummary.castingLabel} · {targetingMeta.spellSummary.rangeLabel} · {targetingMeta.spellSummary.effectLabel}
+                          </span>
+                          <SpellDetailTooltip
+                            spell={{
+                              name: targetingMeta.spell.name,
+                              level: targetingMeta.spell.level,
+                              school: targetingMeta.spell.school,
+                              castingTime: targetingMeta.spell.castingTime,
+                              rangeText: targetingMeta.spell.rangeText,
+                              duration: targetingMeta.spell.duration,
+                              concentration: targetingMeta.spell.concentration,
+                              ritual: targetingMeta.spell.ritual,
+                              description: targetingMeta.spell.description,
+                              higherLevel: targetingMeta.spell.higherLevel,
+                            }}
+                            className="no-underline shrink-0 inline-flex size-4 items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-[9px] font-bold text-sky-100"
+                          >
+                            ?
+                          </SpellDetailTooltip>
+                        </div>
+                      ) : null}
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {targetingMeta.kind === "spell" &&
+                          targetingMeta.spell &&
+                          (targetingMeta.spellProfile?.category === "utility" ||
+                            targetingMeta.rangeSpec.maxSq === 0) && (
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => {
+                                if (onDirectCastSpell) {
+                                  onDirectCastSpell({
+                                    caster: targetingMeta.actor,
+                                    spellId: targetingMeta.spell!.spellId,
+                                    targetId: targetingMeta.actor.id,
+                                  });
+                                } else {
+                                  onQuickSpell?.(targetingMeta.actor, targetingMeta.actor.id);
+                                }
+                                setTargetingMode(null);
+                              }}
+                              className="h-5 rounded-full bg-sky-400 px-2 text-[9.5px] font-bold text-abyss hover:bg-sky-300 whitespace-nowrap"
+                            >
+                              ✨ Rapal
+                            </button>
+                          )}
+                        <button
+                          type="button"
+                          onClick={() => setTargetingMode(null)}
+                          className="h-5 rounded-full border border-crimson-soft/65 bg-crimson-rpg/25 px-2 text-[9.5px] font-bold text-parchment hover:bg-crimson-rpg whitespace-nowrap"
+                        >
+                          ✕ Batal
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Optional Smart Weapon/Spell Recommendation Pill */}
+                    {targetingMode.recommendation && (
+                      <div className="flex items-center justify-between gap-1.5 rounded-md border border-amber-400/55 bg-amber-500/20 px-2 py-0.5 text-[9.5px] text-amber-100">
+                        <span className="min-w-0 truncate">
+                          💡 {targetingMode.recommendation.message}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rec = targetingMode.recommendation!;
+                            setTargetingMode((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    kind: rec.switchKind,
+                                    weaponId: rec.switchKind === "attack" ? rec.switchId : "",
+                                    spellId: rec.switchKind === "spell" ? rec.switchId : "",
+                                    recommendation: null,
+                                  }
+                                : null,
+                            );
+                          }}
+                          className="shrink-0 rounded-full bg-gold px-2 py-0.5 text-[9px] font-bold text-abyss hover:bg-gold-bright whitespace-nowrap"
+                        >
+                          Ganti
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Swipeable Weapon / Spell Pills */}
+                    <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                      {targetingMeta.kind === "attack" ? (
+                        <>
+                          {(targetingMeta.pc?.weapons ?? []).map((w) => {
+                            const spec = getWeaponRangeSquares(w.name, w.ranged);
+                            const active = targetingMode.weaponId === w.id;
+                            return (
+                              <button
+                                key={w.id}
+                                type="button"
+                                onClick={() =>
+                                  setTargetingMode((prev) =>
+                                    prev ? { ...prev, weaponId: w.id, recommendation: null } : null,
+                                  )
+                                }
+                                className={cn(
+                                  "shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-semibold transition-colors whitespace-nowrap",
+                                  active
+                                    ? "border-gold bg-gold text-abyss"
+                                    : "border-border bg-abyss/90 text-parchment hover:border-gold/50",
+                                )}
+                              >
+                                {w.ranged ? "🏹 " : "⚔️ "}
+                                {w.name} ({spec.maxSq} sq)
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTargetingMode((prev) =>
+                                prev ? { ...prev, weaponId: "", recommendation: null } : null,
+                              )
+                            }
+                            className={cn(
+                              "shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-semibold transition-colors whitespace-nowrap",
+                              targetingMode.weaponId === ""
+                                ? "border-gold bg-gold text-abyss"
+                                : "border-border bg-abyss/90 text-parchment hover:border-gold/50",
+                            )}
+                          >
+                            👊 Tangan Kosong (1 sq)
+                          </button>
+                        </>
+                      ) : (
+                        (targetingMeta.pc?.spells ?? []).map((sp) => {
+                          const elig = evaluateSpellCastEligibility({
+                            castingTime: sp.castingTime,
+                            spellName: sp.name,
+                            spellLevel: sp.level,
+                            actionUsed: targetingMeta.actor.action_used,
+                            bonusActionUsed: targetingMeta.actor.bonus_action_used,
+                            reactionUsed: targetingMeta.actor.reaction_used,
+                            spellSlots: targetingMeta.pc?.spellSlots,
+                            isDm,
+                          });
+                          const spec = getSpellRangeSquares(sp.rangeText);
+                          const active = targetingMode.spellId === sp.spellId;
+                          return (
+                            <button
+                              key={sp.spellId}
+                              type="button"
+                              disabled={!elig.allowed}
+                              title={elig.reason}
+                              onClick={() =>
+                                setTargetingMode((prev) =>
+                                  prev ? { ...prev, spellId: sp.spellId, recommendation: null } : null,
+                                )
+                              }
+                              className={cn(
+                                "shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-semibold transition-colors whitespace-nowrap",
+                                !elig.allowed
+                                  ? "border-border/50 bg-abyss/50 text-ink-muted opacity-45 cursor-not-allowed line-through"
+                                  : active
+                                    ? "border-sky-300 bg-sky-400 text-abyss"
+                                    : elig.economy === "bonus_action"
+                                      ? "border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                                      : "border-sky-400/45 bg-abyss/90 text-sky-100 hover:border-sky-300",
+                              )}
+                            >
+                              {elig.economy === "bonus_action" ? "🟡 " : "✨ "}
+                              {sp.name} ({spec.maxSq === 0 ? "Self" : `${spec.maxSq} sq`})
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  /* Separate Emerald Pill for Active Player Only (right-aligned above dock) */
+                  !isDm &&
+                  myActiveTurnCombatant &&
+                  onEndTurn && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      disabled={isPending}
+                      onClick={onEndTurn}
+                      className="pointer-events-auto rounded-full border border-emerald-300/60 bg-emerald-rpg px-2.5 h-6 text-[10px] font-bold text-parchment shadow-lg hover:bg-emerald-rpg/90 shrink-0"
+                    >
+                      ✅ Akhiri Giliran
+                    </Button>
+                  )
                 )}
 
-                {/* Single-Row Horizontally Swipeable Game Dock (scrollbar hidden, never overlaps Left Pill!) */}
-                <div className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-gold/45 bg-obsidian/80 px-2 py-1 backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {/* Single-Row Horizontally Swipeable Compact Game Dock */}
+                <div className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-gold/45 bg-obsidian/82 px-1.5 py-0.5 backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {controlled ? (
                     needsDeathSave && onRollDeathSave ? (
                       <Button
@@ -2225,46 +3127,53 @@ export function BattleMapPanel({
                         size="xs"
                         disabled={isPending}
                         onClick={() => onRollDeathSave(controlled)}
-                        className="shrink-0 bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 h-7 text-[11px]"
+                        className="shrink-0 bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 h-6 text-[10px]"
                       >
                         💀 Death Save (1d20)
                       </Button>
                     ) : (
                       <>
-                        {onQuickAttack && (
+                        {(onDirectAttackTarget || onQuickAttack) && (
                           <Button
                             type="button"
                             size="xs"
                             disabled={isPending}
-                            onClick={() => {
-                              if (!isDm && controlled.action_used) {
-                                notifyMap(
-                                  "Action sudah terpakai di giliran ini — kamu masih bisa memakai sisa gerak / Bonus Action, atau klik Akhiri Giliran.",
-                                  "info",
-                                );
-                                return;
-                              }
-                              onQuickAttack(controlled);
-                            }}
+                            onClick={() => enterAttackTargeting(controlled)}
                             className={cn(
-                              "shrink-0 h-7 px-2 text-[10.5px] font-bold whitespace-nowrap",
-                              !isDm && controlled.action_used
-                                ? "border border-border bg-abyss/70 text-ink-muted opacity-65"
-                                : "bg-gold text-abyss hover:bg-gold-bright",
+                              "shrink-0 h-6 px-2 text-[10px] font-bold whitespace-nowrap",
+                              targetingMode?.kind === "attack"
+                                ? "bg-emerald-rpg text-parchment ring-1 ring-emerald-300"
+                                : !isDm && controlled.action_used
+                                  ? "border border-border bg-abyss/70 text-ink-muted opacity-60"
+                                  : "bg-gold text-abyss hover:bg-gold-bright",
                             )}
                           >
                             ⚔️ Serang
                           </Button>
                         )}
-                        {onQuickSpell && controlled.character_id && (
+                        {(onDirectCastSpell || onQuickSpell) && controlled.character_id && (
                           <Button
                             type="button"
                             size="xs"
-                            disabled={isPending}
-                            onClick={() => onQuickSpell(controlled)}
-                            className="shrink-0 border border-sky-400/60 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35 font-semibold h-7 px-2 text-[10.5px] whitespace-nowrap"
+                            disabled={isPending || (!isDm && !hasEligibleSpell)}
+                            title={
+                              !isDm && !hasEligibleSpell
+                                ? controlled.action_used
+                                  ? "Action terpakai & tidak ada mantra Bonus Action"
+                                  : "Tidak ada mantra / slot tersisa"
+                                : undefined
+                            }
+                            onClick={() => enterSpellTargeting(controlled)}
+                            className={cn(
+                              "shrink-0 font-semibold h-6 px-2 text-[10px] whitespace-nowrap disabled:opacity-45",
+                              targetingMode?.kind === "spell"
+                                ? "bg-sky-400 text-abyss ring-1 ring-sky-200"
+                                : onlyBonusSpellsLeft
+                                  ? "border border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35"
+                                  : "border border-sky-400/60 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35",
+                            )}
                           >
-                            ✨ Mantra
+                            {onlyBonusSpellsLeft ? "🟡 Mantra" : "✨ Mantra"}
                           </Button>
                         )}
                         {onBasicAction &&
@@ -2295,7 +3204,7 @@ export function BattleMapPanel({
                                         type="button"
                                         disabled={isPending}
                                         className={cn(
-                                          "inline-flex items-center gap-0.5 h-7 px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap",
+                                          "inline-flex items-center gap-0.5 h-6 px-1.5 text-[9.5px] font-medium transition-colors whitespace-nowrap",
                                           !isDm && controlled.action_used
                                             ? "text-ink-muted opacity-60"
                                             : "text-parchment hover:bg-gold/15 hover:text-gold-bright",
@@ -2307,7 +3216,7 @@ export function BattleMapPanel({
                                     </PopoverTrigger>
                                     <GlossaryTerm
                                       term={act.glossaryKey}
-                                      className="no-underline inline-flex h-7 items-center border-l border-border/60 px-1 text-[9px] text-ink-muted hover:text-gold-bright"
+                                      className="no-underline inline-flex h-6 items-center border-l border-border/60 px-1 text-[8.5px] text-ink-muted hover:text-gold-bright"
                                     >
                                       ?
                                     </GlossaryTerm>
@@ -2391,7 +3300,7 @@ export function BattleMapPanel({
                                     handleBasicActionTap(controlled, act.type)
                                   }
                                   className={cn(
-                                    "inline-flex items-center gap-0.5 h-7 px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap",
+                                    "inline-flex items-center gap-0.5 h-6 px-1.5 text-[9.5px] font-medium transition-colors whitespace-nowrap",
                                     !isDm && controlled.action_used
                                       ? "text-ink-muted opacity-60"
                                       : "text-parchment hover:bg-gold/15 hover:text-gold-bright",
@@ -2402,7 +3311,7 @@ export function BattleMapPanel({
                                 </button>
                                 <GlossaryTerm
                                   term={act.glossaryKey}
-                                  className="no-underline inline-flex h-7 items-center border-l border-border/60 px-1 text-[9px] text-ink-muted hover:text-gold-bright"
+                                  className="no-underline inline-flex h-6 items-center border-l border-border/60 px-1 text-[8.5px] text-ink-muted hover:text-gold-bright"
                                 >
                                   ?
                                 </GlossaryTerm>

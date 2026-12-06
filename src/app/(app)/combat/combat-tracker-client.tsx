@@ -89,7 +89,10 @@ import {
   suggestMonsterAttackCondition,
   type AttackConditionOption,
 } from "@/game/combat/engine";
-import { classifyCombatSpell } from "@/game/combat/spell-mechanics";
+import {
+  classifyCombatSpell,
+  evaluateSpellCastEligibility,
+} from "@/game/combat/spell-mechanics";
 import { classifyFloatingCombatFeedback } from "@/game/combat/floating-feedback";
 import { useCombatVfxStore } from "@/stores/combat-vfx-store";
 import { getConditionSummary } from "@/game/rules/glossary";
@@ -2441,7 +2444,20 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       toast.info(`${caster.name} belum memiliki mantra di Spellbook.`);
       return;
     }
-    const firstSpell = pc.spells[0]!;
+    const firstSpell =
+      pc.spells.find(
+        (sp) =>
+          evaluateSpellCastEligibility({
+            castingTime: sp.castingTime,
+            spellName: sp.name,
+            spellLevel: sp.level,
+            actionUsed: caster.action_used,
+            bonusActionUsed: caster.bonus_action_used,
+            reactionUsed: caster.reaction_used,
+            spellSlots: pc.spellSlots,
+            isDm: data.isDm,
+          }).allowed,
+      ) ?? pc.spells[0]!;
     const profile = classifyCombatSpell({
       name: firstSpell.name,
       slug: firstSpell.slug,
@@ -2464,27 +2480,102 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     );
   }
 
-  function handleCastCombatSpell(e: React.FormEvent) {
-    e.preventDefault();
-    if (!activeEncounter || !data.activeCampaignId || !spellCaster || !selectedSpellId) {
+  function handleDirectAttackFromMap(opts: {
+    attacker: EncounterCombatantRow;
+    target: EncounterCombatantRow;
+    inventoryItemId: string | null;
+    weaponName: string;
+  }) {
+    if (!activeEncounter) return;
+    if (!data.isDm && requireDmApproval && data.activeCampaignId) {
+      startTransition(async () => {
+        const res = await requestPlayerAttackApprovalAction({
+          campaignId: data.activeCampaignId!,
+          encounterId: activeEncounter.id,
+          attackerCombatantId: opts.attacker.id,
+          targetCombatantId: opts.target.id,
+          weaponName: opts.weaponName,
+          inventoryItemId: opts.inventoryItemId,
+        });
+        if (!res.ok) {
+          const msg = res.error ?? "Gagal mengajukan serangan ke DM.";
+          if (useLandscapePortalStore.getState().isFullscreen) {
+            useLandscapePortalStore.getState().showInStageToast(msg, "error");
+          } else {
+            toast.error(msg);
+          }
+          return;
+        }
+        const okMsg = `⚔️ Ajuan serang (${opts.weaponName} → ${opts.target.name}) terkirim ke DM!`;
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore.getState().showInStageToast(okMsg, "info");
+        } else {
+          toast.info(okMsg, { id: "atk-req-sent", duration: 4000 });
+        }
+      });
       return;
     }
-    recordTurnUndoPoint(`Mantra (${spellCaster.name})`);
+
+    runAuthoritativeAttack({
+      encounterId: activeEncounter.id,
+      attackerId: opts.attacker.id,
+      targetId: opts.target.id,
+      mode: "normal",
+      inventoryItemId: opts.inventoryItemId,
+    });
+  }
+
+  function executeCombatSpell(opts: {
+    caster: EncounterCombatantRow;
+    spellId: string;
+    targetId: string | null;
+    rollMode?: "normal" | "advantage" | "disadvantage";
+  }) {
+    if (!activeEncounter || !data.activeCampaignId) return;
+    recordTurnUndoPoint(`Mantra (${opts.caster.name})`);
     startTransition(async () => {
       const res = await castCombatSpellAction({
         campaignId: data.activeCampaignId!,
         encounterId: activeEncounter.id,
-        casterCombatantId: spellCaster.id,
-        spellId: selectedSpellId,
-        targetCombatantId: spellTargetId || null,
-        rollMode: spellRollMode,
+        casterCombatantId: opts.caster.id,
+        spellId: opts.spellId,
+        targetCombatantId: opts.targetId,
+        rollMode: opts.rollMode ?? "normal",
       });
       if (!res.ok || !res.data) {
-        toast.error(res.error ?? "Gagal merapal mantra.");
+        const msg = res.error ?? "Gagal merapal mantra.";
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore.getState().showInStageToast(msg, "error");
+        } else {
+          toast.error(msg);
+        }
         return;
       }
       const d = res.data;
       setSpellCaster(null);
+
+      // 0ms Optimistic Action / Bonus Action / Reaction update for caster + Target HP update
+      setLiveCombatantPatches((prev) => {
+        const next: Record<string, Partial<EncounterCombatantRow>> = {
+          ...prev,
+          [opts.caster.id]: {
+            ...prev[opts.caster.id],
+            ...(d.economy === "bonus_action"
+              ? { bonus_action_used: true }
+              : d.economy === "reaction"
+                ? { reaction_used: true }
+                : { action_used: true }),
+          },
+        };
+        if (d.targetId && d.targetHpAfter !== null) {
+          next[d.targetId] = {
+            ...prev[d.targetId],
+            hp_current: d.targetHpAfter,
+            conditions: d.targetConditions,
+          };
+        }
+        return next;
+      });
 
       if (d.targetId && d.targetHpAfter !== null) {
         const prevTarget = activeEncounter.combatants.find((c) => c.id === d.targetId);
@@ -2506,14 +2597,6 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           });
           if (vfx.length > 0) useCombatVfxStore.getState().emitVfx(d.targetId, vfx);
         }
-        setLiveCombatantPatches((prev) => ({
-          ...prev,
-          [d.targetId!]: {
-            ...prev[d.targetId!],
-            hp_current: d.targetHpAfter!,
-            conditions: d.targetConditions,
-          },
-        }));
       }
 
       // Show center-screen 3D Dice Overlay for Attack / Heal / Save spells!
@@ -2568,10 +2651,29 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             suggestedTargetId: d.targetId,
           });
         }
-        toast.info(d.summary, { id: "combat-spell-save", duration: 5000 });
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore.getState().showInStageToast(d.summary, "info");
+        } else {
+          toast.info(d.summary, { id: "combat-spell-save", duration: 5000 });
+        }
       } else {
-        toast.success(d.summary, { id: "combat-spell-utility", duration: 4500 });
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore.getState().showInStageToast(d.summary, "success");
+        } else {
+          toast.success(d.summary, { id: "combat-spell-utility", duration: 4500 });
+        }
       }
+    });
+  }
+
+  function handleCastCombatSpell(e: React.FormEvent) {
+    e.preventDefault();
+    if (!spellCaster || !selectedSpellId) return;
+    executeCombatSpell({
+      caster: spellCaster,
+      spellId: selectedSpellId,
+      targetId: spellTargetId || null,
+      rollMode: spellRollMode,
     });
   }
 
@@ -3580,6 +3682,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 onOpenAddCombatant={() => setAddCombOpen(true)}
                 onQuickAttack={openAttackDialog}
                 onQuickSpell={openSpellDialog}
+                onDirectAttackTarget={handleDirectAttackFromMap}
+                onDirectCastSpell={({ caster, spellId, targetId }) =>
+                  executeCombatSpell({ caster, spellId, targetId })
+                }
                 onStartCombat={() => handleStatusToggle("active")}
                 onToggleVisibility={handleToggleEncounterVisibility}
                 onRequestPartyInitiative={handleRequestPartyInitiative}
@@ -5823,10 +5929,31 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                               }
                             }
                           }}
-                          options={spells.map((sp) => ({
-                            value: sp.spellId,
-                            label: `${sp.name} (${sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`} · ${getSpellRangeSquares(sp.rangeText).label})`,
-                          }))}
+                          options={spells.map((sp) => {
+                            const elig = evaluateSpellCastEligibility({
+                              castingTime: sp.castingTime,
+                              spellName: sp.name,
+                              spellLevel: sp.level,
+                              actionUsed: spellCaster.action_used,
+                              bonusActionUsed: spellCaster.bonus_action_used,
+                              reactionUsed: spellCaster.reaction_used,
+                              spellSlots: pc?.spellSlots,
+                              isDm: data.isDm,
+                            });
+                            const econTag =
+                              elig.economy === "bonus_action"
+                                ? " · Bonus"
+                                : elig.economy === "reaction"
+                                  ? " · Reaksi"
+                                  : "";
+                            return {
+                              value: sp.spellId,
+                              disabled: !elig.allowed,
+                              label: `${sp.name} (${sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`}${econTag} · ${getSpellRangeSquares(sp.rangeText).label})${
+                                !elig.allowed && elig.reason ? ` — ${elig.reason}` : ""
+                              }`,
+                            };
+                          })}
                         />
                       </div>
 

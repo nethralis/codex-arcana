@@ -1417,17 +1417,22 @@ export function DmActionHub({
                       size="xs"
                       onClick={() => setHubOpen(false)}
                       className={cn(
-                        "col-span-2 font-semibold",
+                        "col-span-2 w-full min-w-0 max-w-full overflow-hidden font-semibold",
                         effectiveHasCombat
                           ? "bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90"
                           : "border border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15",
                       )}
                     >
-                      <Link href="/combat">
-                        <Swords className="size-3.5" />
-                        {effectiveHasCombat
-                          ? `Lompat ke Combat: ${effectiveEncounterName ?? "Aktif"}`
-                          : "Buka Combat Tracker"}
+                      <Link
+                        href="/combat"
+                        className="flex w-full min-w-0 max-w-full items-center justify-center gap-1.5 overflow-hidden"
+                      >
+                        <Swords className="size-3.5 shrink-0" />
+                        <span className="min-w-0 truncate">
+                          {effectiveHasCombat
+                            ? `Lompat ke Combat: ${effectiveEncounterName ?? "Aktif"}`
+                            : "Buka Combat Tracker"}
+                        </span>
                       </Link>
                     </Button>
                   </div>

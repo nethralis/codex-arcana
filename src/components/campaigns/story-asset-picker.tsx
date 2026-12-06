@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Compass,
+  FolderUp,
   Gem,
   Grid2x2,
   Image as ImageIcon,
@@ -11,6 +12,7 @@ import {
   Search,
   Upload,
   Users,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -22,7 +24,11 @@ import {
   type CatalogAssetEntry,
 } from "@/game/adventures/asset-catalog";
 import type { GlobalAssetRow } from "@/types/database";
-import { createBrowserSupabaseClient } from "@/lib/supabase/client";
+import {
+  BULK_BIOME_PRESETS,
+  formatAssetTitleFromFilename,
+  uploadAssetFileWithTimeout,
+} from "@/lib/media/image-upload";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -94,7 +100,6 @@ export function StoryAssetPicker({
   kind,
   value,
   onChange,
-  userId,
   label,
   compact = false,
 }: StoryAssetPickerProps) {
@@ -106,7 +111,19 @@ export function StoryAssetPicker({
   const [uploading, setUploading] = useState(false);
   const [devAssets, setDevAssets] = useState<GlobalAssetRow[]>([]);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const bulkFileRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
+
+  // Bulk Upload state inside Galeri Aset
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkCategory, setBulkCategory] =
+    useState<AssetGalleryTabKey>(defaultTab);
+  const [bulkBiome, setBulkBiome] = useState<string>("Dungeon");
+  const [bulkProgress, setBulkProgress] = useState<{
+    current: number;
+    total: number;
+    currentName: string;
+  } | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -190,49 +207,29 @@ export function StoryAssetPicker({
     activeTab === "world_map";
 
   function handleOpenGallery() {
-    setActiveTab(resolveDefaultGalleryTabForKind(kind));
+    const resolved = resolveDefaultGalleryTabForKind(kind);
+    setActiveTab(resolved);
+    setBulkCategory(resolved);
     setBiomeFilter("ALL");
     setSearchQuery("");
+    setBulkOpen(false);
     setGalleryOpen(true);
   }
 
-  async function compressImageFallback(
-    file: File,
-    maxDim: number,
-  ): Promise<string | null> {
-    return new Promise((resolve) => {
-      const objectUrl = URL.createObjectURL(file);
-      const img = new window.Image();
-      img.onload = () => {
-        try {
-          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-          const w = Math.max(1, Math.round((img.width || 1) * scale));
-          const h = Math.max(1, Math.round((img.height || 1) * scale));
-          const canvas = document.createElement("canvas");
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext("2d");
-          if (!ctx) {
-            URL.revokeObjectURL(objectUrl);
-            resolve(null);
-            return;
-          }
-          ctx.drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
-          URL.revokeObjectURL(objectUrl);
-          // Cap fallback data URL at ~220 KB so story JSON never exceeds Server Action limits
-          resolve(dataUrl.length <= 240_000 ? dataUrl : null);
-        } catch {
-          URL.revokeObjectURL(objectUrl);
-          resolve(null);
-        }
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(objectUrl);
-        resolve(null);
-      };
-      img.src = objectUrl;
-    });
+  function getTabAssetCount(tabKey: AssetGalleryTabKey): number {
+    const dynamicCount = devAssets.filter((a) => a.category === tabKey).length;
+    if (devAssets.length >= 10) return dynamicCount;
+    if (dynamicCount === 0) return getCatalogAssetsForTab(tabKey).length;
+    const builtin = getCatalogAssetsForTab(tabKey);
+    const seen = new Set(
+      devAssets
+        .filter((a) => a.category === tabKey)
+        .map((a) => a.image_url.replace(/[?&]v=\d+/g, "").toLowerCase()),
+    );
+    const nonDupBuiltin = builtin.filter(
+      (b) => !seen.has(b.url.replace(/[?&]v=\d+/g, "").toLowerCase()),
+    );
+    return dynamicCount + nonDupBuiltin.length;
   }
 
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -241,95 +238,114 @@ export function StoryAssetPicker({
     e.target.value = "";
     if (!file) return;
 
-    const maxBytes = isWideUpload ? 8 * 1024 * 1024 : 5 * 1024 * 1024;
-    if (file.size > maxBytes) {
-      toast.error(
-        `Ukuran gambar maksimal ${Math.round(maxBytes / (1024 * 1024))} MB.`,
-      );
-      return;
-    }
-
     setUploading(true);
     try {
-      const supabase = createBrowserSupabaseClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      // Always prioritize live auth.uid() first so Storage RLS folder check passes reliably
-      const ownerPrefix = user?.id || userId;
-      let lastUploadError: string | null = null;
-
-      if (ownerPrefix) {
-        const primaryBucket = isWideUpload ? "world-maps" : "portraits";
-        const bucketOrder =
-          primaryBucket === "world-maps"
-            ? (["world-maps", "portraits"] as const)
-            : (["portraits", "world-maps"] as const);
-        const rawExt = (file.name.split(".").pop() || "png")
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, "");
-        const ext =
-          rawExt === "jpg" || rawExt === "jpeg" || rawExt === "webp" || rawExt === "png"
-            ? rawExt
-            : "png";
-        const contentType =
-          file.type && file.type.startsWith("image/")
-            ? file.type
-            : ext === "jpg" || ext === "jpeg"
-              ? "image/jpeg"
-              : ext === "webp"
-                ? "image/webp"
-                : "image/png";
-        const filePath = `${ownerPrefix}/story-${kind}-${Date.now()}.${ext}`;
-
-        for (const bucket of bucketOrder) {
-          const { error } = await supabase.storage
-            .from(bucket)
-            .upload(filePath, file, {
-              upsert: true,
-              contentType,
-              cacheControl: "3600",
-            });
-
-          if (!error) {
-            const { data: pub } = supabase.storage
-              .from(bucket)
-              .getPublicUrl(filePath);
-            if (mountedRef.current) {
-              onChange(pub.publicUrl);
-              toast.success("Gambar berhasil diunggah!");
-            }
-            return;
-          }
-          lastUploadError = error.message;
-        }
-      }
-
-      // Compact resized fallback (never inject raw multi-MB Base64 into story state)
-      const compactUrl = await compressImageFallback(
+      const result = await uploadAssetFileWithTimeout({
         file,
-        isWideUpload ? 960 : 512,
-      );
-      if (compactUrl && mountedRef.current) {
-        onChange(compactUrl);
-        toast.success("Gambar lokal terkompresi diterapkan.");
-        return;
-      }
+        folder: kind,
+        isWide: isWideUpload,
+        scope: "campaign",
+        timeoutMs: 25_000,
+      });
 
-      toast.error(
-        lastUploadError
-          ? `Gagal mengunggah gambar: ${lastUploadError}`
-          : "Gagal mengunggah gambar. Pastikan format PNG/JPG/WebP dan ukuran di bawah 5 MB.",
-      );
+      if (mountedRef.current) {
+        onChange(result.url);
+        toast.success("Gambar berhasil diunggah!");
+      }
     } catch (err) {
       toast.error(
         err instanceof Error
-          ? `Upload gagal: ${err.message}`
-          : "Terjadi kesalahan saat mengunggah gambar.",
+          ? err.message
+          : "Gagal mengunggah gambar. Silakan coba lagi.",
       );
     } finally {
       if (mountedRef.current) {
         setUploading(false);
+      }
+    }
+  }
+
+  async function handleBulkFilesSelected(
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    e.stopPropagation();
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0) return;
+
+    const targetCategory = bulkCategory;
+    const targetBiome = bulkBiome.trim() || "Umum";
+    const wideBulk =
+      targetCategory === "battle_map" ||
+      targetCategory === "scene" ||
+      targetCategory === "world_map";
+
+    let succeeded = 0;
+    let failed = 0;
+    let firstError = "";
+    const uploadedRows: GlobalAssetRow[] = [];
+
+    try {
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i]!;
+        const cleanTitle = formatAssetTitleFromFilename(file.name);
+        if (mountedRef.current) {
+          setBulkProgress({
+            current: i + 1,
+            total: files.length,
+            currentName: cleanTitle,
+          });
+        }
+
+        try {
+          const result = await uploadAssetFileWithTimeout({
+            file,
+            folder: targetCategory,
+            isWide: wideBulk,
+            scope: "campaign",
+            registerInGallery: {
+              title: cleanTitle,
+              category: targetCategory,
+              biome: targetBiome,
+            },
+            timeoutMs: 25_000,
+          });
+          succeeded += 1;
+          if (result.asset) {
+            uploadedRows.push(result.asset);
+            if (mountedRef.current) {
+              setDevAssets((prev) => [result.asset!, ...prev]);
+            }
+          }
+        } catch (err) {
+          failed += 1;
+          if (!firstError) {
+            firstError =
+              err instanceof Error ? err.message : "Gagal mengunggah file.";
+          }
+        }
+      }
+
+      if (mountedRef.current && uploadedRows.length > 0) {
+        setActiveTab(targetCategory);
+        setBiomeFilter("ALL");
+      }
+
+      if (succeeded > 0 && failed === 0) {
+        toast.success(
+          `${succeeded} aset berhasil diunggah & langsung tersedia di Galeri Aset!`,
+        );
+        if (mountedRef.current) setBulkOpen(false);
+      } else if (succeeded > 0 && failed > 0) {
+        toast.warning(
+          `${succeeded} aset berhasil, ${failed} gagal (${firstError}).`,
+        );
+      } else {
+        toast.error(firstError || "Semua unggahan bulk gagal. Silakan coba lagi.");
+      }
+    } finally {
+      if (mountedRef.current) {
+        setBulkProgress(null);
       }
     }
   }
@@ -392,22 +408,168 @@ export function StoryAssetPicker({
       <Dialog open={galleryOpen} onOpenChange={setGalleryOpen}>
         <DialogContent className="!flex !flex-col !overflow-hidden w-[95vw] max-w-3xl h-[84dvh] max-h-[680px] border-gold/45 bg-obsidian !p-0 !gap-0 text-parchment">
           <DialogHeader className="shrink-0 border-b border-border bg-gradient-to-r from-[#231b0e] via-obsidian to-[#131822] px-4 py-3 text-left space-y-2.5 pr-10">
-            <div>
-              <DialogTitle className="font-display text-base sm:text-lg text-gold-bright flex items-center gap-2">
-                <ImageIcon className="size-4 text-gold" />
-                Galeri Aset Codex Arcana
-              </DialogTitle>
-              <DialogDescription className="text-[11px] text-ink-secondary">
-                {activeTabMeta.shortDesc} Diurutkan rapi berdasarkan Tema/Bioma + A–Z.
-              </DialogDescription>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <DialogTitle className="font-display text-base sm:text-lg text-gold-bright flex items-center gap-2">
+                  <ImageIcon className="size-4 text-gold" />
+                  Galeri Aset Codex Arcana
+                </DialogTitle>
+                <DialogDescription className="text-[11px] text-ink-secondary">
+                  {activeTabMeta.shortDesc} Diurutkan rapi berdasarkan Tema/Bioma + A–Z.
+                </DialogDescription>
+              </div>
+              <Button
+                type="button"
+                size="xs"
+                variant={bulkOpen ? "default" : "outline"}
+                disabled={bulkProgress !== null}
+                onClick={() => {
+                  setBulkCategory(activeTab);
+                  setBulkOpen((prev) => !prev);
+                }}
+                className={cn(
+                  "shrink-0 font-semibold",
+                  bulkOpen
+                    ? "bg-gold text-abyss hover:bg-gold-bright"
+                    : "border-gold/50 bg-abyss text-gold-bright hover:bg-gold/15",
+                )}
+              >
+                <FolderUp className="size-3.5" />
+                📤 Upload Banyak Aset (Bulk)
+              </Button>
             </div>
+
+            {/* Bulk Upload Inline Panel inside Galeri Aset */}
+            {bulkOpen && (
+              <div className="rounded-lg border border-gold/45 bg-abyss/95 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold text-gold-bright">
+                    Upload Banyak Aset Sekaligus ke Galeri Aset
+                  </p>
+                  {!bulkProgress && (
+                    <button
+                      type="button"
+                      onClick={() => setBulkOpen(false)}
+                      className="text-ink-muted hover:text-parchment"
+                      aria-label="Tutup panel bulk upload"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-ink-muted">Kategori</label>
+                    <select
+                      value={bulkCategory}
+                      disabled={bulkProgress !== null}
+                      onChange={(e) =>
+                        setBulkCategory(e.target.value as AssetGalleryTabKey)
+                      }
+                      className="h-8 w-full rounded-md border border-border bg-obsidian px-2 text-[11px] text-parchment"
+                    >
+                      {PICKER_TABS.map((t) => (
+                        <option key={t.key} value={t.key}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-ink-muted">
+                      Tema / Bioma
+                    </label>
+                    <Input
+                      value={bulkBiome}
+                      disabled={bulkProgress !== null}
+                      onChange={(e) => setBulkBiome(e.target.value)}
+                      list="story-bulk-biome-presets"
+                      placeholder="Dungeon, Hutan, Kota…"
+                      className="h-8 bg-obsidian border-border text-[11px]"
+                    />
+                    <datalist id="story-bulk-biome-presets">
+                      {BULK_BIOME_PRESETS.map((b) => (
+                        <option key={b} value={b} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  <div className="flex items-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={bulkProgress !== null}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        bulkFileRef.current?.click();
+                      }}
+                      className="h-8 w-full bg-gold text-abyss font-bold hover:bg-gold-bright text-[11px]"
+                    >
+                      {bulkProgress ? (
+                        <>
+                          <Loader2 className="size-3.5 animate-spin" />
+                          Mengunggah {bulkProgress.current}/{bulkProgress.total}…
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="size-3.5" />
+                          Pilih Banyak Gambar
+                        </>
+                      )}
+                    </Button>
+                    <input
+                      ref={bulkFileRef}
+                      type="file"
+                      multiple
+                      accept="image/*"
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => void handleBulkFilesSelected(e)}
+                      className="hidden"
+                    />
+                  </div>
+                </div>
+
+                {bulkProgress ? (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[10.5px] text-gold-bright">
+                      <span className="truncate">
+                        Mengunggah {bulkProgress.current}/{bulkProgress.total}:{" "}
+                        <strong>{bulkProgress.currentName}</strong>
+                      </span>
+                      <span className="font-mono">
+                        {Math.round(
+                          (bulkProgress.current / bulkProgress.total) * 100,
+                        )}
+                        %
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-obsidian">
+                      <div
+                        className="h-full bg-gold transition-all duration-200"
+                        style={{
+                          width: `${Math.round(
+                            (bulkProgress.current / bulkProgress.total) * 100,
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[10px] text-ink-muted">
+                    Nama aset dibuat otomatis dari nama file, dikompresi ringan agar cepat, dan langsung muncul di Galeri Aset untuk 1-klik pilih.
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Category Tabs: Battle Map (Top-Down) | Ilustrasi Lokasi (Scenery) | Peta Dunia | Token */}
             <div className="flex flex-wrap items-center gap-1.5">
               {visibleTabs.map((t) => {
                 const Icon = t.icon;
                 const active = activeTab === t.key;
-                const count = getCatalogAssetsForTab(t.key).length;
+                const count = getTabAssetCount(t.key);
                 return (
                   <button
                     key={t.key}

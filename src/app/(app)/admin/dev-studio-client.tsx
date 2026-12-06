@@ -4,6 +4,7 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   BookOpen,
+  FolderUp,
   Image as ImageIcon,
   Loader2,
   Megaphone,
@@ -42,7 +43,6 @@ import {
   devDeleteRacePortraitAction,
   devSeedBuiltinAssetsAction,
   devSeedBuiltinPortraitsAction,
-  devUploadAssetImageAction,
   devUpsertGlobalAssetAction,
   devUpsertGlobalItemAction,
   devUpsertGlobalMonsterAction,
@@ -50,6 +50,11 @@ import {
   devUpsertRacePortraitAction,
 } from "./actions";
 import type { SystemAnnouncementTone } from "@/lib/realtime/system-broadcast";
+import {
+  BULK_BIOME_PRESETS,
+  formatAssetTitleFromFilename,
+  uploadAssetFileWithTimeout,
+} from "@/lib/media/image-upload";
 import { RPG_PORTRAIT_PRESETS } from "@/components/characters/appearance-types";
 import { resolveItemIconUrl } from "@/game/items/rare-loot-catalog";
 import { resolveMonsterSprite } from "@/components/monsters/monster-sprites";
@@ -139,21 +144,25 @@ function ImageUploadButton({
   const [busy, setBusy] = useState(false);
 
   async function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
+    e.stopPropagation();
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
     setBusy(true);
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("folder", folder);
-      const res = await devUploadAssetImageAction(fd);
-      if (!res.ok || !res.data) {
-        toast.error(res.error ?? "Gagal mengunggah gambar.");
-        return;
-      }
-      onUploaded(res.data.url);
+      const result = await uploadAssetFileWithTimeout({
+        file,
+        folder,
+        isWide: folder === "assets",
+        scope: "dev",
+        timeoutMs: 25_000,
+      });
+      onUploaded(result.url);
       toast.success("Gambar berhasil diunggah ke Storage!");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Gagal mengunggah gambar.",
+      );
     } finally {
       setBusy(false);
     }
@@ -520,6 +529,108 @@ export function DevStudioClient({
   const [aBiome, setABiome] = useState("Umum");
   const [aImageUrl, setAImageUrl] = useState("");
   const [aTagsText, setATagsText] = useState("");
+
+  // Bulk Asset Upload modal state (Tab 3: Galeri Aset)
+  const bulkAssetInputRef = useRef<HTMLInputElement | null>(null);
+  const [bulkAssetModalOpen, setBulkAssetModalOpen] = useState(false);
+  const [bulkAssetCategory, setBulkAssetCategory] =
+    useState<GlobalAssetRow["category"]>("battle_map");
+  const [bulkAssetBiome, setBulkAssetBiome] = useState("Dungeon");
+  const [bulkAssetProgress, setBulkAssetProgress] = useState<{
+    current: number;
+    total: number;
+    currentName: string;
+  } | null>(null);
+
+  function openBulkAssetModal() {
+    setBulkAssetCategory(
+      assetCatFilter !== "all"
+        ? (assetCatFilter as GlobalAssetRow["category"])
+        : "battle_map",
+    );
+    setBulkAssetModalOpen(true);
+  }
+
+  async function handleDevBulkAssetFiles(
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    e.stopPropagation();
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0) return;
+
+    const targetCategory = bulkAssetCategory;
+    const targetBiome = bulkAssetBiome.trim() || "Umum";
+    const isWide =
+      targetCategory === "battle_map" ||
+      targetCategory === "scene" ||
+      targetCategory === "world_map";
+
+    let succeeded = 0;
+    let failed = 0;
+    let firstError = "";
+
+    try {
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i]!;
+        const cleanTitle = formatAssetTitleFromFilename(file.name);
+        setBulkAssetProgress({
+          current: i + 1,
+          total: files.length,
+          currentName: cleanTitle,
+        });
+
+        try {
+          const result = await uploadAssetFileWithTimeout({
+            file,
+            folder: targetCategory,
+            isWide,
+            scope: "dev",
+            registerInGallery: {
+              title: cleanTitle,
+              category: targetCategory as
+                | "battle_map"
+                | "scene"
+                | "world_map"
+                | "token"
+                | "item",
+              biome: targetBiome,
+            },
+            timeoutMs: 25_000,
+          });
+          succeeded += 1;
+          if (result.asset) {
+            setAssets((prev) => [result.asset!, ...prev]);
+          }
+        } catch (err) {
+          failed += 1;
+          if (!firstError) {
+            firstError =
+              err instanceof Error ? err.message : "Gagal mengunggah gambar.";
+          }
+        }
+      }
+
+      if (succeeded > 0) {
+        router.refresh();
+      }
+
+      if (succeeded > 0 && failed === 0) {
+        toast.success(
+          `${succeeded} aset berhasil diunggah & langsung aktif di Galeri Aset global!`,
+        );
+        setBulkAssetModalOpen(false);
+      } else if (succeeded > 0 && failed > 0) {
+        toast.warning(
+          `${succeeded} aset berhasil diunggah, ${failed} gagal (${firstError}).`,
+        );
+      } else {
+        toast.error(firstError || "Gagal mengunggah aset secara bulk.");
+      }
+    } finally {
+      setBulkAssetProgress(null);
+    }
+  }
 
   const filteredAssets = useMemo(() => {
     const q = assetSearch.trim().toLowerCase();
@@ -1241,6 +1352,16 @@ export function DevStudioClient({
                 className="border-gold/45 bg-abyss text-gold-bright hover:bg-gold/15"
               >
                 {isPending ? <Loader2 className="size-3.5 animate-spin" /> : "📥"} Muat Ulang Aset Bawaan
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={isPending || bulkAssetProgress !== null}
+                onClick={openBulkAssetModal}
+                className="border-emerald-400/50 bg-emerald-500/15 text-emerald-100 hover:bg-emerald-500/25 font-semibold"
+              >
+                <FolderUp className="size-3.5 text-emerald-300" /> 📤 Upload Banyak Aset (Bulk)
               </Button>
               <Button
                 type="button"
@@ -2339,6 +2460,152 @@ export function DevStudioClient({
               </div>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================================================================= */}
+      {/* MODAL: BULK UPLOAD BANYAK ASET SEKALIGUS (GALERI ASET GLOBAL)     */}
+      {/* ================================================================= */}
+      <Dialog
+        open={bulkAssetModalOpen}
+        onOpenChange={(next) => {
+          if (!bulkAssetProgress) setBulkAssetModalOpen(next);
+        }}
+      >
+        <DialogContent className="border-emerald-400/45 bg-obsidian text-parchment sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg text-gold-bright flex items-center gap-2">
+              <FolderUp className="size-4 text-emerald-300" />
+              Upload Banyak Aset Sekaligus (Bulk)
+            </DialogTitle>
+            <DialogDescription className="text-xs text-ink-secondary">
+              Pilih kategori &amp; tema bioma, lalu pilih banyak gambar sekaligus. Setiap gambar dikompresi otomatis, diberi nama rapi dari nama file, dan langsung muncul di Galeri Aset.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3.5">
+            <div className="space-y-1">
+              <label className="text-[11px] text-ink-muted">Kategori Aset</label>
+              <select
+                value={bulkAssetCategory}
+                disabled={bulkAssetProgress !== null}
+                onChange={(e) =>
+                  setBulkAssetCategory(
+                    e.target.value as GlobalAssetRow["category"],
+                  )
+                }
+                className="h-9 w-full rounded-md border border-border bg-abyss px-2.5 text-xs text-parchment"
+              >
+                {ASSET_CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] text-ink-muted">Tema / Bioma</label>
+              <Input
+                value={bulkAssetBiome}
+                disabled={bulkAssetProgress !== null}
+                onChange={(e) => setBulkAssetBiome(e.target.value)}
+                placeholder="Dungeon, Hutan, Kota, Tavern…"
+                className="bg-abyss border-border text-xs"
+              />
+              <div className="flex flex-wrap gap-1">
+                {BULK_BIOME_PRESETS.map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    disabled={bulkAssetProgress !== null}
+                    onClick={() => setBulkAssetBiome(b)}
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors",
+                      bulkAssetBiome === b
+                        ? "border-gold bg-gold/20 text-gold-bright font-semibold"
+                        : "border-border bg-abyss text-ink-muted hover:text-parchment",
+                    )}
+                  >
+                    {b}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {bulkAssetProgress && (
+              <div className="rounded-lg border border-gold/40 bg-abyss/90 p-3 space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-gold-bright">
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    <Loader2 className="size-3.5 animate-spin shrink-0" />
+                    Mengunggah {bulkAssetProgress.current}/
+                    {bulkAssetProgress.total}:{" "}
+                    <strong className="truncate">
+                      {bulkAssetProgress.currentName}
+                    </strong>
+                  </span>
+                  <span className="font-mono text-[11px] shrink-0">
+                    {Math.round(
+                      (bulkAssetProgress.current / bulkAssetProgress.total) * 100,
+                    )}
+                    %
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-obsidian">
+                  <div
+                    className="h-full bg-gold transition-all duration-200"
+                    style={{
+                      width: `${Math.round(
+                        (bulkAssetProgress.current / bulkAssetProgress.total) *
+                          100,
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <input
+              ref={bulkAssetInputRef}
+              type="file"
+              multiple
+              accept="image/*"
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => void handleDevBulkAssetFiles(e)}
+              className="hidden"
+            />
+
+            <DialogFooter>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={bulkAssetProgress !== null}
+                onClick={() => setBulkAssetModalOpen(false)}
+              >
+                Tutup
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={bulkAssetProgress !== null}
+                onClick={() => bulkAssetInputRef.current?.click()}
+                className="bg-gold text-abyss font-bold hover:bg-gold-bright"
+              >
+                {bulkAssetProgress ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin" />
+                    Mengunggah {bulkAssetProgress.current}/{bulkAssetProgress.total}…
+                  </>
+                ) : (
+                  <>
+                    <Upload className="size-3.5" />
+                    Pilih Banyak Gambar
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

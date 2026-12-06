@@ -26,6 +26,7 @@ import {
   Heart,
   Loader2,
   Lock,
+  LogOut,
   Moon,
   Pencil,
   Plus,
@@ -51,6 +52,7 @@ import {
   deleteCampaignNoteAction,
   deleteSessionAction,
   deleteTimelineEventAction,
+  leaveCampaignAction,
   linkCharacterToCampaignAction,
   regenerateCampaignInviteAction,
   removeCampaignMemberAction,
@@ -98,6 +100,7 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -118,6 +121,7 @@ export function CampaignDetailClient({
   const [isUploadingCover, setIsUploadingCover] = useState(false);
   const [playerShopOpen, setPlayerShopOpen] = useState(false);
   const [editInfoOpen, setEditInfoOpen] = useState(false);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
 
   // DM Party Column Quick Actions state
   const [partyCheckOpen, setPartyCheckOpen] = useState(false);
@@ -384,17 +388,32 @@ export function CampaignDetailClient({
   }
 
   function handleRemoveMember(targetUserId: string, name: string) {
+    if (targetUserId === data.userId) {
+      setLeaveConfirmOpen(true);
+      return;
+    }
     if (!window.confirm(`Keluarkan ${name} dari ${campaign.name}?`)) return;
     startTransition(async () => {
       const res = await removeCampaignMemberAction(campaign.id, targetUserId);
       if (res.ok) {
-        toast.success(
-          targetUserId === data.userId ? "Berhasil keluar dari campaign" : `${name} telah dikeluarkan`,
-        );
-        if (targetUserId === data.userId) router.push("/campaigns");
-        else scheduleGlobalRouterRefresh(() => router.refresh());
+        toast.success(`${name} telah dikeluarkan`);
+        scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
         toast.error(res.error ?? "Operasi diblokir");
+      }
+    });
+  }
+
+  function handleConfirmLeaveCampaign() {
+    startTransition(async () => {
+      const res = await leaveCampaignAction(campaign.id);
+      if (res.ok) {
+        toast.success(`Berhasil keluar dari campaign "${campaign.name}".`);
+        setLeaveConfirmOpen(false);
+        router.push("/campaigns");
+        router.refresh();
+      } else {
+        toast.error(res.error ?? "Gagal keluar dari campaign.");
       }
     });
   }
@@ -677,17 +696,29 @@ export function CampaignDetailClient({
               </div>
             )}
 
-            {/* Player-Accessible Village/Tavern Shop Button — ONLY visible when DM opened the shop */}
-            {!isDm && myMember?.character && effectiveShopOpen && data.campaignShop && (
-              <div className="shrink-0 flex items-center">
+            {/* Player Actions: Village/Tavern Shop Button + Keluar Campaign */}
+            {!isOwner && (
+              <div className="shrink-0 flex flex-wrap items-center gap-2">
+                {!isDm && myMember?.character && effectiveShopOpen && data.campaignShop && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setPlayerShopOpen(true)}
+                    className="bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90 shadow-md"
+                  >
+                    <Store className="size-4" />
+                    Toko Dibuka DM — Belanja
+                  </Button>
+                )}
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() => setPlayerShopOpen(true)}
-                  className="bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90 shadow-md"
+                  variant="outline"
+                  disabled={isPending}
+                  onClick={() => setLeaveConfirmOpen(true)}
+                  className="border-crimson-rpg/50 bg-crimson-rpg/10 text-crimson-soft hover:bg-crimson-rpg/25"
                 >
-                  <Store className="size-4" />
-                  Toko Dibuka DM — Belanja
+                  <LogOut className="size-3.5" /> Keluar Campaign
                 </Button>
               </div>
             )}
@@ -1937,6 +1968,40 @@ export function CampaignDetailClient({
           locale={locale}
         />
       )}
+      {/* Confirmation Dialog: Keluar Campaign */}
+      <Dialog open={leaveConfirmOpen} onOpenChange={setLeaveConfirmOpen}>
+        <DialogContent className="border-crimson-rpg/50 bg-obsidian text-parchment sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg text-crimson-soft flex items-center gap-2">
+              <LogOut className="size-4" /> Keluar dari Campaign?
+            </DialogTitle>
+            <DialogDescription className="text-xs text-ink-secondary leading-relaxed">
+              Kamu akan keluar dari{" "}
+              <strong className="text-parchment">{campaign.name}</strong> dan tautan karaktermu ke campaign ini akan dilepas (karaktermu sendiri tetap aman dan tidak dihapus).
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isPending}
+              onClick={() => setLeaveConfirmOpen(false)}
+              className="border-border bg-surface text-parchment"
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              disabled={isPending}
+              onClick={handleConfirmLeaveCampaign}
+              className="bg-crimson-rpg text-parchment font-semibold hover:bg-crimson-rpg/90"
+            >
+              {isPending && <Loader2 className="size-3.5 animate-spin" />}
+              Ya, Keluar Campaign
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

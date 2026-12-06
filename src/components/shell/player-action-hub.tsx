@@ -207,6 +207,21 @@ export function PlayerActionHub({
   } | null>(null);
   const centerBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Anti-clutter single top-center pill for live DM character edits (ZERO regular Sonner toast!)
+  const [dmQuickPill, setDmQuickPill] = useState<string | null>(null);
+  const dmQuickPillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showDmQuickPill = useCallback((message: string) => {
+    setDmQuickPill(message);
+    if (dmQuickPillTimerRef.current) {
+      clearTimeout(dmQuickPillTimerRef.current);
+    }
+    dmQuickPillTimerRef.current = setTimeout(() => {
+      setDmQuickPill(null);
+      dmQuickPillTimerRef.current = null;
+    }, 3400);
+  }, []);
+
   const showCenterBanner = useCallback(
     (
       banner: {
@@ -258,6 +273,9 @@ export function PlayerActionHub({
     return () => {
       if (centerBannerTimerRef.current) {
         clearTimeout(centerBannerTimerRef.current);
+      }
+      if (dmQuickPillTimerRef.current) {
+        clearTimeout(dmQuickPillTimerRef.current);
       }
     };
   }, []);
@@ -662,22 +680,41 @@ export function PlayerActionHub({
         return;
       }
 
-      // Live Quest/NPC item granted by DM -> auto-dismissing toast + instant Tas refresh!
+      // Live DM Quick-Edit anti-clutter top-center pill (NO regular Sonner toast!)
+      if (eventType === "character" && source === "dm_quick_notice" && meta) {
+        const targetUid =
+          typeof meta.targetUserId === "string" ? meta.targetUserId : null;
+        const charId =
+          typeof meta.characterId === "string" ? meta.characterId : null;
+        const msg = typeof meta.message === "string" ? meta.message : null;
+        const isForMe =
+          (targetUid && targetUid === currentUserId) ||
+          (charId && charId === effectiveCharacter?.id);
+        if (isForMe && msg) {
+          showDmQuickPill(msg);
+          void fetchLive({ force: true });
+        }
+        return;
+      }
+
+      // Live Quest/NPC item granted by DM -> auto-dismissing toast (skipped if DM quick pill handles it) + instant Tas refresh!
       if (eventType === "character" && source === "item_granted" && meta) {
         const recipients = Array.isArray(meta.recipients)
           ? (meta.recipients as Array<{ userId?: string }>)
           : [];
         const isRecipient = recipients.some((r) => r?.userId === currentUserId);
         if (isRecipient) {
-          const itemName =
-            typeof meta.itemName === "string" ? meta.itemName : "Item Baru";
-          const qty = typeof meta.quantity === "number" ? meta.quantity : 1;
-          const giver =
-            typeof meta.giverName === "string" ? meta.giverName : "DM";
-          toast.success(
-            `🎁 Kamu menerima ${qty}× ${itemName} dari ${giver}! (Masuk Tas · 📜 Quest)`,
-            { id: "item-granted-live", duration: 4500 },
-          );
+          if (meta.silentToast !== true) {
+            const itemName =
+              typeof meta.itemName === "string" ? meta.itemName : "Item Baru";
+            const qty = typeof meta.quantity === "number" ? meta.quantity : 1;
+            const giver =
+              typeof meta.giverName === "string" ? meta.giverName : "DM";
+            toast.success(
+              `🎁 Kamu menerima ${qty}× ${itemName} dari ${giver}! (Masuk Tas · 📜 Quest)`,
+              { id: "item-granted-live", duration: 4500 },
+            );
+          }
           void fetchLive({ force: true });
         }
         return;
@@ -694,10 +731,12 @@ export function PlayerActionHub({
               : "Companion Satwa";
           const companionDesc =
             typeof meta.description === "string" ? meta.description : null;
-          toast.success(
-            `🐾 ${companionName} kini menjadi Companion setiamu! Lihat di Avatar HUD.`,
-            { id: "companion-granted-live", duration: 4500 },
-          );
+          if (meta.silentToast !== true) {
+            toast.success(
+              `🐾 ${companionName} kini menjadi Companion setiamu! Lihat di Avatar HUD.`,
+              { id: "companion-granted-live", duration: 4500 },
+            );
+          }
           setLiveState((prev) => {
             const baseChar = prev?.activePlayerCharacter ?? initialCharacter;
             return {
@@ -1939,6 +1978,27 @@ export function PlayerActionHub({
           </DialogContent>
         )}
       </Dialog>
+
+      {/* Anti-Clutter Top-Center Pill for Live DM Character Edits (No Sonner toast!) */}
+      {dmQuickPill &&
+        (landscapeContainer
+          ? createPortal(
+              <div
+                role="status"
+                className="pointer-events-none absolute top-11 left-1/2 -translate-x-1/2 z-[65] max-w-[82%] truncate whitespace-nowrap rounded-full border border-gold/75 bg-obsidian/92 px-3.5 py-1 text-[11px] font-semibold text-gold-bright shadow-xl backdrop-blur-md"
+              >
+                {dmQuickPill}
+              </div>,
+              landscapeContainer,
+            )
+          : (
+              <div
+                role="status"
+                className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-[65] max-w-[90vw] truncate whitespace-nowrap rounded-full border border-gold/75 bg-obsidian/95 px-3.5 py-1.5 text-xs font-semibold text-gold-bright shadow-2xl backdrop-blur-md"
+              >
+                {dmQuickPill}
+              </div>
+            ))}
 
       {/* Global Boss Victory & Fair Loot Claim Pop-Up for Players */}
       <BossVictoryDialog

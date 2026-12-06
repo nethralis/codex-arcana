@@ -3,7 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { RULESET_IDS } from "@/game/rulesets";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  createAdminSupabaseClient,
+  createServerSupabaseClient,
+} from "@/lib/supabase/server";
 import type { CampaignRole } from "@/types/database";
 
 export interface CampaignActionResult<T = undefined> {
@@ -117,6 +120,83 @@ export async function removeCampaignMemberAction(
   revalidatePath("/", "layout");
   revalidatePath(`/campaigns/${campaignId}`);
   return { ok: true };
+}
+
+/**
+ * Cleanly removes the signed-in player/guest from a campaign:
+ * - Prevents campaign owner from leaving (owner should delete campaign instead).
+ * - Deletes membership row in `campaign_members`.
+ * - Unlinks user's characters from this `campaign_id` (`campaign_id = null`).
+ * - Switches `profiles.active_campaign_id` to next remaining campaign (or `null`) if needed.
+ */
+export async function leaveCampaignAction(
+  campaignId: string,
+): Promise<CampaignActionResult<{ nextActiveCampaignId: string | null }>> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: camp } = await admin
+    .from("campaigns")
+    .select("id, owner_id, name")
+    .eq("id", campaignId)
+    .maybeSingle();
+
+  if (!camp) return { ok: false, error: "Campaign tidak ditemukan." };
+  if (camp.owner_id === user.id) {
+    return {
+      ok: false,
+      error:
+        "Pembuat campaign tidak dapat keluar — gunakan Hapus Campaign jika ingin menutup campaign ini.",
+    };
+  }
+
+  const { error: delErr } = await admin
+    .from("campaign_members")
+    .delete()
+    .eq("campaign_id", campaignId)
+    .eq("user_id", user.id);
+
+  if (delErr) return { ok: false, error: delErr.message };
+
+  // Unlink user's characters from this campaign cleanly so they don't carry stale campaign_id
+  await admin
+    .from("characters")
+    .update({ campaign_id: null })
+    .eq("owner_id", user.id)
+    .eq("campaign_id", campaignId);
+
+  // Switch active_campaign_id to another remaining campaign (or null) if user just left their active campaign
+  const { data: profile } = await admin
+    .from("profiles")
+    .select("active_campaign_id")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  let nextActiveCampaignId: string | null = profile?.active_campaign_id ?? null;
+  if (profile?.active_campaign_id === campaignId) {
+    const { data: remaining } = await admin
+      .from("campaign_members")
+      .select("campaign_id")
+      .eq("user_id", user.id)
+      .order("joined_at", { ascending: false })
+      .limit(1);
+    nextActiveCampaignId = remaining?.[0]?.campaign_id ?? null;
+    await admin
+      .from("profiles")
+      .update({ active_campaign_id: nextActiveCampaignId })
+      .eq("id", user.id);
+  }
+
+  revalidatePath("/", "layout");
+  revalidatePath("/campaigns");
+  revalidatePath(`/campaigns/${campaignId}`);
+  revalidatePath("/party");
+  revalidatePath("/combat");
+  return { ok: true, data: { nextActiveCampaignId } };
 }
 
 export async function linkCharacterToCampaignAction(

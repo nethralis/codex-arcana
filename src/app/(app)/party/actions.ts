@@ -12,6 +12,7 @@ import type { ItemCategory, ItemRarity, Json } from "@/types/database";
 export interface PartyActionResult<T = undefined> {
   ok: boolean;
   error?: string;
+  notInCampaign?: boolean;
   data?: T;
 }
 
@@ -116,7 +117,7 @@ async function requireCampaignDmForCharacter(
     };
   }
 
-  const [charRes, linkRes] = await Promise.all([
+  const [charRes, linkRes, combatantRes] = await Promise.all([
     admin
       .from("characters")
       .select("*")
@@ -128,16 +129,52 @@ async function requireCampaignDmForCharacter(
       .eq("campaign_id", campaignId)
       .eq("character_id", characterId)
       .maybeSingle(),
+    admin
+      .from("encounter_combatants")
+      .select("id")
+      .eq("campaign_id", campaignId)
+      .eq("character_id", characterId)
+      .limit(1)
+      .maybeSingle(),
   ]);
 
   const charRow = charRes.data;
   if (!charRow) {
-    return { ok: false as const, error: "Karakter tidak ditemukan." };
-  }
-  if (charRow.campaign_id !== campaignId && !linkRes.data) {
     return {
       ok: false as const,
-      error: "Karakter ini tidak terdaftar dalam campaign aktif.",
+      notInCampaign: true as const,
+      error: "Belum memiliki karakter di campaign ini.",
+    };
+  }
+
+  // Validate strictly against the opened `campaignId` (never stale `active_campaign_id`):
+  // character belongs if campaign_id matches, explicitly linked on campaign_members,
+  // deployed in an encounter of this campaign, OR its owner is a member of this campaign.
+  let ownerIsCampaignMember = false;
+  if (
+    charRow.campaign_id !== campaignId &&
+    !linkRes.data &&
+    !combatantRes.data
+  ) {
+    const { data: ownerMem } = await admin
+      .from("campaign_members")
+      .select("id")
+      .eq("campaign_id", campaignId)
+      .eq("user_id", charRow.owner_id)
+      .maybeSingle();
+    ownerIsCampaignMember = Boolean(ownerMem);
+  }
+
+  if (
+    charRow.campaign_id !== campaignId &&
+    !linkRes.data &&
+    !combatantRes.data &&
+    !ownerIsCampaignMember
+  ) {
+    return {
+      ok: false as const,
+      notInCampaign: true as const,
+      error: "Belum memiliki karakter di campaign ini.",
     };
   }
 
@@ -152,7 +189,13 @@ export async function dmLoadPartyCharacterDetailAction(input: {
     input.campaignId,
     input.characterId,
   );
-  if (!auth.ok) return { ok: false, error: auth.error };
+  if (!auth.ok) {
+    return {
+      ok: false,
+      error: auth.error,
+      notInCampaign: "notInCampaign" in auth ? auth.notInCampaign : undefined,
+    };
+  }
 
   const { admin, charRow } = auth;
   const [abilRes, skillsRes, charSpellsRes, invRes, featRes, srdSpells] =
@@ -373,9 +416,32 @@ export async function dmUpdatePartyCharacterVitalsAction(input: {
     visibility: "party",
   });
 
-  await broadcastCampaignEventServer(input.campaignId, "character", "dm_edited", {
-    characterId: charRow.id,
-  });
+  const changedParts: string[] = [];
+  if (nextHp !== charRow.hit_points_current || nextTemp !== charRow.hit_points_temp) {
+    changedParts.push(
+      `HP ${nextHp}/${charRow.hit_points_max}${nextTemp > 0 ? ` (+${nextTemp})` : ""}`,
+    );
+  }
+  if (nextGp !== charRow.gp || nextSp !== charRow.sp || nextCp !== charRow.cp) {
+    changedParts.push(`${nextGp} GP${nextSp > 0 ? ` ${nextSp} SP` : ""}${nextCp > 0 ? ` ${nextCp} CP` : ""}`);
+  }
+  if (nextXp !== charRow.experience_points) {
+    changedParts.push(`${nextXp} XP`);
+  }
+  const quickMsg = `👑 DM memperbarui ${charRow.name}${
+    changedParts.length > 0 ? `: ${changedParts.join(" · ")}` : ""
+  }`;
+
+  await Promise.all([
+    broadcastCampaignEventServer(input.campaignId, "character", "dm_edited", {
+      characterId: charRow.id,
+    }),
+    broadcastCampaignEventServer(input.campaignId, "character", "dm_quick_notice", {
+      targetUserId: charRow.owner_id,
+      characterId: charRow.id,
+      message: quickMsg,
+    }),
+  ]);
 
   revalidatePath("/party");
   return {
@@ -431,6 +497,7 @@ export async function dmUpdatePartyCharacterSpellSlotAction(input: {
 
   if (error) return { ok: false, error: error.message };
 
+  const slotRemaining = Math.max(0, nextMax - nextUsed);
   await Promise.all([
     broadcastCampaignEventServer(input.campaignId, "character", "slots_updated", {
       characterId: charRow.id,
@@ -439,6 +506,11 @@ export async function dmUpdatePartyCharacterSpellSlotAction(input: {
     broadcastCampaignEventServer(input.campaignId, "combat", "slots_updated", {
       characterId: charRow.id,
       spellSlots: slots,
+    }),
+    broadcastCampaignEventServer(input.campaignId, "character", "dm_quick_notice", {
+      targetUserId: charRow.owner_id,
+      characterId: charRow.id,
+      message: `👑 DM memperbarui ${charRow.name}: Slot Lv ${input.spellLevel} (${slotRemaining}/${nextMax})`,
     }),
   ]);
 
@@ -465,6 +537,12 @@ export async function dmManagePartyInventoryAction(input: {
 
   if (input.op === "remove") {
     if (!input.itemId) return { ok: false, error: "ID item tidak valid." };
+    const { data: removedItem } = await admin
+      .from("character_inventory")
+      .select("name")
+      .eq("id", input.itemId)
+      .eq("character_id", charRow.id)
+      .maybeSingle();
     const { error } = await admin
       .from("character_inventory")
       .delete()
@@ -472,9 +550,16 @@ export async function dmManagePartyInventoryAction(input: {
       .eq("character_id", charRow.id);
     if (error) return { ok: false, error: error.message };
 
-    await broadcastCampaignEventServer(input.campaignId, "character", "dm_edited", {
-      characterId: charRow.id,
-    });
+    await Promise.all([
+      broadcastCampaignEventServer(input.campaignId, "character", "dm_edited", {
+        characterId: charRow.id,
+      }),
+      broadcastCampaignEventServer(input.campaignId, "character", "dm_quick_notice", {
+        targetUserId: charRow.owner_id,
+        characterId: charRow.id,
+        message: `👑 DM memperbarui ${charRow.name}: Menghapus ${removedItem?.name ?? "item"} dari Tas`,
+      }),
+    ]);
     return { ok: true };
   }
 
@@ -516,17 +601,30 @@ export async function dmManagePartyInventoryAction(input: {
     visibility: "party",
   });
 
-  await broadcastCampaignEventServer(
-    input.campaignId,
-    "character",
-    "item_granted",
-    {
-      itemName: cleanName,
-      quantity: qty,
-      giverName: "DM",
-      recipients: [{ userId: charRow.owner_id, characterId: charRow.id }],
-    },
-  );
+  await Promise.all([
+    broadcastCampaignEventServer(
+      input.campaignId,
+      "character",
+      "item_granted",
+      {
+        itemName: cleanName,
+        quantity: qty,
+        giverName: "DM",
+        silentToast: true,
+        recipients: [{ userId: charRow.owner_id, characterId: charRow.id }],
+      },
+    ),
+    broadcastCampaignEventServer(
+      input.campaignId,
+      "character",
+      "dm_quick_notice",
+      {
+        targetUserId: charRow.owner_id,
+        characterId: charRow.id,
+        message: `👑 DM memperbarui ${charRow.name}: +${qty}× ${cleanName} (Masuk Tas)`,
+      },
+    ),
+  ]);
 
   return { ok: true, data: { id: created.id } };
 }
@@ -593,17 +691,30 @@ export async function dmManagePartyCompanionAction(input: {
     visibility: "party",
   });
 
-  await broadcastCampaignEventServer(
-    input.campaignId,
-    "character",
-    "companion_granted",
-    {
-      targetUserId: charRow.owner_id,
-      characterName: charRow.name,
-      companionName: cleanName,
-      description: (input.description ?? "").trim() || null,
-    },
-  );
+  await Promise.all([
+    broadcastCampaignEventServer(
+      input.campaignId,
+      "character",
+      "companion_granted",
+      {
+        targetUserId: charRow.owner_id,
+        characterName: charRow.name,
+        companionName: cleanName,
+        description: (input.description ?? "").trim() || null,
+        silentToast: true,
+      },
+    ),
+    broadcastCampaignEventServer(
+      input.campaignId,
+      "character",
+      "dm_quick_notice",
+      {
+        targetUserId: charRow.owner_id,
+        characterId: charRow.id,
+        message: `👑 DM memperbarui ${charRow.name}: +Companion ${cleanName}`,
+      },
+    ),
+  ]);
 
   return { ok: true, data: { id: created.id } };
 }

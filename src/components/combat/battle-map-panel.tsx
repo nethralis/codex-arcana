@@ -1168,7 +1168,7 @@ export function BattleMapPanel({
             >
               {encounter.is_visible_to_players
                 ? "👁️ Terbuka ke Pemain"
-                : "🔒 Tersembunyi (Atur di ⚙️ Opsi DM)"}
+                : "🔒 Tersembunyi (Buka di Tab 🛡️ Fase Formasi)"}
             </Badge>
           )}
         </div>

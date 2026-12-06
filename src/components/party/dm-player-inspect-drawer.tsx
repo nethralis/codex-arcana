@@ -63,8 +63,11 @@ export function DmPlayerInspectDrawer({
 }) {
   const [tab, setTab] = useState<InspectTab>("vitals");
   const [detail, setDetail] = useState<DmInspectPlayerDetail | null>(null);
+  const [notInCampaignMsg, setNotInCampaignMsg] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
-  const loading = Boolean(open && characterId && detail?.id !== characterId);
+  const loading = Boolean(
+    open && characterId && detail?.id !== characterId && !notInCampaignMsg,
+  );
 
   // Editable Vitals Form States
   const [hpInput, setHpInput] = useState("0");
@@ -103,7 +106,8 @@ export function DmPlayerInspectDrawer({
   }
 
   useEffect(() => {
-    if (!open || !characterId) return;
+    if (!open) return;
+    if (!characterId) return;
     let cancelled = false;
     void dmLoadPartyCharacterDetailAction({
       campaignId,
@@ -111,9 +115,17 @@ export function DmPlayerInspectDrawer({
     }).then((res) => {
       if (cancelled) return;
       if (!res.ok || !res.data) {
+        if (res.notInCampaign) {
+          setDetail(null);
+          setNotInCampaignMsg(
+            res.error ?? "Belum memiliki karakter di campaign ini.",
+          );
+          return;
+        }
         toast.error(res.error ?? "Gagal memuat data karakter.");
         return;
       }
+      setNotInCampaignMsg(null);
       applyLoadedDetail(res.data);
     });
     return () => {
@@ -390,7 +402,17 @@ export function DmPlayerInspectDrawer({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-4 text-xs">
-          {loading || !detail ? (
+          {!characterId || notInCampaignMsg ? (
+            <div className="flex flex-col items-center justify-center rounded-md border border-gold/30 bg-abyss/80 px-5 py-10 text-center space-y-2.5">
+              <UserRound className="size-8 text-gold/70" />
+              <p className="font-display text-base font-semibold text-parchment">
+                Belum memiliki karakter di campaign ini
+              </p>
+              <p className="max-w-xs text-xs text-ink-secondary leading-relaxed">
+                Pemain <strong className="text-parchment">{playerDisplayName}</strong> belum membuat atau menautkan karakter ke campaign ini. Minta pemain memilih atau membuat karakter dari menu <strong>Karakter</strong> atau tab <strong>Anggota Campaign</strong>.
+              </p>
+            </div>
+          ) : loading || !detail ? (
             <div className="flex items-center justify-center py-12 text-ink-muted gap-2">
               <Loader2 className="size-4 animate-spin text-gold" />
               <span>Memuat data karakter…</span>

@@ -417,10 +417,10 @@ export function BossVictoryDialog({
             </div>
           </DialogHeader>
 
-          {/* Fixed-Size Internal Scrollable Body (header & tabs stay pinned, smooth native touch scroll!) */}
+          {/* Fixed-Size Internal Scrollable Body (scrollbar hidden + stable gutter so accordion NEVER shifts tab widths!) */}
           <div
             className={cn(
-              "flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] text-xs",
+              "flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [scrollbar-gutter:stable] text-xs",
               isLandscapeFullscreen ? "p-2.5 space-y-2" : "p-3.5 space-y-3",
             )}
           >

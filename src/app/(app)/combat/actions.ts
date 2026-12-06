@@ -1584,42 +1584,90 @@ export async function updateCombatantFieldsAction(
     .update(patch)
     .eq("id", combatantId)
     .select(
-      "campaign_id, encounter_id, kind, character_id, hp_current, hp_temp, death_save_successes, death_save_failures",
+      "campaign_id, encounter_id, kind, character_id, name, hp_current, hp_max, hp_temp, armor_class, conditions, is_concentrating, death_save_successes, death_save_failures",
     )
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
 
-  if (
-    updated?.kind === "pc" &&
-    updated.character_id &&
-    (patch.hp_current !== undefined ||
+  if (updated?.kind === "pc" && updated.character_id) {
+    if (
+      patch.hp_current !== undefined ||
       patch.hp_temp !== undefined ||
       patch.death_save_successes !== undefined ||
       patch.death_save_failures !== undefined ||
-      patch.conditions !== undefined)
-  ) {
-    await syncPcCombatantToCharacter(updated.character_id, {
-      hit_points_current: updated.hp_current,
-      hit_points_temp: updated.hp_temp,
-      death_save_successes: updated.death_save_successes,
-      death_save_failures: updated.death_save_failures,
-      ...(patch.conditions !== undefined
-        ? { active_conditions: patch.conditions }
-        : {}),
-    });
-    await broadcastCampaignEventServer(
-      updated.campaign_id,
-      "character",
-      "hp_updated",
-      {
-        characterId: updated.character_id,
-        hpCurrent: updated.hp_current,
-        hpTemp: updated.hp_temp,
+      patch.conditions !== undefined
+    ) {
+      await syncPcCombatantToCharacter(updated.character_id, {
+        hit_points_current: updated.hp_current,
+        hit_points_temp: updated.hp_temp,
+        death_save_successes: updated.death_save_successes,
+        death_save_failures: updated.death_save_failures,
         ...(patch.conditions !== undefined
-          ? { activeConditions: patch.conditions }
+          ? { active_conditions: patch.conditions }
           : {}),
-      },
-    );
+      });
+      await broadcastCampaignEventServer(
+        updated.campaign_id,
+        "character",
+        "hp_updated",
+        {
+          characterId: updated.character_id,
+          hpCurrent: updated.hp_current,
+          hpTemp: updated.hp_temp,
+          ...(patch.conditions !== undefined
+            ? { activeConditions: patch.conditions }
+            : {}),
+        },
+      );
+    }
+
+    // Build concise anti-clutter live pill notice for the owning player
+    const admin = createAdminSupabaseClient();
+    const { data: charRow } = await admin
+      .from("characters")
+      .select("owner_id, name")
+      .eq("id", updated.character_id)
+      .maybeSingle();
+
+    if (charRow?.owner_id && updated.campaign_id) {
+      const parts: string[] = [];
+      if (patch.hp_current !== undefined || patch.hp_temp !== undefined) {
+        parts.push(
+          `HP ${updated.hp_current}/${updated.hp_max}${updated.hp_temp > 0 ? ` (+${updated.hp_temp})` : ""}`,
+        );
+      }
+      if (patch.conditions !== undefined) {
+        const conds = Array.isArray(updated.conditions)
+          ? updated.conditions
+          : [];
+        parts.push(
+          conds.length > 0
+            ? `Status ${conds.slice(0, 3).join(", ")}`
+            : "Status dibersihkan",
+        );
+      }
+      if (patch.armor_class !== undefined) {
+        parts.push(`AC ${updated.armor_class}`);
+      }
+      if (patch.is_concentrating !== undefined) {
+        parts.push(
+          updated.is_concentrating ? "Konsentrasi Aktif" : "Konsentrasi Berhenti",
+        );
+      }
+      const msg = `👑 DM memperbarui ${charRow.name || updated.name}${
+        parts.length > 0 ? `: ${parts.join(" · ")}` : ""
+      }`;
+      await broadcastCampaignEventServer(
+        updated.campaign_id,
+        "character",
+        "dm_quick_notice",
+        {
+          targetUserId: charRow.owner_id,
+          characterId: updated.character_id,
+          message: msg,
+        },
+      );
+    }
   }
 
   if (updated?.campaign_id) {

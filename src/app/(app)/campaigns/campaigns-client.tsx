@@ -14,6 +14,7 @@ import {
   Download,
   KeyRound,
   Loader2,
+  LogOut,
   Plus,
   Trash2,
   Upload,
@@ -21,7 +22,10 @@ import {
 import { toast } from "sonner";
 import type { CampaignWithRole } from "@/lib/data/app-data";
 import { setActiveCampaignAction } from "@/app/(app)/actions";
-import { deleteCampaignAction } from "@/app/(app)/campaigns/actions";
+import {
+  deleteCampaignAction,
+  leaveCampaignAction,
+} from "@/app/(app)/campaigns/actions";
 import {
   createBlankCustomCampaignAction,
   duplicateCampaignAction,
@@ -62,6 +66,8 @@ export function CampaignsClient({
   const setJoinOpen = useUiStore((s) => s.setJoinCampaignOpen);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busyCampaignId, setBusyCampaignId] = useState<string | null>(null);
+  const [leaveTargetCamp, setLeaveTargetCamp] =
+    useState<CampaignWithRole | null>(null);
   const [isPending, startTransition] = useTransition();
 
   // "+ Buat Cerita Custom" quick dialog
@@ -132,6 +138,26 @@ export function CampaignsClient({
           return;
         }
         toast.success(`Campaign "${camp.name}" telah dihapus.`);
+        router.refresh();
+      } finally {
+        setBusyCampaignId(null);
+      }
+    });
+  }
+
+  function handleConfirmLeaveCampaign() {
+    if (!leaveTargetCamp) return;
+    const camp = leaveTargetCamp;
+    setBusyCampaignId(camp.id);
+    startTransition(async () => {
+      try {
+        const res = await leaveCampaignAction(camp.id);
+        if (!res.ok) {
+          toast.error(res.error ?? "Gagal keluar dari campaign.");
+          return;
+        }
+        toast.success(`Berhasil keluar dari campaign "${camp.name}".`);
+        setLeaveTargetCamp(null);
         router.refresh();
       } finally {
         setBusyCampaignId(null);
@@ -402,16 +428,28 @@ export function CampaignsClient({
                       </ActionTooltip>
                     </div>
                   ) : (
-                    <span className="text-xs text-ink-muted">
-                      Kesulitan:{" "}
-                      {camp.difficulty === "casual"
-                        ? "Santai"
-                        : camp.difficulty === "standard"
-                          ? "Standar"
-                          : camp.difficulty === "hard"
-                            ? "Sulit"
-                            : "Mematikan"}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-ink-muted">
+                        Kesulitan:{" "}
+                        {camp.difficulty === "casual"
+                          ? "Santai"
+                          : camp.difficulty === "standard"
+                            ? "Standar"
+                            : camp.difficulty === "hard"
+                              ? "Sulit"
+                              : "Mematikan"}
+                      </span>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={isPending}
+                        onClick={() => setLeaveTargetCamp(camp)}
+                        className="border-crimson-rpg/45 bg-crimson-rpg/10 text-crimson-soft hover:bg-crimson-rpg/25"
+                      >
+                        <LogOut className="size-3" /> Keluar Campaign
+                      </Button>
+                    </div>
                   )}
 
                   <div className="flex items-center gap-2">
@@ -446,6 +484,47 @@ export function CampaignsClient({
 
       {/* 3 Paket Cerita D&D Siap Main (1-Klik Muat) */}
       <AdventurePacksGallery activeDmCampaign={activeDmCampaign} />
+
+      {/* Confirmation Dialog: Keluar Campaign */}
+      <Dialog
+        open={Boolean(leaveTargetCamp)}
+        onOpenChange={(open) => {
+          if (!open) setLeaveTargetCamp(null);
+        }}
+      >
+        <DialogContent className="border-crimson-rpg/50 bg-obsidian text-parchment sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg text-crimson-soft flex items-center gap-2">
+              <LogOut className="size-4" /> Keluar dari Campaign?
+            </DialogTitle>
+            <DialogDescription className="text-xs text-ink-secondary leading-relaxed">
+              Kamu akan keluar dari{" "}
+              <strong className="text-parchment">{leaveTargetCamp?.name}</strong>{" "}
+              dan tautan karaktermu ke campaign ini akan dilepas (karaktermu sendiri tetap aman dan tidak dihapus). Kamu bisa bergabung lagi kapan saja dengan kode undangan.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isPending}
+              onClick={() => setLeaveTargetCamp(null)}
+              className="border-border bg-surface text-parchment"
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              disabled={isPending}
+              onClick={handleConfirmLeaveCampaign}
+              className="bg-crimson-rpg text-parchment font-semibold hover:bg-crimson-rpg/90"
+            >
+              {isPending && <Loader2 className="size-3.5 animate-spin" />}
+              Ya, Keluar Campaign
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* "+ Buat Cerita Custom" Dialog */}
       <Dialog open={customOpen} onOpenChange={setCustomOpen}>

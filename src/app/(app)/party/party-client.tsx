@@ -193,7 +193,7 @@ export function PartyClient({
                 : member.availability === "tentative"
                   ? t.party.tentative
                   : t.party.unavailable;
-            const canDmInspect = Boolean(isDm && member.character);
+            const canDmInspect = Boolean(isDm && member.role !== "dm");
             return (
               <article
                 key={member.userId}
@@ -354,7 +354,8 @@ export function PartyClient({
             targetMember={skillCheckTarget}
           />
           <DmPlayerInspectDrawer
-            open={Boolean(inspectMember?.character)}
+            key={inspectMember?.userId ?? "none"}
+            open={Boolean(inspectMember)}
             onOpenChange={(open) => {
               if (!open) setInspectMember(null);
             }}

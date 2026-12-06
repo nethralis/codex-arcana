@@ -36,6 +36,8 @@ import {
   devDeleteGlobalMonsterAction,
   devDeleteGlobalSpellAction,
   devDeleteRacePortraitAction,
+  devSeedBuiltinAssetsAction,
+  devSeedBuiltinPortraitsAction,
   devUploadAssetImageAction,
   devUpsertGlobalAssetAction,
   devUpsertGlobalItemAction,
@@ -263,6 +265,40 @@ export function DevStudioClient({
         res.data.syncedCharacters > 0
           ? `Portrait disimpan & ${res.data.syncedCharacters} karakter pemain langsung tersinkron!`
           : "Portrait ras berhasil disimpan!",
+      );
+      router.refresh();
+    });
+  }
+
+  function handleSeedBuiltinPortraits() {
+    startTransition(async () => {
+      const res = await devSeedBuiltinPortraitsAction();
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal memuat ulang portrait bawaan.");
+        return;
+      }
+      setPortraits(res.data.portraits);
+      toast.success(
+        res.data.addedCount > 0
+          ? `📥 ${res.data.addedCount} portrait ras bawaan dimuat (total ${res.data.totalCount}).`
+          : `Semua portrait ras bawaan sudah lengkap di database (${res.data.totalCount} portrait).`,
+      );
+      router.refresh();
+    });
+  }
+
+  function handleSeedBuiltinAssets() {
+    startTransition(async () => {
+      const res = await devSeedBuiltinAssetsAction();
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal memuat ulang aset galeri bawaan.");
+        return;
+      }
+      setAssets(res.data.assets);
+      toast.success(
+        res.data.addedCount > 0
+          ? `📥 ${res.data.addedCount} aset galeri bawaan dimuat (total ${res.data.totalCount}).`
+          : `Semua aset galeri bawaan sudah lengkap di database (${res.data.totalCount} aset).`,
       );
       router.refresh();
     });
@@ -907,14 +943,26 @@ export function DevStudioClient({
                 );
               })}
             </div>
-            <Button
-              type="button"
-              size="sm"
-              onClick={openNewPortraitModal}
-              className="bg-gold text-abyss font-bold hover:bg-gold-bright"
-            >
-              <Plus className="size-3.5" /> Tambah Portrait Ras
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={isPending}
+                onClick={handleSeedBuiltinPortraits}
+                className="border-gold/45 bg-abyss text-gold-bright hover:bg-gold/15"
+              >
+                {isPending ? <Loader2 className="size-3.5 animate-spin" /> : "📥"} Muat Ulang Aset Bawaan
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={openNewPortraitModal}
+                className="bg-gold text-abyss font-bold hover:bg-gold-bright"
+              >
+                <Plus className="size-3.5" /> Tambah Portrait Ras
+              </Button>
+            </div>
           </div>
 
           <p className="text-xs text-ink-muted">
@@ -1124,13 +1172,23 @@ export function DevStudioClient({
                 );
               })}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Input
                 value={assetSearch}
                 onChange={(e) => setAssetSearch(e.target.value)}
                 placeholder="Cari aset…"
                 className="w-40 bg-abyss border-border text-xs h-8"
               />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={isPending}
+                onClick={handleSeedBuiltinAssets}
+                className="border-gold/45 bg-abyss text-gold-bright hover:bg-gold/15"
+              >
+                {isPending ? <Loader2 className="size-3.5 animate-spin" /> : "📥"} Muat Ulang Aset Bawaan
+              </Button>
               <Button
                 type="button"
                 size="sm"

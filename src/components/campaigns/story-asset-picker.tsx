@@ -142,7 +142,22 @@ export function StoryAssetPicker({
         biome: (a.biome || "Dungeon") as AssetBiome,
         isPixel: a.category === "token" || a.category === "item",
       }));
-    return [...dynamic, ...builtin];
+
+    // Once DB catalog is populated (>= 10 assets total), treat DB as authoritative so
+    // Dev Studio renames, category moves, replacements, & deletions reflect with zero duplicates!
+    if (devAssets.length >= 10) {
+      return dynamic;
+    }
+
+    if (dynamic.length === 0) return builtin;
+
+    const seenUrls = new Set(
+      dynamic.map((d) => d.url.replace(/[?&]v=\d+/g, "").toLowerCase()),
+    );
+    const nonDupBuiltin = builtin.filter(
+      (b) => !seenUrls.has(b.url.replace(/[?&]v=\d+/g, "").toLowerCase()),
+    );
+    return [...dynamic, ...nonDupBuiltin];
   }, [activeTab, devAssets]);
 
   const availableBiomes = useMemo(() => {

@@ -232,7 +232,8 @@ export function AppearanceStudio({
                   </button>
                 );
               })}
-              {racePortraits.map((preset) => {
+              {dynamicRacePortraits.length === 0 &&
+                racePortraits.map((preset) => {
                 const selected = value.portraitKey === preset.key;
                 const thumbSrc = resolvePresetPortraitPath(
                   preset,

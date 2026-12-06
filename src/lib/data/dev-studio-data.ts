@@ -1,5 +1,9 @@
 import "server-only";
 import { createAdminSupabaseClient } from "@/lib/supabase/server";
+import {
+  buildBuiltinGlobalAssetSeedRows,
+  buildBuiltinRacePortraitSeedRows,
+} from "./dev-studio-seeds";
 import type {
   GlobalAssetRow,
   GlobalRacePortraitRow,
@@ -110,9 +114,50 @@ export async function getDevStudioWorkspaceData(): Promise<DevStudioWorkspaceDat
     }
   }
 
+  let racePortraits: GlobalRacePortraitRow[] = portraitsRes.error
+    ? []
+    : (portraitsRes.data ?? []);
+  let globalAssets: GlobalAssetRow[] = assetsRes.error
+    ? []
+    : (assetsRes.data ?? []);
+
+  // Auto-seed all 60 built-in Race Portraits once when table is empty (idempotent)
+  if (!portraitsRes.error && racePortraits.length === 0) {
+    const seedRows = buildBuiltinRacePortraitSeedRows();
+    if (seedRows.length > 0) {
+      const { data: insertedPortraits } = await admin
+        .from("global_race_portraits")
+        .insert(seedRows)
+        .select("*")
+        .order("species_slug", { ascending: true })
+        .order("sort_order", { ascending: true })
+        .order("created_at", { ascending: true });
+      if (insertedPortraits) {
+        racePortraits = insertedPortraits;
+      }
+    }
+  }
+
+  // Auto-seed all built-in Gallery Assets once when table is empty (idempotent)
+  if (!assetsRes.error && globalAssets.length === 0) {
+    const seedAssetRows = buildBuiltinGlobalAssetSeedRows();
+    if (seedAssetRows.length > 0) {
+      const { data: insertedAssets } = await admin
+        .from("global_assets")
+        .insert(seedAssetRows)
+        .select("*")
+        .order("category", { ascending: true })
+        .order("biome", { ascending: true })
+        .order("title", { ascending: true });
+      if (insertedAssets) {
+        globalAssets = insertedAssets;
+      }
+    }
+  }
+
   return {
-    racePortraits: portraitsRes.error ? [] : (portraitsRes.data ?? []),
-    globalAssets: assetsRes.error ? [] : (assetsRes.data ?? []),
+    racePortraits,
+    globalAssets,
     items: itemsRes.data ?? [],
     monsters: monstersRes.data ?? [],
     spells: spellsRes.data ?? [],

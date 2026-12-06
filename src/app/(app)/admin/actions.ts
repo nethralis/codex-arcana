@@ -5,6 +5,12 @@ import { z } from "zod";
 import { requireDevAdminAction } from "@/lib/auth/dev-admin";
 import { createAdminSupabaseClient } from "@/lib/supabase/server";
 import { getPortraitsForSpecies } from "@/components/characters/appearance-types";
+import {
+  buildBuiltinGlobalAssetSeedRows,
+  buildBuiltinRacePortraitSeedRows,
+  filterMissingSeedAssets,
+  filterMissingSeedPortraits,
+} from "@/lib/data/dev-studio-seeds";
 import type {
   GlobalAssetRow,
   GlobalRacePortraitRow,
@@ -309,6 +315,57 @@ export async function devDeleteRacePortraitAction(
   };
 }
 
+/**
+ * Idempotently re-seeds any missing built-in Race Portraits (60 presets)
+ * into `global_race_portraits` without duplicating existing records.
+ */
+export async function devSeedBuiltinPortraitsAction(): Promise<
+  DevActionResult<{
+    addedCount: number;
+    totalCount: number;
+    portraits: GlobalRacePortraitRow[];
+  }>
+> {
+  const auth = await requireDevAdminAction();
+  if (!auth.ok) return { ok: false, status: auth.status, error: auth.error };
+
+  const admin = createAdminSupabaseClient();
+  const { data: existing, error: fetchErr } = await admin
+    .from("global_race_portraits")
+    .select("species_slug, image_url");
+
+  if (fetchErr) return { ok: false, error: fetchErr.message };
+
+  const candidates = buildBuiltinRacePortraitSeedRows();
+  const missing = filterMissingSeedPortraits(existing ?? [], candidates);
+
+  if (missing.length > 0) {
+    const { error: insertErr } = await admin
+      .from("global_race_portraits")
+      .insert(missing.map((m) => ({ ...m, created_by: auth.userId })));
+    if (insertErr) return { ok: false, error: insertErr.message };
+  }
+
+  const { data: allRows, error: reloadErr } = await admin
+    .from("global_race_portraits")
+    .select("*")
+    .order("species_slug", { ascending: true })
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true });
+
+  if (reloadErr) return { ok: false, error: reloadErr.message };
+
+  revalidateGlobalCatalogPaths();
+  return {
+    ok: true,
+    data: {
+      addedCount: missing.length,
+      totalCount: (allRows ?? []).length,
+      portraits: allRows ?? [],
+    },
+  };
+}
+
 // =============================================================================
 // 2. TAB 2: Ikon & Katalog Item Global CRUD
 // =============================================================================
@@ -536,6 +593,57 @@ export async function devDeleteGlobalAssetAction(
   if (error) return { ok: false, error: error.message };
   revalidateGlobalCatalogPaths();
   return { ok: true };
+}
+
+/**
+ * Idempotently re-seeds any missing built-in Gallery Assets (Battle Map Top-Down,
+ * Scenery, World Map, Monster/NPC Tokens, Item Icons) into `global_assets`.
+ */
+export async function devSeedBuiltinAssetsAction(): Promise<
+  DevActionResult<{
+    addedCount: number;
+    totalCount: number;
+    assets: GlobalAssetRow[];
+  }>
+> {
+  const auth = await requireDevAdminAction();
+  if (!auth.ok) return { ok: false, status: auth.status, error: auth.error };
+
+  const admin = createAdminSupabaseClient();
+  const { data: existing, error: fetchErr } = await admin
+    .from("global_assets")
+    .select("category, image_url");
+
+  if (fetchErr) return { ok: false, error: fetchErr.message };
+
+  const candidates = buildBuiltinGlobalAssetSeedRows();
+  const missing = filterMissingSeedAssets(existing ?? [], candidates);
+
+  if (missing.length > 0) {
+    const { error: insertErr } = await admin
+      .from("global_assets")
+      .insert(missing.map((m) => ({ ...m, created_by: auth.userId })));
+    if (insertErr) return { ok: false, error: insertErr.message };
+  }
+
+  const { data: allRows, error: reloadErr } = await admin
+    .from("global_assets")
+    .select("*")
+    .order("category", { ascending: true })
+    .order("biome", { ascending: true })
+    .order("title", { ascending: true });
+
+  if (reloadErr) return { ok: false, error: reloadErr.message };
+
+  revalidateGlobalCatalogPaths();
+  return {
+    ok: true,
+    data: {
+      addedCount: missing.length,
+      totalCount: (allRows ?? []).length,
+      assets: allRows ?? [],
+    },
+  };
 }
 
 // =============================================================================

@@ -10,6 +10,12 @@ import {
   getReputationTierMeta,
   resolveEffectiveShopFaction,
 } from "@/game/world/faction-reputation";
+import {
+  buildBuiltinGlobalAssetSeedRows,
+  buildBuiltinRacePortraitSeedRows,
+  filterMissingSeedAssets,
+  filterMissingSeedPortraits,
+} from "@/lib/data/dev-studio-seeds";
 
 describe("v1.21.0 Dev Studio dual security & Faction Reputation gameplay rules", () => {
   it("parses comma-separated DEV_ADMIN_EMAILS and enforces dual Dev Admin check", () => {
@@ -85,5 +91,38 @@ describe("v1.21.0 Dev Studio dual security & Faction Reputation gameplay rules",
     expect(formatFactionReputationBadge(factions[2]!, "id")).toBe(
       "⚔️ Geng Pelabuhan: Musuhan · Toko Dikunci",
     );
+  });
+
+  it("seeds all 60 built-in race portraits and all built-in gallery assets idempotently without duplicates", () => {
+    const portraitSeeds = buildBuiltinRacePortraitSeedRows();
+    expect(portraitSeeds.length).toBe(60);
+
+    // Re-seeding when all exist (even with ?v= cache-buster) returns 0 missing
+    const existingPortraits = portraitSeeds.map((p) => ({
+      species_slug: p.species_slug,
+      image_url: `${p.image_url}?v=1700000000000`,
+    }));
+    expect(filterMissingSeedPortraits(existingPortraits, portraitSeeds)).toHaveLength(0);
+
+    // Deleting 2 portraits makes re-seed restore ONLY those 2
+    expect(
+      filterMissingSeedPortraits(existingPortraits.slice(2), portraitSeeds),
+    ).toHaveLength(2);
+
+    const assetSeeds = buildBuiltinGlobalAssetSeedRows();
+    expect(assetSeeds.length).toBeGreaterThan(20);
+    expect(assetSeeds.some((a) => a.category === "battle_map")).toBe(true);
+    expect(assetSeeds.some((a) => a.category === "scene")).toBe(true);
+    expect(assetSeeds.some((a) => a.category === "world_map")).toBe(true);
+    expect(assetSeeds.some((a) => a.category === "token")).toBe(true);
+
+    const existingAssets = assetSeeds.map((a) => ({
+      category: a.category,
+      image_url: `${a.image_url}?v=1700000000000`,
+    }));
+    expect(filterMissingSeedAssets(existingAssets, assetSeeds)).toHaveLength(0);
+    expect(
+      filterMissingSeedAssets(existingAssets.slice(3), assetSeeds),
+    ).toHaveLength(3);
   });
 });

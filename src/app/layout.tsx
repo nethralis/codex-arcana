@@ -3,6 +3,7 @@ import { Cinzel, Inter, JetBrains_Mono } from "next/font/google";
 import { TooltipPreferencesProvider } from "@/components/ui/tooltip-preferences-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { PwaRegister } from "@/components/pwa/pwa-register";
+import { RecoveryHashRedirect } from "@/components/auth/recovery-hash-redirect";
 import "./globals.css";
 
 const displaySerif = Cinzel({
@@ -77,6 +78,7 @@ export default function RootLayout({
     >
       <body className="min-h-dvh bg-abyss text-parchment antialiased selection:bg-gold/25 selection:text-parchment">
         <TooltipPreferencesProvider>
+          <RecoveryHashRedirect />
           <PwaRegister />
           {children}
           <Toaster position="top-right" closeButton />

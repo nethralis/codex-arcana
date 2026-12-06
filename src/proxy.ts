@@ -7,6 +7,7 @@ const PUBLIC_PATHS = new Set([
   "/login",
   "/register",
   "/forgot-password",
+  "/reset-password",
 ]);
 
 function isPublicPath(pathname: string): boolean {
@@ -51,7 +52,26 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const { pathname, search } = request.nextUrl;
+  const { pathname, search, searchParams } = request.nextUrl;
+
+  // If a Supabase auth/recovery link accidentally lands on Home (`/`),
+  // forward immediately to `/auth/callback` (and `/reset-password` for recovery)!
+  if (
+    pathname === "/" &&
+    (searchParams.has("code") ||
+      (searchParams.has("token_hash") && searchParams.has("type")) ||
+      searchParams.get("type") === "recovery")
+  ) {
+    const callbackUrl = request.nextUrl.clone();
+    callbackUrl.pathname = "/auth/callback";
+    if (
+      searchParams.get("type") === "recovery" &&
+      !callbackUrl.searchParams.has("next")
+    ) {
+      callbackUrl.searchParams.set("next", "/reset-password");
+    }
+    return NextResponse.redirect(callbackUrl);
+  }
 
   if (!user && !isPublicPath(pathname)) {
     const loginUrl = request.nextUrl.clone();

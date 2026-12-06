@@ -1,5 +1,6 @@
 "use server";
 
+import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -19,6 +20,24 @@ export interface AuthActionResult {
   ok: boolean;
   error?: string;
   message?: string;
+}
+
+async function resolveRequestOrigin(): Promise<string> {
+  const hdrs = await headers();
+  const originHeader = hdrs.get("origin");
+  if (originHeader && /^https?:\/\//i.test(originHeader)) {
+    return originHeader.replace(/\/$/, "");
+  }
+  const forwardedHost = hdrs.get("x-forwarded-host") || hdrs.get("host");
+  if (forwardedHost) {
+    const proto =
+      hdrs.get("x-forwarded-proto") ||
+      (forwardedHost.includes("localhost") || forwardedHost.startsWith("127.")
+        ? "http"
+        : "https");
+    return `${proto}://${forwardedHost}`.replace(/\/$/, "");
+  }
+  return getPublicSupabaseEnv().siteUrl.replace(/\/$/, "");
 }
 
 function safeRedirectTarget(next?: string): string {
@@ -104,10 +123,10 @@ export async function requestPasswordResetAction(
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Enter a valid email address." };
   }
 
-  const { siteUrl } = getPublicSupabaseEnv();
+  const origin = await resolveRequestOrigin();
   const supabase = await createServerSupabaseClient();
   const { error } = await supabase.auth.resetPasswordForEmail(parsed.data.email, {
-    redirectTo: `${siteUrl}/auth/callback?next=/reset-password`,
+    redirectTo: `${origin}/auth/callback?next=/reset-password`,
   });
 
   if (error) {

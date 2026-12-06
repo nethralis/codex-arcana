@@ -321,37 +321,67 @@ export function HandoutInteractiveViewer({
     }
   }
 
-  function handleAddAllPartyTokens() {
+  function handleDeployPartyTokens() {
     if (!canEditPartyTokens || !onSavePartyTokens) return;
-    const existingIds = new Set(effectiveTokens.map((t) => t.id));
-    const additions: HandoutPartyToken[] = [];
+    const withoutBanner = effectiveTokens.filter(
+      (t) => t.id !== "party-banner",
+    );
+    const existingById = new Map(withoutBanner.map((t) => [t.id, t]));
 
     if (partyMembers.length === 0) {
-      if (!existingIds.has("party-banner")) {
-        additions.push({
+      const fallback: HandoutPartyToken[] = [
+        {
           id: "party-banner",
           name: "Party",
           x: 50,
           y: 50,
           portraitUrl: null,
-        });
-      }
-    } else {
-      partyMembers.forEach((m, idx) => {
-        const tokenId = m.characterId ?? m.userId;
-        if (existingIds.has(tokenId)) return;
-        additions.push({
-          id: tokenId,
-          name: m.characterName ?? m.displayName,
-          x: Math.min(86, 20 + idx * 12),
-          y: 50,
-          portraitUrl: m.portraitUrl ?? null,
-        });
-      });
+        },
+      ];
+      setLocalTokens(fallback);
+      onSavePartyTokens(fallback, effectiveScale);
+      return;
     }
 
-    if (additions.length === 0) return;
-    const next = [...effectiveTokens, ...additions];
+    const next: HandoutPartyToken[] = partyMembers.map((m, idx) => {
+      const tokenId = m.characterId ?? m.userId;
+      const existing = existingById.get(tokenId);
+      if (existing) {
+        return {
+          ...existing,
+          name: m.characterName ?? m.displayName,
+          portraitUrl: m.portraitUrl ?? existing.portraitUrl ?? null,
+        };
+      }
+      const col = idx % 4;
+      const row = Math.floor(idx / 4);
+      const totalInRow = Math.min(4, partyMembers.length - row * 4);
+      const startX = 50 - ((totalInRow - 1) * 10) / 2;
+      return {
+        id: tokenId,
+        name: m.characterName ?? m.displayName,
+        x: Math.max(12, Math.min(88, Math.round((startX + col * 10) * 10) / 10)),
+        y: Math.max(16, Math.min(84, 46 + row * 12)),
+        portraitUrl: m.portraitUrl ?? null,
+      };
+    });
+
+    setLocalTokens(next);
+    onSavePartyTokens(next, effectiveScale);
+  }
+
+  function handleDeploySinglePartyToken() {
+    if (!canEditPartyTokens || !onSavePartyTokens) return;
+    const existingBanner = effectiveTokens.find((t) => t.id === "party-banner");
+    const firstExisting = effectiveTokens[0];
+    const singleToken: HandoutPartyToken = {
+      id: "party-banner",
+      name: "Party",
+      x: existingBanner?.x ?? firstExisting?.x ?? 50,
+      y: existingBanner?.y ?? firstExisting?.y ?? 50,
+      portraitUrl: null,
+    };
+    const next = [singleToken];
     setLocalTokens(next);
     onSavePartyTokens(next, effectiveScale);
   }
@@ -418,10 +448,22 @@ export function HandoutInteractiveViewer({
               size="xs"
               variant="outline"
               disabled={isSavingTokens}
-              onClick={handleAddAllPartyTokens}
-              className="h-6 border-gold/50 bg-obsidian px-2 text-[10.5px] font-semibold text-gold-bright hover:bg-gold/15"
+              onClick={handleDeployPartyTokens}
+              title="Munculkan seluruh avatar pemain party di atas Map Handout"
+              className="h-6 border-emerald-400/55 bg-obsidian px-2 text-[10.5px] font-semibold text-emerald-200 hover:bg-emerald-500/15"
             >
-              <Users className="size-3" /> + Token Party
+              <Users className="size-3" /> 👥 Deploy Party
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={isSavingTokens}
+              onClick={handleDeploySinglePartyToken}
+              title="Munculkan 1 pion bendera gabungan untuk mewakili seluruh party di Peta Dunia"
+              className="h-6 border-gold/55 bg-obsidian px-2 text-[10.5px] font-semibold text-gold-bright hover:bg-gold/15"
+            >
+              🚩 Token Party
             </Button>
             <div className="inline-flex items-center rounded border border-border bg-obsidian p-0.5 text-[10px]">
               {(
@@ -539,6 +581,7 @@ export function HandoutInteractiveViewer({
           {supportsPartyTokens &&
             effectiveTokens.map((token) => {
               const isDragging = draggingTokenId === token.id;
+              const isUnifiedBanner = token.id === "party-banner";
               return (
                 <div
                   key={token.id}
@@ -563,12 +606,19 @@ export function HandoutInteractiveViewer({
                 >
                   <div
                     className={cn(
-                      "relative flex items-center justify-center rounded-full border-2 border-emerald-300 bg-obsidian font-display font-bold text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.65)] overflow-hidden",
+                      "relative flex items-center justify-center rounded-full border-2 font-display font-bold overflow-hidden",
+                      isUnifiedBanner
+                        ? "border-gold-bright bg-gradient-to-br from-crimson-rpg via-[#7c1d1d] to-obsidian text-gold-bright shadow-[0_0_16px_rgba(212,175,55,0.75)]"
+                        : "border-emerald-300 bg-obsidian text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.65)]",
                       tokenMeta.ring,
                       isDragging && "ring-2 ring-gold-bright",
                     )}
                   >
-                    {token.portraitUrl ? (
+                    {isUnifiedBanner ? (
+                      <span aria-hidden="true" className="text-sm sm:text-base leading-none">
+                        🚩
+                      </span>
+                    ) : token.portraitUrl ? (
                       /* eslint-disable-next-line @next/next/no-img-element */
                       <img
                         src={token.portraitUrl}
@@ -582,11 +632,14 @@ export function HandoutInteractiveViewer({
                   </div>
                   <span
                     className={cn(
-                      "mt-0.5 max-w-[96px] truncate whitespace-nowrap rounded bg-abyss/90 px-1 py-0 font-semibold text-emerald-200 border border-emerald-400/50 shadow",
+                      "mt-0.5 max-w-[96px] truncate whitespace-nowrap rounded bg-abyss/90 px-1 py-0 font-semibold border shadow",
+                      isUnifiedBanner
+                        ? "border-gold/70 text-gold-bright"
+                        : "border-emerald-400/50 text-emerald-200",
                       tokenMeta.text,
                     )}
                   >
-                    {token.name}
+                    {isUnifiedBanner ? "🚩 Party" : token.name}
                   </span>
                   {canEditPartyTokens && (
                     <button

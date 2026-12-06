@@ -1491,7 +1491,7 @@ export function BattleMapPanel({
           );
         } else {
           notifyMap(
-            "👑 Tap kotak biru (1) di sekeliling tokenmu untuk melangkah 1 petak.",
+            "👑 Tap petak biru di sekeliling tokenmu untuk melangkah 1 petak.",
             "info",
           );
         }
@@ -1755,6 +1755,22 @@ export function BattleMapPanel({
     }
     panRef.current = null;
   }
+
+  // iOS Safari 90° clockwise CSS-rotated safe-area mapping:
+  // Physical top (Dynamic Island / status bar / clock / battery) -> rotated LEFT
+  // Physical bottom (Home indicator) -> rotated RIGHT
+  const hudSafeLeft = cssRotated
+    ? "max(54px, calc(env(safe-area-inset-top) + 12px))"
+    : "max(18px, env(safe-area-inset-left))";
+  const hudSafeRight = cssRotated
+    ? "max(28px, calc(env(safe-area-inset-bottom) + 10px))"
+    : "max(18px, env(safe-area-inset-right))";
+  const hudSafeTop = cssRotated
+    ? "max(10px, env(safe-area-inset-right))"
+    : "max(12px, env(safe-area-inset-top))";
+  const hudSafeBottom = cssRotated
+    ? "max(10px, env(safe-area-inset-left))"
+    : "max(12px, env(safe-area-inset-bottom))";
 
   return (
     <div
@@ -2021,10 +2037,10 @@ export function BattleMapPanel({
         <div
           role="status"
           style={{
-            top: "calc(max(12px, env(safe-area-inset-top)) + 34px)",
+            top: `calc(${hudSafeTop} + 34px)`,
           }}
           className={cn(
-            "pointer-events-none absolute left-1/2 -translate-x-1/2 z-[60] max-w-[76%] truncate whitespace-nowrap rounded-full border px-3 py-1 text-[10.5px] font-semibold shadow-xl backdrop-blur-md transition-opacity duration-200",
+            "pointer-events-none absolute left-1/2 -translate-x-1/2 z-[60] max-w-[74%] truncate whitespace-nowrap rounded-full border px-3 py-1 text-[10.5px] font-semibold shadow-xl backdrop-blur-md transition-opacity duration-200",
             inStageToast.tone === "error"
               ? "border-crimson-soft bg-crimson-rpg/92 text-parchment"
               : inStageToast.tone === "success"
@@ -2036,137 +2052,141 @@ export function BattleMapPanel({
         </div>
       )}
 
-      {/* Fullscreen Compact Top-Left Floating Pill: Translucent Ronde + Turn-Order Mini-Portraits */}
-      {expanded && visibleCombatants.length > 0 && (
-        <div
-          style={{
-            top: "max(12px, env(safe-area-inset-top))",
-            left: "max(18px, env(safe-area-inset-left))",
-          }}
-          className="pointer-events-auto absolute z-30 flex max-w-[54%] items-center gap-1 overflow-hidden rounded-full border border-gold/40 bg-obsidian/78 px-2 py-0.5 backdrop-blur-md shadow-lg"
-        >
-          <Badge className="shrink-0 bg-gold/25 border border-gold/50 text-gold-bright font-mono text-[9.5px] px-1.5 py-0">
-            R{encounter.round_number}
-          </Badge>
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_88%,transparent)]">
-            {visibleCombatants.map((c) => {
-              const isCActive = c.id === activeTurnId;
-              const isCSel = c.id === selectedTokenId;
-              const cPc = c.character_id ? partyCharMap.get(c.character_id) : null;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setSelectedTokenId(c.id)}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[9.5px] leading-5 font-medium shrink-0 transition-all",
-                    isCActive
-                      ? "border-gold-bright bg-gold text-abyss font-bold shadow"
-                      : isCSel
-                        ? "border-gold/70 bg-gold/20 text-gold-bright"
-                        : "border-border/70 bg-abyss/80 text-parchment/85 hover:text-parchment",
-                    c.hp_current <= 0 && "opacity-45 line-through",
-                  )}
-                >
-                  <span className="font-mono text-[8.5px] opacity-80">
-                    {c.initiative}
-                  </span>
-                  <span className="max-w-[56px] truncate">
-                    {cPc ? cPc.name : formatCompactTokenName(c.name, 8)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Fullscreen Compact Top-Right Floating Mini-Icons: Undo, Redo, 🏷️ Label, RefreshCw, ✕ Exit */}
+      {/* Fullscreen Safe-Area Top HUD Bar (Compensates Dynamic Island / Clock / Battery in iOS cssRotated!) */}
       {expanded && (
         <div
           style={{
-            top: "max(12px, env(safe-area-inset-top))",
-            right: "max(18px, env(safe-area-inset-right))",
+            top: hudSafeTop,
+            paddingLeft: hudSafeLeft,
+            paddingRight: hudSafeRight,
           }}
-          className="pointer-events-auto absolute z-30 flex items-center gap-1"
+          className="pointer-events-none absolute inset-x-0 z-30 box-border flex w-full max-w-full items-center justify-between gap-2"
         >
-          {(isDm || Boolean(myActiveTurnCombatant) || encounter.status === "prep") && (
-            <div className="inline-flex items-center gap-0.5 rounded-full border border-gold/45 bg-obsidian/85 p-0.5 backdrop-blur-md shadow-lg">
-              <button
-                type="button"
-                disabled={
-                  isPending ||
-                  (onUndoTurn ? !canUndoTurn : moveHistory.past.length === 0)
-                }
-                onClick={() => {
-                  if (onUndoTurn) onUndoTurn();
-                  else handleUndoMove();
-                }}
-                title="Undo langkah giliran ini"
-                aria-label="Undo"
-                className="flex size-6 items-center justify-center rounded-full text-xs font-bold text-gold-bright hover:bg-gold/20 disabled:opacity-35"
-              >
-                ↩
-              </button>
-              <button
-                type="button"
-                disabled={
-                  isPending ||
-                  (onRedoTurn ? !canRedoTurn : moveHistory.future.length === 0)
-                }
-                onClick={() => {
-                  if (onRedoTurn) onRedoTurn();
-                  else handleRedoMove();
-                }}
-                title="Redo langkah giliran ini"
-                aria-label="Redo"
-                className="flex size-6 items-center justify-center rounded-full text-xs font-bold text-gold-bright hover:bg-gold/20 disabled:opacity-35"
-              >
-                ↷
-              </button>
+          {visibleCombatants.length > 0 ? (
+            <div
+              className={cn(
+                "pointer-events-auto flex min-w-0 items-center gap-1 overflow-hidden rounded-full border border-gold/40 bg-obsidian/78 px-2 py-0.5 backdrop-blur-md shadow-lg",
+                cssRotated ? "max-w-[54%]" : "max-w-[58%]",
+              )}
+            >
+              <Badge className="shrink-0 bg-gold/25 border border-gold/50 text-gold-bright font-mono text-[9.5px] px-1.5 py-0">
+                R{encounter.round_number}
+              </Badge>
+              <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_88%,transparent)]">
+                {visibleCombatants.map((c) => {
+                  const isCActive = c.id === activeTurnId;
+                  const isCSel = c.id === selectedTokenId;
+                  const cPc = c.character_id ? partyCharMap.get(c.character_id) : null;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setSelectedTokenId(c.id)}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[9.5px] leading-5 font-medium shrink-0 transition-all",
+                        isCActive
+                          ? "border-gold-bright bg-gold text-abyss font-bold shadow"
+                          : isCSel
+                            ? "border-gold/70 bg-gold/20 text-gold-bright"
+                            : "border-border/70 bg-abyss/80 text-parchment/85 hover:text-parchment",
+                        c.hp_current <= 0 && "opacity-45 line-through",
+                      )}
+                    >
+                      <span className="font-mono text-[8.5px] opacity-80">
+                        {c.initiative}
+                      </span>
+                      <span className="max-w-[56px] truncate">
+                        {cPc ? cPc.name : formatCompactTokenName(c.name, 8)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+          ) : (
+            <div />
           )}
-          <button
-            type="button"
-            onClick={() =>
-              setLabelMode((m) => (m === "compact" ? "all" : "compact"))
-            }
-            title={
-              labelMode === "compact"
-                ? "Label Nama: Ringkas (Klik untuk Semua)"
-                : "Label Nama: Semua (Klik untuk Ringkas)"
-            }
-            aria-label="Toggle kepadatan nama token"
-            className={cn(
-              "flex size-7 items-center justify-center rounded-full border text-[11px] backdrop-blur-md shadow-lg transition-colors",
-              labelMode === "all"
-                ? "border-gold-bright bg-gold/85 text-abyss font-bold"
-                : "border-gold/40 bg-obsidian/75 text-parchment hover:border-gold-bright",
+
+          {/* Top-Right Compact Mini-Icons: Undo, Redo, 🏷️ Label, RefreshCw, ✕ Exit */}
+          <div className="pointer-events-auto flex shrink-0 items-center gap-1">
+            {(isDm || Boolean(myActiveTurnCombatant) || encounter.status === "prep") && (
+              <div className="inline-flex items-center gap-0.5 rounded-full border border-gold/45 bg-obsidian/85 p-0.5 backdrop-blur-md shadow-lg">
+                <button
+                  type="button"
+                  disabled={
+                    isPending ||
+                    (onUndoTurn ? !canUndoTurn : moveHistory.past.length === 0)
+                  }
+                  onClick={() => {
+                    if (onUndoTurn) onUndoTurn();
+                    else handleUndoMove();
+                  }}
+                  title="Undo langkah giliran ini"
+                  aria-label="Undo"
+                  className="flex size-6 items-center justify-center rounded-full text-xs font-bold text-gold-bright hover:bg-gold/20 disabled:opacity-35"
+                >
+                  ↩
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    isPending ||
+                    (onRedoTurn ? !canRedoTurn : moveHistory.future.length === 0)
+                  }
+                  onClick={() => {
+                    if (onRedoTurn) onRedoTurn();
+                    else handleRedoMove();
+                  }}
+                  title="Redo langkah giliran ini"
+                  aria-label="Redo"
+                  className="flex size-6 items-center justify-center rounded-full text-xs font-bold text-gold-bright hover:bg-gold/20 disabled:opacity-35"
+                >
+                  ↷
+                </button>
+              </div>
             )}
-          >
-            🏷️
-          </button>
-          <button
-            type="button"
-            onClick={handleSoftRefreshClick}
-            disabled={softRefreshing}
-            title="Sinkronkan Data — Segarkan status pertarungan terbaru"
-            aria-label="Sinkronkan Data"
-            className="flex size-7 items-center justify-center rounded-full border border-gold/55 bg-obsidian/95 text-gold-bright shadow-[0_6px_20px_rgba(0,0,0,0.7)] backdrop-blur-md transition-all hover:border-gold-bright hover:bg-gold hover:text-abyss active:scale-95 disabled:opacity-80"
-          >
-            <RefreshCw
-              className={cn("size-3", softRefreshing && "animate-spin")}
-            />
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExitFullscreen()}
-            title="Keluar Layar Penuh"
-            aria-label="Keluar Layar Penuh"
-            className="flex size-7 items-center justify-center rounded-full border border-crimson-soft/70 bg-obsidian/80 text-parchment hover:bg-crimson-rpg backdrop-blur-md shadow-lg transition-colors"
-          >
-            <X className="size-3.5" />
-          </button>
+            <button
+              type="button"
+              onClick={() =>
+                setLabelMode((m) => (m === "compact" ? "all" : "compact"))
+              }
+              title={
+                labelMode === "compact"
+                  ? "Label Nama: Ringkas (Klik untuk Semua)"
+                  : "Label Nama: Semua (Klik untuk Ringkas)"
+              }
+              aria-label="Toggle kepadatan nama token"
+              className={cn(
+                "flex size-7 items-center justify-center rounded-full border text-[11px] backdrop-blur-md shadow-lg transition-colors",
+                labelMode === "all"
+                  ? "border-gold-bright bg-gold/85 text-abyss font-bold"
+                  : "border-gold/40 bg-obsidian/75 text-parchment hover:border-gold-bright",
+              )}
+            >
+              🏷️
+            </button>
+            <button
+              type="button"
+              onClick={handleSoftRefreshClick}
+              disabled={softRefreshing}
+              title="Sinkronkan Data — Segarkan status pertarungan terbaru"
+              aria-label="Sinkronkan Data"
+              className="flex size-7 items-center justify-center rounded-full border border-gold/55 bg-obsidian/95 text-gold-bright shadow-[0_6px_20px_rgba(0,0,0,0.7)] backdrop-blur-md transition-all hover:border-gold-bright hover:bg-gold hover:text-abyss active:scale-95 disabled:opacity-80"
+            >
+              <RefreshCw
+                className={cn("size-3", softRefreshing && "animate-spin")}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExitFullscreen()}
+              title="Keluar Layar Penuh"
+              aria-label="Keluar Layar Penuh"
+              className="flex size-7 items-center justify-center rounded-full border border-crimson-soft/70 bg-obsidian/80 text-parchment hover:bg-crimson-rpg backdrop-blur-md shadow-lg transition-colors"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -2305,16 +2325,11 @@ export function BattleMapPanel({
                     height: `${100 / BATTLE_MAP_GRID_ROWS}%`,
                   }}
                 >
-                  <span
-                    className={cn(
-                      "pointer-events-none select-none font-mono text-[10px] sm:text-xs font-black drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]",
-                      cell.triggersOpportunityAttack
-                        ? "text-amber-200"
-                        : "text-sky-100",
-                    )}
-                  >
-                    {cell.triggersOpportunityAttack ? "⚠️" : "1"}
-                  </span>
+                  {cell.triggersOpportunityAttack && (
+                    <span className="pointer-events-none select-none text-[10px] sm:text-xs leading-none text-amber-200 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+                      ⚠️
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -2455,10 +2470,13 @@ export function BattleMapPanel({
                   comb.is_hidden && "opacity-65",
                 )}
               >
-                {/* Live Automatic Distance Indicator Badge when a weapon/spell range is active */}
+                {/* Super-Compact Distance Badge ONLY on valid target tokens (enemies for attacks, allies ONLY when healing/buffing!) */}
                 {attackRangeData &&
                   comb.id !== attackRangeData.originComb.id &&
                   comb.hp_current > 0 &&
+                  (targetingMeta
+                    ? targetingMeta.validTargetIds.has(comb.id)
+                    : isDm || comb.kind === "monster") &&
                   (() => {
                     const targetCell = percentToGridCell(pos.x, pos.y);
                     const distSq = chebyshevGridDistance(
@@ -2469,18 +2487,25 @@ export function BattleMapPanel({
                       distSq,
                       attackRangeData.range,
                     );
+                    const compactDistanceText =
+                      badge.tone === "green"
+                        ? `✓ ${distSq} sq`
+                        : badge.tone === "yellow"
+                          ? `⚠ ${distSq} sq`
+                          : `✕ ${distSq} sq`;
                     return (
                       <span
+                        title={badge.label}
                         className={cn(
-                          "mb-0.5 rounded-full border px-1.5 py-0 text-[8.5px] sm:text-[9.5px] font-bold whitespace-nowrap shadow-md backdrop-blur-xs",
+                          "mb-0.5 rounded-full border px-1.5 py-0 font-mono text-[8.5px] sm:text-[9.5px] font-bold whitespace-nowrap shadow-md backdrop-blur-xs",
                           badge.tone === "green"
-                            ? "border-emerald-400/70 bg-emerald-950/90 text-emerald-200"
+                            ? "border-emerald-400/75 bg-emerald-950/92 text-emerald-200"
                             : badge.tone === "yellow"
-                              ? "border-amber-400/70 bg-amber-950/90 text-amber-200"
-                              : "border-crimson-soft/80 bg-crimson-rpg/90 text-red-100",
+                              ? "border-amber-400/75 bg-amber-950/92 text-amber-200"
+                              : "border-crimson-soft/85 bg-crimson-rpg/92 text-red-100",
                         )}
                       >
-                        {badge.label}
+                        {compactDistanceText}
                       </span>
                     );
                   })()}
@@ -3659,14 +3684,19 @@ export function BattleMapPanel({
           return (
             <div
               style={{
-                left: "max(18px, env(safe-area-inset-left))",
-                right: "max(18px, env(safe-area-inset-right))",
-                bottom: "max(12px, env(safe-area-inset-bottom))",
+                bottom: hudSafeBottom,
+                paddingLeft: hudSafeLeft,
+                paddingRight: hudSafeRight,
               }}
-              className="pointer-events-none absolute z-30 flex items-end justify-between gap-1.5"
+              className="pointer-events-none absolute inset-x-0 z-30 box-border flex w-full max-w-full items-end justify-between gap-1.5"
             >
               {/* Bottom-Left Stack: Weapon & Potion Drop-Up DIRECTLY ABOVE Status Pill (never center-map!) */}
-              <div className="pointer-events-none flex min-w-0 max-w-[44%] shrink-0 flex-col items-start gap-1">
+              <div
+                className={cn(
+                  "pointer-events-none flex min-w-0 shrink-0 flex-col items-start gap-1",
+                  cssRotated ? "max-w-[39%]" : "max-w-[44%]",
+                )}
+              >
                 {!isDm &&
                   encounter.status === "active" &&
                   myActiveTurnCombatant &&
@@ -3943,7 +3973,14 @@ export function BattleMapPanel({
 
                 {/* Compact Fullscreen Targeting Bar (appears right above dock when Mode Serang / Mantra is toggled ON!) */}
                 {targetingMode && targetingMeta ? (
-                  <div className="pointer-events-auto w-full max-w-[min(430px,100%)] rounded-xl border border-emerald-400/60 bg-obsidian/92 px-2 py-1.5 backdrop-blur-md shadow-2xl space-y-1">
+                  <div
+                    className={cn(
+                      "pointer-events-auto w-full rounded-xl border border-emerald-400/60 bg-obsidian/92 px-2 py-1.5 backdrop-blur-md shadow-2xl space-y-1",
+                      cssRotated
+                        ? "max-w-[min(360px,100%)]"
+                        : "max-w-[min(430px,100%)]",
+                    )}
+                  >
                     {/* Row 1: Mode Label or 1-Line Spell Summary + ? Tooltip + Instant Cast + ✕ Batal */}
                     <div className="flex items-center justify-between gap-1.5">
                       {targetingMeta.kind === "attack" ? (

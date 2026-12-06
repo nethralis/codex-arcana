@@ -219,36 +219,29 @@ export interface TacticalRangeSpec {
 /**
  * Infers tactical attack range in squares (`1 sq = 10 ft`) for any weapon name/ranged flag:
  * - Melee swords/axes/daggers/unarmed: `1 sq` (Reach polearms: `2 sq`)
- * - Javelin / Sling / Hand Crossbow (30 ft): `3 sq`
- * - Shortbow / Light Crossbow (80 ft): `8 sq`
- * - Heavy Crossbow (100 ft): `10 sq`
- * - Longbow (150 ft): `15 sq`
+ * - All Bows & Crossbows (Shortbow, Longbow, Light/Heavy/Hand Crossbow): unified `6 sq`
+ * - Javelin / Sling: `3 sq`
  */
 export function getWeaponRangeSquares(
   weaponName: string,
   isRanged?: boolean | null,
 ): TacticalRangeSpec {
   const n = weaponName.toLowerCase();
-  if (/(longbow)/i.test(n)) {
-    return { normalSq: 15, maxSq: 16, isMelee: false, label: "15 sq" };
+  if (
+    /(longbow|shortbow|heavy crossbow|light crossbow|hand crossbow|crossbow|bow|busur|panah)/i.test(
+      n,
+    )
+  ) {
+    return { normalSq: 6, maxSq: 6, isMelee: false, label: "6 sq" };
   }
-  if (/(heavy crossbow)/i.test(n)) {
-    return { normalSq: 10, maxSq: 16, isMelee: false, label: "10 sq" };
-  }
-  if (/(hand crossbow|sling)/i.test(n)) {
-    return { normalSq: 3, maxSq: 12, isMelee: false, label: "3 sq" };
-  }
-  if (/(shortbow|light crossbow|bow|crossbow|busur|panah)/i.test(n)) {
-    return { normalSq: 8, maxSq: 16, isMelee: false, label: "8 sq" };
-  }
-  if (/(javelin|lembing)/i.test(n)) {
-    return { normalSq: 3, maxSq: 12, isMelee: false, label: "3 sq" };
+  if (/(sling|javelin|lembing)/i.test(n)) {
+    return { normalSq: 3, maxSq: 6, isMelee: false, label: "3 sq" };
   }
   if (/(glaive|halberd|pike|whip|lance)/i.test(n)) {
     return { normalSq: 2, maxSq: 2, isMelee: true, label: "2 sq (Reach)" };
   }
   if (isRanged) {
-    return { normalSq: 8, maxSq: 16, isMelee: false, label: "8 sq" };
+    return { normalSq: 6, maxSq: 6, isMelee: false, label: "6 sq" };
   }
   return { normalSq: 1, maxSq: 1, isMelee: true, label: "1 sq (Melee)" };
 }

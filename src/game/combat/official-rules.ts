@@ -69,23 +69,25 @@ export interface TokenMovePermissionResult {
 
 /**
  * Official D&D 5e turn-based token movement rule:
- * - DM can always move any token.
- * - Players can only move their own token (or their companion's token).
- * - In `prep` (Fase Persiapan / Atur Formasi), players may freely position their own token.
- * - In `active` combat, players may ONLY move their token during their active turn.
+ * - DM can always move any token (including Fase Formasi / `prep`).
+ * - Players cannot move tokens during `prep` (DM arranges formation).
+ * - In `active` combat, players may ONLY move their own token during their active turn.
  */
 export function canPlayerMoveToken(
   input: TokenMovePermissionInput,
 ): TokenMovePermissionResult {
   if (input.isDm) return { allowed: true };
+  if (input.encounterStatus === "prep") {
+    return {
+      allowed: false,
+      reason: "Fase Formasi: hanya DM yang dapat mengatur posisi token.",
+    };
+  }
   if (!input.isOwnedToken) {
     return {
       allowed: false,
       reason: "Kamu hanya dapat memindahkan token karakter milikmu.",
     };
-  }
-  if (input.encounterStatus === "prep") {
-    return { allowed: true };
   }
   if (input.encounterStatus === "active") {
     if (input.isActiveTurn) return { allowed: true };

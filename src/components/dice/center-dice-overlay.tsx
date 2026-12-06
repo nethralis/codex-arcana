@@ -13,8 +13,8 @@ import { playDiceRollSound } from "@/lib/audio/handout-sfx";
 import { PolyhedralDie } from "./polyhedral-die";
 import { cn } from "@/lib/utils";
 
-const SPIN_DURATION_MS = 720;
-const AUTO_DISMISS_AFTER_LAND_MS = 1000;
+const SPIN_DURATION_MS = 680;
+const MULTI_ROLL_STEP_MS = 420;
 
 function formatSignedMod(mod: number): string {
   return mod >= 0 ? `+ ${mod}` : `- ${Math.abs(mod)}`;
@@ -31,7 +31,11 @@ function CenterDiceOverlayCard({
   inLandscapePortal?: boolean;
   compactLandscape?: boolean;
 }) {
-  const [phase, setPhase] = useState<"rolling" | "landed">("rolling");
+  const multiRolls = roll.multiRolls && roll.multiRolls.length > 0 ? roll.multiRolls : null;
+  const [phase, setPhase] = useState<"rolling" | "landed">(
+    multiRolls ? "landed" : "rolling",
+  );
+  const [revealedCount, setRevealedCount] = useState<number>(multiRolls ? 1 : 0);
   const [previewDie, setPreviewDie] = useState<number>(() =>
     ((roll.naturalD20 + 7) % 20) + 1,
   );
@@ -48,24 +52,36 @@ function CenterDiceOverlayCard({
     onDismiss();
   }, [onDismiss, roll]);
 
-  const isCrit = roll.naturalD20 === 20 || roll.outcomeTone === "crit";
-  const isFumble = roll.naturalD20 === 1 || roll.outcomeTone === "fumble";
+  const isCrit = !multiRolls && (roll.naturalD20 === 20 || roll.outcomeTone === "crit");
+  const isFumble = !multiRolls && (roll.naturalD20 === 1 || roll.outcomeTone === "fumble");
   const compact = inLandscapePortal || compactLandscape;
 
   useEffect(() => {
     playDiceRollSound();
-    const tick = window.setInterval(() => {
-      setPreviewDie((prev) => ((prev + 5) % 20) + 1);
-    }, 85);
 
-    const landTimer = window.setTimeout(() => {
-      window.clearInterval(tick);
-      setPhase("landed");
-    }, SPIN_DURATION_MS);
+    const timers: number[] = [];
+    let tick: number | null = null;
 
-    const dismissTimer = window.setTimeout(() => {
-      handleClose();
-    }, SPIN_DURATION_MS + AUTO_DISMISS_AFTER_LAND_MS);
+    if (multiRolls) {
+      // Sequential 1 -> 2 -> 3 smooth sliding cards reveal!
+      for (let i = 2; i <= multiRolls.length; i += 1) {
+        const t = window.setTimeout(() => {
+          playDiceRollSound();
+          setRevealedCount(i);
+        }, (i - 1) * MULTI_ROLL_STEP_MS);
+        timers.push(t);
+      }
+    } else {
+      tick = window.setInterval(() => {
+        setPreviewDie((prev) => ((prev + 5) % 20) + 1);
+      }, 85);
+
+      const landTimer = window.setTimeout(() => {
+        if (tick !== null) window.clearInterval(tick);
+        setPhase("landed");
+      }, SPIN_DURATION_MS);
+      timers.push(landTimer);
+    }
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" || e.key === " ") {
@@ -75,14 +91,14 @@ function CenterDiceOverlayCard({
     window.addEventListener("keydown", onKeyDown);
 
     return () => {
-      window.clearInterval(tick);
-      window.clearTimeout(landTimer);
-      window.clearTimeout(dismissTimer);
+      if (tick !== null) window.clearInterval(tick);
+      for (const t of timers) window.clearTimeout(t);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [handleClose]);
+  }, [handleClose, multiRolls]);
 
   const landed = phase === "landed";
+  const allMultiRevealed = !multiRolls || revealedCount >= multiRolls.length;
   const effectiveTone =
     roll.outcomeTone ??
     (isCrit ? "crit" : isFumble ? "fumble" : "neutral");
@@ -124,9 +140,13 @@ function CenterDiceOverlayCard({
         transition={{ duration: landed && (isCrit || isFumble) ? 0.38 : 0.2 }}
         className={cn(
           "relative w-full overflow-hidden rounded-xl border-2 bg-gradient-to-b from-[#1a1814] via-[#13151b] to-[#0d0f14] shadow-2xl",
-          compact
-            ? "max-w-[268px] p-2.5 text-left"
-            : "max-w-sm max-h-[90dvh] p-6 text-center",
+          multiRolls
+            ? compact
+              ? "max-w-[360px] p-3 text-center"
+              : "max-w-md max-h-[90dvh] p-5 text-center"
+            : compact
+              ? "max-w-[268px] p-2.5 text-left"
+              : "max-w-sm max-h-[90dvh] p-6 text-center",
           landed && isCrit
             ? "border-gold-bright shadow-[0_0_70px_-10px_rgba(245,197,66,0.75)]"
             : landed && isFumble
@@ -167,7 +187,109 @@ function CenterDiceOverlayCard({
           <X className={compact ? "size-3.5" : "size-4"} />
         </button>
 
-        {/* Horizontal Compact Layout in Mobile Landscape (~268px, ZERO scroll), Vertical in Desktop/Portrait */}
+        {/* Multi-Roll Sequential Sliding Cards (1 -> 2 -> 3 + TOTAL DAMAGE) OR Standard d20 Card */}
+        {multiRolls ? (
+          <div className={cn("relative", compact ? "space-y-2" : "space-y-3.5")}>
+            <div className="space-y-0.5 pr-4">
+              <p
+                className={cn(
+                  "font-semibold uppercase tracking-[0.14em] text-sky-300",
+                  compact ? "text-[8.5px]" : "text-[10px]",
+                )}
+              >
+                ✨ Multi-Roll · Auto-Hit
+              </p>
+              <h3
+                className={cn(
+                  "font-display font-bold text-parchment leading-tight truncate",
+                  compact ? "text-xs" : "text-lg",
+                )}
+              >
+                {roll.title}
+              </h3>
+              {roll.subtitle && (
+                <p
+                  className={cn(
+                    "text-ink-secondary truncate",
+                    compact ? "text-[9.5px]" : "text-[11px]",
+                  )}
+                >
+                  {roll.subtitle}
+                </p>
+              )}
+            </div>
+
+            {/* Smoothly Sliding Cards: 1 centered -> 2 left-right -> 3+ side-by-side! */}
+            <motion.div
+              layout
+              className="flex flex-wrap items-center justify-center gap-2 py-1"
+            >
+              {multiRolls.slice(0, revealedCount).map((card, idx) => (
+                <motion.div
+                  key={`${roll.id}-card-${idx}`}
+                  layout
+                  initial={{ opacity: 0, scale: 0.72, y: 14 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  transition={{
+                    type: "spring",
+                    stiffness: 360,
+                    damping: 26,
+                  }}
+                  className={cn(
+                    "flex flex-col items-center justify-center rounded-lg border border-sky-400/65 bg-gradient-to-b from-sky-950/75 via-obsidian to-abyss shadow-[0_0_20px_rgba(56,189,248,0.3)]",
+                    compact ? "w-[86px] px-2 py-1.5" : "w-[104px] px-2.5 py-2.5",
+                  )}
+                >
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-sky-300">
+                    {card.label}
+                  </span>
+                  <span
+                    className={cn(
+                      "font-display font-black text-gold-bright leading-tight",
+                      compact ? "text-xl" : "text-2xl",
+                    )}
+                  >
+                    {card.total}
+                  </span>
+                  <span className="font-mono text-[9.5px] text-ink-secondary">
+                    d{card.dieSides}({card.rolled})+{card.bonus}
+                  </span>
+                </motion.div>
+              ))}
+            </motion.div>
+
+            {/* Glowing TOTAL DAMAGE Badge once all cards land */}
+            {allMultiRevealed && (
+              <motion.div
+                initial={{ opacity: 0, scale: 0.9, y: 6 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                transition={{ duration: 0.2 }}
+                className="space-y-1"
+              >
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-gold-bright/80 bg-gradient-to-r from-gold/25 via-sky-500/25 to-gold/25 px-3.5 py-1 shadow-[0_0_24px_rgba(212,175,55,0.45)]">
+                  <Sparkles className="size-3.5 text-gold-bright" />
+                  <span
+                    className={cn(
+                      "font-display font-extrabold uppercase tracking-wider text-gold-bright",
+                      compact ? "text-xs" : "text-sm",
+                    )}
+                  >
+                    TOTAL DAMAGE: {roll.total} HP
+                  </span>
+                </div>
+                <p
+                  className={cn(
+                    "text-ink-muted",
+                    compact ? "text-[8.5px]" : "text-[10px]",
+                  )}
+                >
+                  Tap di mana saja atau klik × untuk tutup
+                </p>
+              </motion.div>
+            )}
+          </div>
+        ) : (
+        /* Horizontal Compact Layout in Mobile Landscape (~268px, ZERO scroll), Vertical in Desktop/Portrait */
         <div
           className={cn(
             "relative",
@@ -365,7 +487,7 @@ function CenterDiceOverlayCard({
                 )}
 
                 <p className={cn("text-ink-muted", compact ? "text-[8.5px]" : "text-[10px]")}>
-                  Tap di mana saja · otomatis tutup 1 dtk
+                  Tap di mana saja atau klik × untuk tutup
                 </p>
               </motion.div>
             ) : (
@@ -385,6 +507,7 @@ function CenterDiceOverlayCard({
             )}
           </div>
         </div>
+        )}
       </motion.div>
     </motion.div>
   );

@@ -57,7 +57,7 @@ describe("v1.6.0 — Full sq Grid Units, 3 Combat Phases, Official Rules & Pinch
       }).allowed,
     ).toBe(true);
 
-    // Player can move own token during Phase 1 (prep)
+    // Player is locked during Phase 1 (prep / Fase Formasi — DM-only arrangement)
     expect(
       canPlayerMoveToken({
         isDm: false,
@@ -65,7 +65,7 @@ describe("v1.6.0 — Full sq Grid Units, 3 Combat Phases, Official Rules & Pinch
         encounterStatus: "prep",
         isActiveTurn: false,
       }).allowed,
-    ).toBe(true);
+    ).toBe(false);
 
     // Player CANNOT move own token outside their turn during active combat
     const outOfTurn = canPlayerMoveToken({

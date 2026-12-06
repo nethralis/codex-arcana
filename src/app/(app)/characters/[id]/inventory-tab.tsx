@@ -32,6 +32,8 @@ import {
   updateCharacterCurrencyAction,
   updateInventoryQuantityAction,
 } from "../actions";
+import { consumeInventoryItemAction } from "@/app/(app)/combat/actions";
+import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { isUnpackablePack } from "@/game/items/equipment-packs";
 import {
   isQuestInventoryItem,
@@ -283,6 +285,44 @@ export function InventoryTab({
       toast.success(
         `${res.data.packLabel} berhasil dibuka! ${res.data.addedCount} jenis perlengkapan masuk ke tas.`,
       );
+    });
+  }
+
+  function handleUseConsumableItem(item: CharacterInventoryRow) {
+    if (item.quantity <= 0) return;
+    startTransition(async () => {
+      const res = await consumeInventoryItemAction({
+        characterId: character.id,
+        inventoryItemId: item.id,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal memakai item habis pakai.");
+        return;
+      }
+      const d = res.data;
+      if (onInventoryChange) {
+        onInventoryChange(
+          d.remainingQty === 0
+            ? inventory.filter((r) => r.id !== item.id)
+            : inventory.map((r) =>
+                r.id === item.id ? { ...r, quantity: d.remainingQty } : r,
+              ),
+        );
+      }
+      if (d.healedAmount > 0) {
+        useDiceOverlayStore.getState().triggerRoll({
+          title: `🧪 ${d.itemName}`,
+          subtitle: character.name,
+          naturalD20: Math.min(20, d.healedAmount),
+          modifier: 0,
+          total: d.healedAmount,
+          breakdown: d.rollBreakdown ?? `+${d.healedAmount} HP`,
+          outcomeLabel: `PULIH +${d.healedAmount} HP!`,
+          outcomeTone: "success",
+        });
+      }
+      toast.success(d.summary);
+      scheduleGlobalRouterRefresh(() => router.refresh(), 500);
     });
   }
 
@@ -665,6 +705,18 @@ export function InventoryTab({
                           <Plus className="size-3" />
                         </button>
                       </div>
+
+                      {item.category === "consumable" && item.quantity > 0 && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={isPending}
+                          onClick={() => handleUseConsumableItem(item)}
+                          className="border border-orange-400/60 bg-orange-500/20 text-orange-100 font-semibold hover:bg-orange-500/35"
+                        >
+                          🧪 Pakai
+                        </Button>
+                      )}
 
                       {isUnpackablePack(item.name) && (
                         <Button

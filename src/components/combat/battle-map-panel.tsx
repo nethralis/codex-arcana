@@ -33,8 +33,13 @@ import {
 } from "@/components/monsters/monster-sprites";
 import {
   getActiveCombatClassFeatures,
+  getDefaultWeaponProficienciesForClass,
+  isWeaponProficientForClass,
   type ClassCombatFeatureId,
 } from "@/game/character/class-profiles";
+import { explainDiceFormulaForBeginners } from "@/game/combat/pity-rng";
+import type { CombatConditionOrigin } from "@/game/combat/condition-meta";
+import { CombatConditionBadge } from "@/components/combat/combat-condition-badge";
 import { formatEnemyHealthForPlayer } from "@/game/combat/engine";
 import {
   canPlayerMoveToken,
@@ -152,10 +157,25 @@ interface BattleMapPanelProps {
     }
   >;
   onRollConcentrationCheck?: (combatantId: string, dc: number) => void;
-  /** Reaction: Cast Shield (+5 AC) until next turn */
+  /** Reaction: Cast Shield (+5 AC) until next turn (ONLY shown when targeted by an enemy attack!) */
   onCastShieldReaction?: (comb: EncounterCombatantRow) => void;
-  /** Quick-use Consumable (e.g. Potion of Healing — Bonus Action in combat) */
-  onUseConsumable?: (comb: EncounterCombatantRow, inventoryItemId: string) => void;
+  pendingShieldPrompt?: {
+    targetCombatantId: string;
+    attackerName: string;
+    attackTotal: number;
+    targetAc: number;
+  } | null;
+  onDismissShieldPrompt?: () => void;
+  /** Quick-use Consumable (e.g. Potion of Healing — Bonus Action in combat, self or 1 sq ally!) */
+  onUseConsumable?: (
+    comb: EncounterCombatantRow,
+    inventoryItemId: string,
+    targetCombatantId?: string | null,
+  ) => void;
+  /** Whether DM attack approval gate is ON (controls mini confirm CTA label) */
+  requireDmApproval?: boolean;
+  /** Optional status/buff/debuff origin metadata keyed by `${combatantId}:${conditionLower}` */
+  conditionOrigins?: Record<string, CombatConditionOrigin>;
   /** Live Opportunity Attack prompt when a monster leaves an owned PC's 1 sq reach */
   pendingOpportunityAttack?: {
     moverId: string;
@@ -352,7 +372,11 @@ export function BattleMapPanel({
   pendingConcentrationChecks,
   onRollConcentrationCheck,
   onCastShieldReaction,
+  pendingShieldPrompt = null,
+  onDismissShieldPrompt,
   onUseConsumable,
+  requireDmApproval = false,
+  conditionOrigins,
   pendingOpportunityAttack = null,
   onExecuteOpportunityAttack,
   onDismissOpportunityAttack,
@@ -369,7 +393,25 @@ export function BattleMapPanel({
   const [classTrayOpen, setClassTrayOpen] = useState(false);
   const [weaponDropupOpen, setWeaponDropupOpen] = useState(false);
   const [potionDropupOpen, setPotionDropupOpen] = useState(false);
+  const [showAllWeapons, setShowAllWeapons] = useState(false);
   const [selectedWeaponId, setSelectedWeaponId] = useState<string | null>(null);
+  const [attackConfirm, setAttackConfirm] = useState<{
+    attacker: EncounterCombatantRow;
+    target: EncounterCombatantRow;
+    inventoryItemId: string | null;
+    weaponName: string;
+    damageDice: string;
+    isRanged: boolean;
+    isProficient: boolean;
+    disadvantageReasons: string[];
+    showDamageHelp: boolean;
+  } | null>(null);
+  const [potionTargetConfirm, setPotionTargetConfirm] = useState<{
+    giver: EncounterCombatantRow;
+    itemId: string;
+    itemName: string;
+    adjacentAllies: EncounterCombatantRow[];
+  } | null>(null);
   const [basicActionConfirm, setBasicActionConfirm] = useState<{
     comb: EncounterCombatantRow;
     actionType: CombatBasicActionType;
@@ -908,11 +950,36 @@ export function BattleMapPanel({
       }
     }
 
+    const classProfs = getDefaultWeaponProficienciesForClass(pc?.class_slug);
+    const enrichedWeapons = weapons.map((w) => ({
+      ...w,
+      isProficient: isWeaponProficientForClass(
+        { name: w.name, category: "weapon" },
+        classProfs,
+        pc?.class_slug,
+      ),
+    }));
+    const proficientWeapons = enrichedWeapons.filter((w) => w.isProficient);
+    const nonProficientCount = enrichedWeapons.length - proficientWeapons.length;
+    const damageDice =
+      matchedSelected?.damageDice ?? pc?.unarmedAttack.damageDice ?? "1d4";
+    const isProficient = matchedSelected
+      ? isWeaponProficientForClass(
+          { name: matchedSelected.name, category: "weapon" },
+          classProfs,
+          pc?.class_slug,
+        )
+      : true;
+
     return {
       pc,
-      weapons,
+      weapons: enrichedWeapons,
+      proficientWeapons,
+      nonProficientCount,
       weaponId,
       weaponName,
+      damageDice,
+      isProficient,
       isRanged,
       rangeSpec,
       autoInRangeEnemyIds,
@@ -927,39 +994,46 @@ export function BattleMapPanel({
     visibleCombatants,
   ]);
 
-  // Check if any owned living PC can currently cast Shield (+5 AC) as a 🟣 Reaction
+  // Conditional 🟣 Shield (+5 AC): ONLY visible when an owned PC is actively targeted by an enemy attack AND has Shield + Lv 1+ slot + Reaction ready!
   const shieldReactionCombatant = useMemo(() => {
-    if (isDm || encounter.status !== "active" || !onCastShieldReaction) {
+    if (
+      isDm ||
+      encounter.status !== "active" ||
+      !onCastShieldReaction ||
+      !pendingShieldPrompt
+    ) {
       return null;
     }
-    for (const c of visibleCombatants) {
-      if (
-        c.kind !== "pc" ||
-        c.hp_current <= 0 ||
-        c.reaction_used ||
-        !c.character_id ||
-        !ownedCharSet.has(c.character_id)
-      ) {
-        continue;
-      }
-      if ((c.conditions ?? []).includes("Shield (+5 AC)")) continue;
-      const pc = partyCharMap.get(c.character_id);
-      if (!pc) continue;
-      const knowsShield = pc.spells.some(
-        (sp) =>
-          sp.slug === "shield" || sp.name.trim().toLowerCase() === "shield",
-      );
-      if (!knowsShield) continue;
-      const hasSlot = Object.entries(pc.spellSlots ?? {}).some(
-        ([lvl, s]) => Number(lvl) >= 1 && s && s.used < s.max,
-      );
-      if (hasSlot) return c;
+    const c = visibleCombatants.find(
+      (x) => x.id === pendingShieldPrompt.targetCombatantId,
+    );
+    if (
+      !c ||
+      c.kind !== "pc" ||
+      c.hp_current <= 0 ||
+      c.reaction_used ||
+      !c.character_id ||
+      !ownedCharSet.has(c.character_id)
+    ) {
+      return null;
     }
-    return null;
+    if ((c.conditions ?? []).includes("Shield (+5 AC)")) return null;
+    const pc = partyCharMap.get(c.character_id);
+    if (!pc) return null;
+    const knowsShield = pc.spells.some(
+      (sp) =>
+        sp.slug === "shield" || sp.name.trim().toLowerCase() === "shield",
+    );
+    if (!knowsShield) return null;
+    const hasSlot = Object.entries(pc.spellSlots ?? {}).some(
+      ([lvl, s]) => Number(lvl) >= 1 && s && s.used < s.max,
+    );
+    return hasSlot ? c : null;
   }, [
     isDm,
     encounter.status,
     onCastShieldReaction,
+    pendingShieldPrompt,
     visibleCombatants,
     ownedCharSet,
     partyCharMap,
@@ -1080,7 +1154,9 @@ export function BattleMapPanel({
     const inRangeTargetIds = new Set<string>();
     for (const c of visibleCombatants) {
       const isOffensive =
-        spellProfile.category === "attack" || spellProfile.category === "save";
+        spellProfile.category === "attack" ||
+        spellProfile.category === "save" ||
+        spellProfile.targetKind === "enemy";
       const isHeal = spellProfile.category === "heal";
 
       if (isOffensive) {
@@ -1252,27 +1328,123 @@ export function BattleMapPanel({
     });
   }
 
+  function openMiniAttackConfirm(opts: {
+    attacker: EncounterCombatantRow;
+    target: EncounterCombatantRow;
+    inventoryItemId: string | null;
+    weaponName: string;
+  }) {
+    const pc = opts.attacker.character_id
+      ? partyCharMap.get(opts.attacker.character_id) ?? null
+      : null;
+    const weapon = opts.inventoryItemId
+      ? pc?.weapons.find((w) => w.id === opts.inventoryItemId) ?? null
+      : null;
+    const damageDice =
+      weapon?.damageDice ?? pc?.unarmedAttack.damageDice ?? "1d4";
+    const isRanged = Boolean(weapon?.ranged);
+    const classProfs = getDefaultWeaponProficienciesForClass(pc?.class_slug);
+    const isProficient = weapon
+      ? isWeaponProficientForClass(
+          { name: weapon.name, category: "weapon" },
+          classProfs,
+          pc?.class_slug,
+        )
+      : true;
+
+    const disadvantageReasons: string[] = [];
+    // Check ranged attack in melee (living enemy within 1 sq!)
+    if (isRanged) {
+      const atkPos = computeDefaultTokenPos(opts.attacker, visibleCombatants);
+      const atkCell = percentToGridCell(atkPos.x, atkPos.y);
+      const adjEnemy = visibleCombatants.find((c) => {
+        if (c.kind !== "monster" || c.hp_current <= 0) return false;
+        const p = computeDefaultTokenPos(c, visibleCombatants);
+        return chebyshevGridDistance(atkCell, percentToGridCell(p.x, p.y)) <= 1;
+      });
+      if (adjEnemy) {
+        disadvantageReasons.push(
+          `Menembak jarak jauh saat ${adjEnemy.name} berada di jarak 1 sq`,
+        );
+      }
+    }
+    // Check attacker disadvantage conditions
+    const disConds = (opts.attacker.conditions ?? []).filter((c) =>
+      ["poisoned", "prone", "blinded", "restrained", "frightened"].includes(
+        c.trim().toLowerCase(),
+      ),
+    );
+    if (disConds.length > 0) {
+      disadvantageReasons.push(`Kondisi aktif: ${disConds.join(", ")}`);
+    }
+    if ((opts.target.conditions ?? []).includes("Dodging")) {
+      disadvantageReasons.push(`${opts.target.name} sedang Dodge`);
+    }
+
+    setSelectedTokenId(null);
+    setWeaponDropupOpen(false);
+    setPotionDropupOpen(false);
+    setTargetingMode(null);
+    setAttackConfirm({
+      attacker: opts.attacker,
+      target: opts.target,
+      inventoryItemId: opts.inventoryItemId,
+      weaponName: opts.weaponName,
+      damageDice,
+      isRanged,
+      isProficient,
+      disadvantageReasons,
+      showDamageHelp: false,
+    });
+  }
+
+  function handlePotionItemClick(
+    giver: EncounterCombatantRow,
+    itemId: string,
+    itemName: string,
+  ) {
+    setPotionDropupOpen(false);
+    if (!onUseConsumable) return;
+    const giverPos = computeDefaultTokenPos(giver, visibleCombatants);
+    const giverCell = percentToGridCell(giverPos.x, giverPos.y);
+    const adjacentAllies = visibleCombatants.filter((c) => {
+      if (c.id === giver.id || c.kind === "monster") return false;
+      const p = computeDefaultTokenPos(c, visibleCombatants);
+      return chebyshevGridDistance(giverCell, percentToGridCell(p.x, p.y)) <= 1;
+    });
+    if (adjacentAllies.length > 0) {
+      setPotionTargetConfirm({
+        giver,
+        itemId,
+        itemName,
+        adjacentAllies,
+      });
+      return;
+    }
+    onUseConsumable(giver, itemId, giver.id);
+  }
+
   function handleTargetingTokenTap(targetComb: EncounterCombatantRow): boolean {
     if (!targetingMeta || !targetingMode) return false;
     const { actor, pc, actorCell, validTargetIds, inRangeTargetIds } = targetingMeta;
 
-    // Clicking own token during attack cancels/selects self unless heal/utility spell
-    if (
-      targetComb.id === actor.id &&
-      (targetingMeta.kind === "attack" ||
-        targetingMeta.spellProfile?.category === "attack" ||
-        targetingMeta.spellProfile?.category === "save")
-    ) {
-      return false;
+    // Clicking own token during attack cancels/selects self unless heal/utility self spell
+    const isEnemySpell =
+      targetingMeta.kind === "attack" ||
+      targetingMeta.spellProfile?.category === "attack" ||
+      targetingMeta.spellProfile?.category === "save" ||
+      targetingMeta.spellProfile?.targetKind === "enemy";
+    if (targetComb.id === actor.id && isEnemySpell) {
+      notifyMap(
+        "Mantra/serangan ini wajib menargetkan MUSUH (bukan diri sendiri)!",
+        "info",
+      );
+      return true;
     }
 
     // Anti Friendly-Fire feedback when player taps ally during offensive attack/spell
     if (!validTargetIds.has(targetComb.id)) {
-      if (
-        targetingMeta.kind === "attack" ||
-        targetingMeta.spellProfile?.category === "attack" ||
-        targetingMeta.spellProfile?.category === "save"
-      ) {
+      if (isEnemySpell) {
         notifyMap(
           "Anti Friendly-Fire: tap token musuh yang menyala hijau di peta!",
           "info",
@@ -1283,11 +1455,11 @@ export function BattleMapPanel({
       return true;
     }
 
-    // Target IS IN RANGE -> Fire attack or cast spell immediately!
+    // Target IS IN RANGE -> Open ~260px Mini Attack Confirm for weapons, or cast spell immediately!
     if (inRangeTargetIds.has(targetComb.id)) {
       if (targetingMeta.kind === "attack") {
         if (onDirectAttackTarget) {
-          onDirectAttackTarget({
+          openMiniAttackConfirm({
             attacker: actor,
             target: targetComb,
             inventoryItemId: targetingMode.weaponId || null,
@@ -1295,8 +1467,8 @@ export function BattleMapPanel({
           });
         } else {
           onQuickAttack?.(actor, targetComb.id);
+          setTargetingMode(null);
         }
-        setTargetingMode(null);
         return true;
       }
 
@@ -1444,7 +1616,7 @@ export function BattleMapPanel({
       return;
     }
 
-    // Auto 1-Tap Direct Attack on living enemies glowing green in active weapon range!
+    // Auto 1-Tap Enemy Attack -> Opens crisp ~260px Mini Confirmation Pop-up (proficiency, damage tooltip, Disadvantage check)!
     if (
       !targetingMode &&
       !isDm &&
@@ -1454,9 +1626,7 @@ export function BattleMapPanel({
       activeQuickWeaponMeta.autoInRangeEnemyIds.has(comb.id) &&
       onDirectAttackTarget
     ) {
-      setWeaponDropupOpen(false);
-      setPotionDropupOpen(false);
-      onDirectAttackTarget({
+      openMiniAttackConfirm({
         attacker: myActiveTurnCombatant,
         target: comb,
         inventoryItemId: activeQuickWeaponMeta.weaponId || null,
@@ -2004,14 +2174,14 @@ export function BattleMapPanel({
               —{" "}
               {isDm
                 ? "Atur Posisi Awal (Grid 16×9)"
-                : "Geser tokenmu untuk atur posisi"}
+                : "Menunggu DM mengatur posisi awal"}
             </p>
             <p className="text-[11px] text-ink-secondary">
               {isDm
                 ? encounter.is_visible_to_players
-                  ? "Formasi TERBUKA ke pemain — pemain dapat menggeser token awalnya sebelum Ronde 1."
+                  ? "Formasi TERBUKA ke pemain — hanya DM yang dapat mengatur posisi token sebelum Ronde 1."
                   : "Encounter masih TERSEMBUNYI dari pemain (Anti-Spoiler). Klik 'Buka Formasi ke Pemain' saat siap!"
-                : "Geser token karaktermu ke kotak grid posisi awal sebelum DM memulai Ronde 1."}
+                : "DM sedang mengatur posisi token di peta. Bersiaplah melempar Initiative saat diminta DM."}
             </p>
           </div>
           {isDm && (
@@ -2060,52 +2230,101 @@ export function BattleMapPanel({
             paddingLeft: hudSafeLeft,
             paddingRight: hudSafeRight,
           }}
-          className="pointer-events-none absolute inset-x-0 z-30 box-border flex w-full max-w-full items-center justify-between gap-2"
+          className="pointer-events-none absolute inset-x-0 z-30 box-border flex w-full max-w-full items-center justify-between gap-1.5"
         >
-          {visibleCombatants.length > 0 ? (
-            <div
-              className={cn(
-                "pointer-events-auto flex min-w-0 items-center gap-1 overflow-hidden rounded-full border border-gold/40 bg-obsidian/78 px-2 py-0.5 backdrop-blur-md shadow-lg",
-                cssRotated ? "max-w-[54%]" : "max-w-[58%]",
-              )}
-            >
-              <Badge className="shrink-0 bg-gold/25 border border-gold/50 text-gold-bright font-mono text-[9.5px] px-1.5 py-0">
-                R{encounter.round_number}
-              </Badge>
-              <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_88%,transparent)]">
-                {visibleCombatants.map((c) => {
-                  const isCActive = c.id === activeTurnId;
-                  const isCSel = c.id === selectedTokenId;
-                  const cPc = c.character_id ? partyCharMap.get(c.character_id) : null;
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => setSelectedTokenId(c.id)}
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[9.5px] leading-5 font-medium shrink-0 transition-all",
-                        isCActive
-                          ? "border-gold-bright bg-gold text-abyss font-bold shadow"
-                          : isCSel
-                            ? "border-gold/70 bg-gold/20 text-gold-bright"
-                            : "border-border/70 bg-abyss/80 text-parchment/85 hover:text-parchment",
-                        c.hp_current <= 0 && "opacity-45 line-through",
-                      )}
-                    >
-                      <span className="font-mono text-[8.5px] opacity-80">
-                        {c.initiative}
-                      </span>
-                      <span className="max-w-[56px] truncate">
-                        {cPc ? cPc.name : formatCompactTokenName(c.name, 8)}
-                      </span>
-                    </button>
-                  );
-                })}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            {visibleCombatants.length > 0 && (
+              <div
+                className={cn(
+                  "pointer-events-auto flex min-w-0 items-center gap-1 overflow-hidden rounded-full border border-gold/40 bg-obsidian/78 px-2 py-0.5 backdrop-blur-md shadow-lg",
+                  targetingMode && targetingMeta
+                    ? "max-w-[44%]"
+                    : cssRotated
+                      ? "max-w-[54%]"
+                      : "max-w-[58%]",
+                )}
+              >
+                <Badge className="shrink-0 bg-gold/25 border border-gold/50 text-gold-bright font-mono text-[9.5px] px-1.5 py-0">
+                  R{encounter.round_number}
+                </Badge>
+                <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,black_88%,transparent)]">
+                  {visibleCombatants.map((c) => {
+                    const isCActive = c.id === activeTurnId;
+                    const isCSel = c.id === selectedTokenId;
+                    const cPc = c.character_id ? partyCharMap.get(c.character_id) : null;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setSelectedTokenId(c.id)}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[9.5px] leading-5 font-medium shrink-0 transition-all",
+                          isCActive
+                            ? "border-gold-bright bg-gold text-abyss font-bold shadow"
+                            : isCSel
+                              ? "border-gold/70 bg-gold/20 text-gold-bright"
+                              : "border-border/70 bg-abyss/80 text-parchment/85 hover:text-parchment",
+                          c.hp_current <= 0 && "opacity-45 line-through",
+                        )}
+                      >
+                        <span className="font-mono text-[8.5px] opacity-80">
+                          {c.initiative}
+                        </span>
+                        <span className="max-w-[56px] truncate">
+                          {cPc ? cPc.name : formatCompactTokenName(c.name, 8)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ) : (
-            <div />
-          )}
+            )}
+
+            {/* Ultra-Compact Mode Bidik Pill moved into Top Bar (zero clutter at bottom of Battle Map!) */}
+            {targetingMode && targetingMeta && (
+              <div className="pointer-events-auto inline-flex min-w-0 max-w-[48%] items-center gap-1.5 rounded-full border border-emerald-400/75 bg-obsidian/92 px-2 py-0.5 text-[9.5px] font-semibold text-emerald-200 backdrop-blur-md shadow-xl">
+                <span className="min-w-0 truncate">
+                  {targetingMeta.kind === "attack"
+                    ? `🎯 Tap musuh`
+                    : targetingMeta.spell
+                      ? `✨ ${formatCompactTokenName(targetingMeta.spell.name, 12)}`
+                      : "✨ Tap target"}
+                </span>
+                {targetingMeta.kind === "spell" &&
+                  targetingMeta.spell &&
+                  targetingMeta.spellProfile?.targetKind !== "enemy" &&
+                  (targetingMeta.spellProfile?.category === "utility" ||
+                    targetingMeta.rangeSpec.maxSq === 0) && (
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => {
+                        if (onDirectCastSpell) {
+                          onDirectCastSpell({
+                            caster: targetingMeta.actor,
+                            spellId: targetingMeta.spell!.spellId,
+                            targetId: targetingMeta.actor.id,
+                          });
+                        } else {
+                          onQuickSpell?.(targetingMeta.actor, targetingMeta.actor.id);
+                        }
+                        setTargetingMode(null);
+                      }}
+                      className="shrink-0 rounded-full bg-sky-400 px-1.5 py-0 text-[9px] font-bold text-abyss hover:bg-sky-300"
+                    >
+                      ✨ Rapal
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={() => setTargetingMode(null)}
+                  className="shrink-0 rounded-full border border-crimson-soft/70 bg-crimson-rpg/35 px-1.5 py-0 text-[9px] font-bold text-parchment hover:bg-crimson-rpg"
+                >
+                  ✕ Batal
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Top-Right Compact Mini-Icons: Undo, Redo, 🏷️ Label, RefreshCw, ✕ Exit */}
           <div className="pointer-events-auto flex shrink-0 items-center gap-1">
@@ -2974,16 +3193,20 @@ export function BattleMapPanel({
                     </div>
                   )}
 
-                  {/* Active Conditions (if any) */}
+                  {/* Active Conditions (clickable for Effect, Origin & Duration popover!) */}
                   {(selectedCombatant.conditions ?? []).length > 0 && (
                     <div className="flex flex-wrap gap-1">
                       {(selectedCombatant.conditions ?? []).map((cond) => (
-                        <Badge
+                        <CombatConditionBadge
                           key={cond}
-                          className="border border-crimson-soft/60 bg-crimson-rpg/25 px-1 py-0 text-[9px] text-parchment"
-                        >
-                          {cond}
-                        </Badge>
+                          condition={cond}
+                          compact
+                          origin={
+                            conditionOrigins?.[
+                              `${selectedCombatant.id}:${cond.trim().toLowerCase()}`
+                            ]
+                          }
+                        />
                       ))}
                     </div>
                   )}
@@ -3240,7 +3463,11 @@ export function BattleMapPanel({
                             Senjata Aktif (Tap Musuh Hijau)
                           </p>
                           <div className="max-h-[96px] space-y-0.5 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                            {activeQuickWeaponMeta.weapons.map((w) => {
+                            {(showAllWeapons ||
+                            activeQuickWeaponMeta.proficientWeapons.length === 0
+                              ? activeQuickWeaponMeta.weapons
+                              : activeQuickWeaponMeta.proficientWeapons
+                            ).map((w) => {
                               const spec = getWeaponRangeSquares(w.name, w.ranged);
                               const active = activeQuickWeaponMeta.weaponId === w.id;
                               return (
@@ -3252,7 +3479,7 @@ export function BattleMapPanel({
                                     setWeaponDropupOpen(false);
                                   }}
                                   className={cn(
-                                    "flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[11px] transition-colors",
+                                    "flex h-[28px] w-full items-center justify-between gap-1 rounded-lg px-2 text-left text-[10.5px] transition-colors",
                                     active
                                       ? "bg-gold text-abyss font-bold"
                                       : "text-parchment hover:bg-gold/15",
@@ -3261,9 +3488,10 @@ export function BattleMapPanel({
                                   <span className="min-w-0 truncate">
                                     {w.ranged ? "🏹 " : "🗡️ "}
                                     {w.name}
+                                    {!w.isProficient && " ⚠️"}
                                   </span>
-                                  <span className="shrink-0 font-mono text-[10px] opacity-80">
-                                    {spec.maxSq} sq
+                                  <span className="shrink-0 font-mono text-[9.5px] opacity-85">
+                                    {w.damageDice} · {spec.maxSq} sq
                                   </span>
                                 </button>
                               );
@@ -3275,18 +3503,29 @@ export function BattleMapPanel({
                                 setWeaponDropupOpen(false);
                               }}
                               className={cn(
-                                "flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[11px] transition-colors",
+                                "flex h-[28px] w-full items-center justify-between gap-1 rounded-lg px-2 text-left text-[10.5px] transition-colors",
                                 activeQuickWeaponMeta.weaponId === ""
                                   ? "bg-gold text-abyss font-bold"
                                   : "text-parchment hover:bg-gold/15",
                               )}
                             >
                               <span className="min-w-0 truncate">👊 Tangan Kosong</span>
-                              <span className="shrink-0 font-mono text-[10px] opacity-80">
-                                1 sq
+                              <span className="shrink-0 font-mono text-[9.5px] opacity-85">
+                                {activeQuickWeaponMeta.pc?.unarmedAttack.damageDice ?? "1d4"} · 1 sq
                               </span>
                             </button>
                           </div>
+                          {activeQuickWeaponMeta.nonProficientCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllWeapons((v) => !v)}
+                              className="mt-0.5 w-full rounded px-1.5 py-0.5 text-center text-[9px] text-ink-muted hover:text-gold-bright"
+                            >
+                              {showAllWeapons
+                                ? "Hanya senjata mahir"
+                                : `+ Lihat semua senjata (${activeQuickWeaponMeta.nonProficientCount} non-mahir)`}
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -3319,10 +3558,13 @@ export function BattleMapPanel({
                                   key={item.id}
                                   type="button"
                                   disabled={isPending}
-                                  onClick={() => {
-                                    setPotionDropupOpen(false);
-                                    onUseConsumable(myActiveTurnCombatant, item.id);
-                                  }}
+                                  onClick={() =>
+                                    handlePotionItemClick(
+                                      myActiveTurnCombatant,
+                                      item.id,
+                                      item.name,
+                                    )
+                                  }
                                   className="flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[11px] text-parchment hover:bg-amber-500/20"
                                 >
                                   <span className="min-w-0 truncate">
@@ -3733,9 +3975,13 @@ export function BattleMapPanel({
                         </button>
 
                         {weaponDropupOpen && (
-                          <div className="absolute bottom-full left-0 z-40 mb-1 w-[210px] max-w-[68vw] rounded-xl border border-gold/65 bg-obsidian/96 p-1 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-1 duration-150">
+                          <div className="absolute bottom-full left-0 z-40 mb-1 w-[235px] max-w-[74vw] rounded-xl border border-gold/65 bg-obsidian/96 p-1 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-1 duration-150">
                             <div className="max-h-[96px] space-y-0.5 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                              {activeQuickWeaponMeta.weapons.map((w) => {
+                              {(showAllWeapons ||
+                              activeQuickWeaponMeta.proficientWeapons.length === 0
+                                ? activeQuickWeaponMeta.weapons
+                                : activeQuickWeaponMeta.proficientWeapons
+                              ).map((w) => {
                                 const spec = getWeaponRangeSquares(w.name, w.ranged);
                                 const active = activeQuickWeaponMeta.weaponId === w.id;
                                 return (
@@ -3747,7 +3993,7 @@ export function BattleMapPanel({
                                       setWeaponDropupOpen(false);
                                     }}
                                     className={cn(
-                                      "flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[10px] transition-colors",
+                                      "flex h-[28px] w-full items-center justify-between gap-1 rounded-lg px-2 text-left text-[10px] transition-colors",
                                       active
                                         ? "bg-gold text-abyss font-bold"
                                         : "text-parchment hover:bg-gold/15",
@@ -3756,9 +4002,10 @@ export function BattleMapPanel({
                                     <span className="min-w-0 truncate">
                                       {w.ranged ? "🏹 " : "🗡️ "}
                                       {w.name}
+                                      {!w.isProficient && " ⚠️"}
                                     </span>
-                                    <span className="shrink-0 font-mono text-[9px] opacity-80">
-                                      {spec.maxSq} sq
+                                    <span className="shrink-0 font-mono text-[9px] opacity-85">
+                                      {w.damageDice} · {spec.maxSq} sq
                                     </span>
                                   </button>
                                 );
@@ -3770,7 +4017,7 @@ export function BattleMapPanel({
                                   setWeaponDropupOpen(false);
                                 }}
                                 className={cn(
-                                  "flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[10px] transition-colors",
+                                  "flex h-[28px] w-full items-center justify-between gap-1 rounded-lg px-2 text-left text-[10px] transition-colors",
                                   activeQuickWeaponMeta.weaponId === ""
                                     ? "bg-gold text-abyss font-bold"
                                     : "text-parchment hover:bg-gold/15",
@@ -3779,11 +4026,22 @@ export function BattleMapPanel({
                                 <span className="min-w-0 truncate">
                                   👊 Tangan Kosong
                                 </span>
-                                <span className="shrink-0 font-mono text-[9px] opacity-80">
-                                  1 sq
+                                <span className="shrink-0 font-mono text-[9px] opacity-85">
+                                  {activeQuickWeaponMeta.pc?.unarmedAttack.damageDice ?? "1d4"} · 1 sq
                                 </span>
                               </button>
                             </div>
+                            {activeQuickWeaponMeta.nonProficientCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setShowAllWeapons((v) => !v)}
+                                className="mt-0.5 w-full rounded px-1.5 py-0.5 text-center text-[8.5px] text-ink-muted hover:text-gold-bright"
+                              >
+                                {showAllWeapons
+                                  ? "Hanya senjata mahir"
+                                  : `+ Lihat semua (+${activeQuickWeaponMeta.nonProficientCount})`}
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -3828,13 +4086,13 @@ export function BattleMapPanel({
                                       key={item.id}
                                       type="button"
                                       disabled={isPending}
-                                      onClick={() => {
-                                        setPotionDropupOpen(false);
-                                        onUseConsumable(
+                                      onClick={() =>
+                                        handlePotionItemClick(
                                           myActiveTurnCombatant,
                                           item.id,
-                                        );
-                                      }}
+                                          item.name,
+                                        )
+                                      }
                                       className="flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[10px] text-parchment hover:bg-orange-500/20"
                                     >
                                       <span className="min-w-0 truncate">
@@ -3940,16 +4198,28 @@ export function BattleMapPanel({
                       </div>
                     )}
                     {shieldReactionCombatant && onCastShieldReaction && (
-                      <button
-                        type="button"
-                        disabled={isPending}
-                        onClick={() =>
-                          onCastShieldReaction(shieldReactionCombatant)
-                        }
-                        className="inline-flex h-6 items-center gap-1 rounded-full border border-purple-300/80 bg-purple-950/92 px-2 text-[9.5px] font-bold text-purple-100 shadow-[0_0_14px_rgba(168,85,247,0.55)] hover:border-gold-bright whitespace-nowrap"
-                      >
-                        🟣 Shield (+5 AC)
-                      </button>
+                      <div className="inline-flex items-center gap-1 rounded-full border border-purple-300/80 bg-purple-950/92 px-2 h-6 shadow-[0_0_14px_rgba(168,85,247,0.65)] animate-pulse">
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() =>
+                            onCastShieldReaction(shieldReactionCombatant)
+                          }
+                          className="text-[9.5px] font-bold text-purple-100 hover:text-white whitespace-nowrap"
+                        >
+                          🟣 Shield (+5 AC)
+                        </button>
+                        {onDismissShieldPrompt && (
+                          <button
+                            type="button"
+                            onClick={onDismissShieldPrompt}
+                            aria-label="Abaikan Shield"
+                            className="rounded-full p-0.5 text-purple-200 hover:bg-purple-800/70"
+                          >
+                            <X className="size-2.5" />
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
@@ -3971,201 +4241,115 @@ export function BattleMapPanel({
                   </button>
                 )}
 
-                {/* Compact Fullscreen Targeting Bar (appears right above dock when Mode Serang / Mantra is toggled ON!) */}
-                {targetingMode && targetingMeta ? (
+                {/* Compact Fullscreen Bottom Bar: Attack targeting stays clean in TOP BAR (zero bottom weapon clutter!); Spell targeting shows slim 1-row spell strip */}
+                {targetingMode && targetingMeta && targetingMeta.kind === "spell" ? (
                   <div
                     className={cn(
-                      "pointer-events-auto w-full rounded-xl border border-emerald-400/60 bg-obsidian/92 px-2 py-1.5 backdrop-blur-md shadow-2xl space-y-1",
+                      "pointer-events-auto w-full rounded-xl border border-sky-400/60 bg-obsidian/92 px-2 py-1 backdrop-blur-md shadow-2xl space-y-1",
                       cssRotated
                         ? "max-w-[min(360px,100%)]"
-                        : "max-w-[min(430px,100%)]",
+                        : "max-w-[min(420px,100%)]",
                     )}
                   >
-                    {/* Row 1: Mode Label or 1-Line Spell Summary + ? Tooltip + Instant Cast + ✕ Batal */}
-                    <div className="flex items-center justify-between gap-1.5">
-                      {targetingMeta.kind === "attack" ? (
-                        <span className="min-w-0 truncate text-[10px] font-semibold text-emerald-300">
-                          🎯 Tap musuh hijau ({targetingMeta.label} · {targetingMeta.rangeSpec.maxSq} sq)
+                    {targetingMeta.spell && targetingMeta.spellSummary && (
+                      <div className="flex items-center justify-between gap-1.5 text-[9.5px]">
+                        <span className="min-w-0 flex-1 truncate font-semibold text-sky-200">
+                          ✨ {targetingMeta.spellSummary.castingLabel} · {targetingMeta.spellSummary.rangeLabel} · {targetingMeta.spellSummary.effectLabel}
                         </span>
-                      ) : targetingMeta.spell && targetingMeta.spellSummary ? (
-                        <div className="flex min-w-0 flex-1 items-center gap-1 text-[10px]">
-                          <span className="font-semibold text-sky-200 truncate">
-                            ✨ {targetingMeta.spellSummary.castingLabel} · {targetingMeta.spellSummary.rangeLabel} · {targetingMeta.spellSummary.effectLabel}
-                          </span>
-                          <SpellDetailTooltip
-                            spell={{
-                              name: targetingMeta.spell.name,
-                              level: targetingMeta.spell.level,
-                              school: targetingMeta.spell.school,
-                              castingTime: targetingMeta.spell.castingTime,
-                              rangeText: targetingMeta.spell.rangeText,
-                              duration: targetingMeta.spell.duration,
-                              concentration: targetingMeta.spell.concentration,
-                              ritual: targetingMeta.spell.ritual,
-                              description: targetingMeta.spell.description,
-                              higherLevel: targetingMeta.spell.higherLevel,
-                            }}
-                            className="no-underline shrink-0 inline-flex size-4 items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-[9px] font-bold text-sky-100"
-                          >
-                            ?
-                          </SpellDetailTooltip>
-                        </div>
-                      ) : null}
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        {targetingMeta.kind === "spell" &&
-                          targetingMeta.spell &&
-                          (targetingMeta.spellProfile?.category === "utility" ||
-                            targetingMeta.rangeSpec.maxSq === 0) && (
-                            <button
-                              type="button"
-                              disabled={isPending}
-                              onClick={() => {
-                                if (onDirectCastSpell) {
-                                  onDirectCastSpell({
-                                    caster: targetingMeta.actor,
-                                    spellId: targetingMeta.spell!.spellId,
-                                    targetId: targetingMeta.actor.id,
-                                  });
-                                } else {
-                                  onQuickSpell?.(targetingMeta.actor, targetingMeta.actor.id);
-                                }
-                                setTargetingMode(null);
-                              }}
-                              className="h-5 rounded-full bg-sky-400 px-2 text-[9.5px] font-bold text-abyss hover:bg-sky-300 whitespace-nowrap"
-                            >
-                              ✨ Rapal
-                            </button>
-                          )}
-                        <button
-                          type="button"
-                          onClick={() => setTargetingMode(null)}
-                          className="h-5 rounded-full border border-crimson-soft/65 bg-crimson-rpg/25 px-2 text-[9.5px] font-bold text-parchment hover:bg-crimson-rpg whitespace-nowrap"
-                        >
-                          ✕ Batal
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Optional Smart Weapon/Spell Recommendation Pill */}
-                    {targetingMode.recommendation && (
-                      <div className="flex items-center justify-between gap-1.5 rounded-md border border-amber-400/55 bg-amber-500/20 px-2 py-0.5 text-[9.5px] text-amber-100">
-                        <span className="min-w-0 truncate">
-                          💡 {targetingMode.recommendation.message}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const rec = targetingMode.recommendation!;
-                            setTargetingMode((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    kind: rec.switchKind,
-                                    weaponId: rec.switchKind === "attack" ? rec.switchId : "",
-                                    spellId: rec.switchKind === "spell" ? rec.switchId : "",
-                                    recommendation: null,
-                                  }
-                                : null,
-                            );
+                        <SpellDetailTooltip
+                          spell={{
+                            name: targetingMeta.spell.name,
+                            level: targetingMeta.spell.level,
+                            school: targetingMeta.spell.school,
+                            castingTime: targetingMeta.spell.castingTime,
+                            rangeText: targetingMeta.spell.rangeText,
+                            duration: targetingMeta.spell.duration,
+                            concentration: targetingMeta.spell.concentration,
+                            ritual: targetingMeta.spell.ritual,
+                            description: targetingMeta.spell.description,
+                            higherLevel: targetingMeta.spell.higherLevel,
                           }}
-                          className="shrink-0 rounded-full bg-gold px-2 py-0.5 text-[9px] font-bold text-abyss hover:bg-gold-bright whitespace-nowrap"
+                          className="no-underline shrink-0 inline-flex size-4 items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-[9px] font-bold text-sky-100"
                         >
-                          Ganti
-                        </button>
+                          ?
+                        </SpellDetailTooltip>
                       </div>
                     )}
 
-                    {/* Swipeable Weapon / Spell Pills */}
+                    {/* Swipeable Spell Pills */}
                     <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                      {targetingMeta.kind === "attack" ? (
-                        <>
-                          {(targetingMeta.pc?.weapons ?? []).map((w) => {
-                            const spec = getWeaponRangeSquares(w.name, w.ranged);
-                            const active = targetingMode.weaponId === w.id;
-                            return (
-                              <button
-                                key={w.id}
-                                type="button"
-                                onClick={() =>
-                                  setTargetingMode((prev) =>
-                                    prev ? { ...prev, weaponId: w.id, recommendation: null } : null,
-                                  )
-                                }
-                                className={cn(
-                                  "shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-semibold transition-colors whitespace-nowrap",
-                                  active
-                                    ? "border-gold bg-gold text-abyss"
-                                    : "border-border bg-abyss/90 text-parchment hover:border-gold/50",
-                                )}
-                              >
-                                {w.ranged ? "🏹 " : "⚔️ "}
-                                {w.name} ({spec.maxSq} sq)
-                              </button>
-                            );
-                          })}
+                      {(targetingMeta.pc?.spells ?? []).map((sp) => {
+                        const elig = evaluateSpellCastEligibility({
+                          castingTime: sp.castingTime,
+                          spellName: sp.name,
+                          spellLevel: sp.level,
+                          actionUsed: targetingMeta.actor.action_used,
+                          bonusActionUsed: targetingMeta.actor.bonus_action_used,
+                          reactionUsed: targetingMeta.actor.reaction_used,
+                          spellSlots: targetingMeta.pc?.spellSlots,
+                          isDm,
+                        });
+                        const spec = getSpellRangeSquares(sp.rangeText);
+                        const active = targetingMode.spellId === sp.spellId;
+                        return (
                           <button
+                            key={sp.spellId}
                             type="button"
+                            disabled={!elig.allowed}
+                            title={elig.reason}
                             onClick={() =>
                               setTargetingMode((prev) =>
-                                prev ? { ...prev, weaponId: "", recommendation: null } : null,
+                                prev ? { ...prev, spellId: sp.spellId, recommendation: null } : null,
                               )
                             }
                             className={cn(
                               "shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-semibold transition-colors whitespace-nowrap",
-                              targetingMode.weaponId === ""
-                                ? "border-gold bg-gold text-abyss"
-                                : "border-border bg-abyss/90 text-parchment hover:border-gold/50",
+                              !elig.allowed
+                                ? "border-border/50 bg-abyss/50 text-ink-muted opacity-45 cursor-not-allowed line-through"
+                                : active
+                                  ? "border-sky-300 bg-sky-400 text-abyss"
+                                  : elig.economy === "bonus_action"
+                                    ? "border-orange-400/60 bg-orange-500/15 text-orange-200 hover:bg-orange-500/25"
+                                    : "border-sky-400/45 bg-abyss/90 text-sky-100 hover:border-sky-300",
                             )}
                           >
-                            👊 Tangan Kosong (1 sq)
+                            {elig.economy === "bonus_action" ? "🟠 " : "✨ "}
+                            {sp.name} ({spec.maxSq === 0 ? "Self" : `${spec.maxSq} sq`})
                           </button>
-                        </>
-                      ) : (
-                        (targetingMeta.pc?.spells ?? []).map((sp) => {
-                          const elig = evaluateSpellCastEligibility({
-                            castingTime: sp.castingTime,
-                            spellName: sp.name,
-                            spellLevel: sp.level,
-                            actionUsed: targetingMeta.actor.action_used,
-                            bonusActionUsed: targetingMeta.actor.bonus_action_used,
-                            reactionUsed: targetingMeta.actor.reaction_used,
-                            spellSlots: targetingMeta.pc?.spellSlots,
-                            isDm,
-                          });
-                          const spec = getSpellRangeSquares(sp.rangeText);
-                          const active = targetingMode.spellId === sp.spellId;
-                          return (
-                            <button
-                              key={sp.spellId}
-                              type="button"
-                              disabled={!elig.allowed}
-                              title={elig.reason}
-                              onClick={() =>
-                                setTargetingMode((prev) =>
-                                  prev ? { ...prev, spellId: sp.spellId, recommendation: null } : null,
-                                )
-                              }
-                              className={cn(
-                                "shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-semibold transition-colors whitespace-nowrap",
-                                !elig.allowed
-                                  ? "border-border/50 bg-abyss/50 text-ink-muted opacity-45 cursor-not-allowed line-through"
-                                  : active
-                                    ? "border-sky-300 bg-sky-400 text-abyss"
-                                    : elig.economy === "bonus_action"
-                                      ? "border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
-                                      : "border-sky-400/45 bg-abyss/90 text-sky-100 hover:border-sky-300",
-                              )}
-                            >
-                              {elig.economy === "bonus_action" ? "🟡 " : "✨ "}
-                              {sp.name} ({spec.maxSq === 0 ? "Self" : `${spec.maxSq} sq`})
-                            </button>
-                          );
-                        })
-                      )}
+                        );
+                      })}
                     </div>
                   </div>
-                ) : (
+                ) : targetingMode && targetingMeta && targetingMode.recommendation ? (
+                  <div className="pointer-events-auto flex items-center justify-between gap-1.5 rounded-full border border-amber-400/65 bg-obsidian/94 px-2.5 py-1 text-[9.5px] text-amber-100 shadow-xl">
+                    <span className="min-w-0 truncate">
+                      💡 {targetingMode.recommendation.message}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rec = targetingMode.recommendation!;
+                        if (rec.switchKind === "attack") {
+                          setSelectedWeaponId(rec.switchId);
+                        }
+                        setTargetingMode((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                kind: rec.switchKind,
+                                weaponId: rec.switchKind === "attack" ? rec.switchId : "",
+                                spellId: rec.switchKind === "spell" ? rec.switchId : "",
+                                recommendation: null,
+                              }
+                            : null,
+                        );
+                      }}
+                      className="shrink-0 rounded-full bg-gold px-2 py-0.5 text-[9px] font-bold text-abyss hover:bg-gold-bright whitespace-nowrap"
+                    >
+                      Ganti
+                    </button>
+                  </div>
+                ) : targetingMode ? null : (
                   /* Above Right Dock: Mini Round ⭐ Class Feature Button (ONLY when unlocked!) + Akhiri Giliran */
                   (() => {
                     const controlledPc =
@@ -4601,6 +4785,194 @@ export function BattleMapPanel({
           </div>
         );
       })()}
+
+      {/* Centered ~260px Mini Attack Confirmation Pop-up (Target + Weapon + Clickable Damage + Proficiency + Disadvantage Warning!) */}
+      {attackConfirm && (
+        <div
+          onClick={() => setAttackConfirm(null)}
+          className={cn(
+            "pointer-events-auto z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-[1px]",
+            expanded ? "absolute inset-0" : "fixed inset-0",
+          )}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-[268px] max-w-[92vw] rounded-xl border border-gold/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2 animate-in fade-in zoom-in-95 duration-150"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-display text-xs font-bold text-gold-bright truncate">
+                {attackConfirm.isRanged ? "🏹" : "⚔️"} Serang {attackConfirm.target.name}
+              </p>
+              <span
+                className={cn(
+                  "shrink-0 rounded-full border px-1.5 py-0 text-[9px] font-bold",
+                  attackConfirm.isProficient
+                    ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                    : "border-amber-400/70 bg-amber-500/20 text-amber-200",
+                )}
+              >
+                {attackConfirm.isProficient ? "✓ Mahir" : "⚠️ Tidak Mahir"}
+              </span>
+            </div>
+
+            <div className="rounded-md border border-border/80 bg-abyss/85 px-2.5 py-1.5 text-[11px] space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-muted">Senjata</span>
+                <span className="font-semibold text-parchment truncate">
+                  {attackConfirm.weaponName}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-muted">Damage</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAttackConfirm((prev) =>
+                      prev ? { ...prev, showDamageHelp: !prev.showDamageHelp } : null,
+                    )
+                  }
+                  title="Ketuk untuk penjelasan dadu damage"
+                  className="font-mono font-bold text-gold-bright underline decoration-dotted underline-offset-2 hover:text-parchment"
+                >
+                  {attackConfirm.damageDice} ?
+                </button>
+              </div>
+              {attackConfirm.showDamageHelp && (
+                <p className="rounded border border-gold/30 bg-obsidian/90 px-2 py-1 text-[10px] leading-snug text-ink-secondary">
+                  {explainDiceFormulaForBeginners(attackConfirm.damageDice)}
+                </p>
+              )}
+            </div>
+
+            {attackConfirm.disadvantageReasons.length > 0 && (
+              <div className="rounded-md border border-amber-400/65 bg-amber-500/15 px-2 py-1 text-[10px] leading-snug text-amber-100">
+                <span className="font-bold text-amber-300">⚠️ Disadvantage: </span>
+                {attackConfirm.disadvantageReasons.join(" · ")}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-1.5 pt-0.5">
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setAttackConfirm(null)}
+                className="h-7 border-border bg-abyss px-2.5 text-[11px] text-parchment"
+              >
+                Batal
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                disabled={isPending}
+                onClick={() => {
+                  const req = attackConfirm;
+                  setAttackConfirm(null);
+                  onDirectAttackTarget?.({
+                    attacker: req.attacker,
+                    target: req.target,
+                    inventoryItemId: req.inventoryItemId,
+                    weaponName: req.weaponName,
+                  });
+                }}
+                className="h-7 flex-1 bg-gold px-2.5 text-[11px] font-bold text-abyss hover:bg-gold-bright"
+              >
+                {!isDm && requireDmApproval ? "📨 Ajukan ke DM" : "🎲 Lempar Dadu"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Centered ~260px Potion Target Chooser Pop-up ("Minum Sendiri" vs "Berikan ke Teman 1 sq" termasuk K.O.!) */}
+      {potionTargetConfirm && onUseConsumable && (
+        <div
+          onClick={() => setPotionTargetConfirm(null)}
+          className={cn(
+            "pointer-events-auto z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-[1px]",
+            expanded ? "absolute inset-0" : "fixed inset-0",
+          )}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-[264px] max-w-[92vw] rounded-xl border border-orange-400/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2 animate-in fade-in zoom-in-95 duration-150"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-display text-xs font-bold text-orange-200 truncate">
+                🧪 {potionTargetConfirm.itemName}
+              </p>
+              <span className="rounded bg-orange-500/20 px-1.5 py-0.5 text-[9px] font-bold text-orange-200">
+                🟠 Bonus
+              </span>
+            </div>
+            <p className="text-[10.5px] text-ink-secondary leading-snug">
+              Pilih penerima ramuan (dirimu atau rekan dalam jarak 1 sq):
+            </p>
+            <div className="space-y-1 max-h-36 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => {
+                  const p = potionTargetConfirm;
+                  setPotionTargetConfirm(null);
+                  onUseConsumable(p.giver, p.itemId, p.giver.id);
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-lg border border-emerald-400/45 bg-abyss/90 px-2.5 py-1.5 text-left text-[11px] font-semibold text-parchment hover:border-gold hover:bg-gold/15"
+              >
+                <span className="truncate">🧪 Minum Sendiri ({potionTargetConfirm.giver.name})</span>
+                <span className="shrink-0 font-mono text-[9.5px] text-emerald-300">
+                  {potionTargetConfirm.giver.hp_current}/{potionTargetConfirm.giver.hp_max}
+                </span>
+              </button>
+              {potionTargetConfirm.adjacentAllies.map((ally) => {
+                const isKo = ally.hp_current <= 0;
+                return (
+                  <button
+                    key={ally.id}
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => {
+                      const p = potionTargetConfirm;
+                      setPotionTargetConfirm(null);
+                      onUseConsumable(p.giver, p.itemId, ally.id);
+                    }}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold transition-colors",
+                      isKo
+                        ? "border-crimson-soft/75 bg-crimson-rpg/25 text-parchment hover:bg-crimson-rpg/40"
+                        : "border-gold/40 bg-abyss/90 text-parchment hover:border-gold hover:bg-gold/15",
+                    )}
+                  >
+                    <span className="truncate">
+                      {isKo ? "💀 Bangunkan " : "🤝 Berikan ke "}
+                      {ally.name}
+                    </span>
+                    <span
+                      className={cn(
+                        "shrink-0 font-mono text-[9.5px]",
+                        isKo ? "text-crimson-soft font-bold" : "text-gold-bright",
+                      )}
+                    >
+                      {ally.hp_current}/{ally.hp_max}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex justify-end pt-0.5">
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setPotionTargetConfirm(null)}
+                className="h-6 border-border bg-abyss px-2.5 text-[10.5px] text-ink-secondary"
+              >
+                Batal
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

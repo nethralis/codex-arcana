@@ -598,6 +598,7 @@ export function HandoutInteractiveViewer({
                   }
                   className={cn(
                     "group absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center",
+                    !isDragging && "transition-[left,top] duration-300 ease-out",
                     canEditPartyTokens
                       ? "z-30 touch-none cursor-grab active:cursor-grabbing"
                       : "z-25 pointer-events-none",
@@ -929,68 +930,75 @@ export function LiveHandoutOverlay({
         }
       }}
     >
-      <DialogContent className="max-w-[95vw] sm:max-w-3xl max-h-[92dvh] overflow-y-auto overflow-x-hidden border-gold/50 bg-obsidian p-3.5 sm:p-5 text-parchment shadow-2xl">
-        {/* Multi-Handout Switcher Tabs when >1 Handout is active */}
-        {effectiveHandouts.length > 1 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pr-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {effectiveHandouts.map((h, idx) => {
-              const isTabActive = h.id === currentHandout.id;
-              return (
-                <button
-                  key={h.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedHandoutId(h.id);
-                    setSelectedPinId(null);
-                  }}
-                  className={cn(
-                    "shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors max-w-[180px] truncate",
-                    isTabActive
-                      ? "border-gold-bright bg-gold text-abyss shadow"
-                      : "border-border bg-abyss text-ink-secondary hover:border-gold/50 hover:text-parchment",
-                  )}
-                >
-                  {idx + 1}. {h.title}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <DialogHeader className="text-left pr-6 space-y-1">
-          <div className="flex items-center gap-2">
-            <Badge className="bg-gold/20 text-gold-bright border border-gold/45 text-[10px] uppercase tracking-wider">
-              <KindIcon className="mr-1 size-3" /> Handout DM · {meta.label}
-            </Badge>
-            {effectiveHandouts.length > 1 && (
-              <Badge
-                variant="outline"
-                className="border-emerald-400/50 bg-emerald-500/15 text-[10px] text-emerald-200"
-              >
-                {effectiveHandouts.length} Handout Aktif
-              </Badge>
-            )}
-          </div>
-          <DialogTitle className="font-display text-xl sm:text-2xl text-gold-bright">
-            {currentHandout.title}
-          </DialogTitle>
-          {currentHandout.subtitle && (
-            <DialogDescription className="text-xs sm:text-sm text-ink-secondary">
-              {currentHandout.subtitle}
-            </DialogDescription>
+      <DialogContent className="!flex !flex-col !overflow-hidden w-[94vw] max-w-3xl h-[84dvh] max-h-[84dvh] border-gold/50 bg-obsidian !p-0 !gap-0 text-parchment shadow-2xl">
+        <div className="shrink-0 border-b border-gold/25 px-3.5 pt-3 pb-2.5 sm:px-5 sm:pt-4 space-y-2">
+          {/* Multi-Handout Switcher Tabs when >1 Handout is active */}
+          {effectiveHandouts.length > 1 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pr-7 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {effectiveHandouts.map((h, idx) => {
+                const isTabActive = h.id === currentHandout.id;
+                return (
+                  <button
+                    key={h.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedHandoutId(h.id);
+                      setSelectedPinId(null);
+                    }}
+                    className={cn(
+                      "shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors max-w-[180px] truncate",
+                      isTabActive
+                        ? "border-gold-bright bg-gold text-abyss shadow"
+                        : "border-border bg-abyss text-ink-secondary hover:border-gold/50 hover:text-parchment",
+                    )}
+                  >
+                    {idx + 1}. {h.title}
+                  </button>
+                );
+              })}
+            </div>
           )}
-        </DialogHeader>
 
-        <HandoutInteractiveViewer
-          key={currentHandout.id}
-          handout={currentHandout}
-          selectedPinId={selectedPinId}
-          onSelectPin={setSelectedPinId}
-          canEditPartyTokens={false}
-        />
+          <DialogHeader className="text-left pr-6 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge className="bg-gold/20 text-gold-bright border border-gold/45 text-[10px] uppercase tracking-wider">
+                <KindIcon className="mr-1 size-3" /> Handout DM · {meta.label}
+              </Badge>
+              {effectiveHandouts.length > 1 && (
+                <Badge
+                  variant="outline"
+                  className="border-emerald-400/50 bg-emerald-500/15 text-[10px] text-emerald-200"
+                >
+                  {effectiveHandouts.length} Handout Aktif
+                </Badge>
+              )}
+            </div>
+            <DialogTitle className="font-display text-lg sm:text-xl text-gold-bright truncate">
+              {currentHandout.title}
+            </DialogTitle>
+            {currentHandout.subtitle && (
+              <DialogDescription className="text-xs text-ink-secondary line-clamp-2">
+                {currentHandout.subtitle}
+              </DialogDescription>
+            )}
+          </DialogHeader>
+        </div>
 
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-ink-muted">
+        <div
+          style={{ WebkitOverflowScrolling: "touch" }}
+          className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y px-3.5 py-3 sm:px-5"
+        >
+          <HandoutInteractiveViewer
+            key={currentHandout.id}
+            handout={currentHandout}
+            selectedPinId={selectedPinId}
+            onSelectPin={setSelectedPinId}
+            canEditPartyTokens={false}
+          />
+        </div>
+
+        <div className="shrink-0 flex items-center justify-between gap-2 border-t border-gold/20 bg-obsidian/95 px-3.5 py-2 sm:px-5">
+          <span className="min-w-0 truncate text-[10.5px] text-ink-muted">
             Bisa dibuka kembali kapan saja di Pusat Aksi Pemain (pojok kanan bawah).
           </span>
           <Button

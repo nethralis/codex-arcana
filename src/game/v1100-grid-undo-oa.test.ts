@@ -31,8 +31,8 @@ describe("v1.10.0 — 1 sq = 10 ft Balance, Full Turn Undo & Opportunity Attack"
     expect(getWeaponRangeSquares("Longsword", false).normalSq).toBe(1);
     expect(getSpellRangeSquares("Touch").normalSq).toBe(1);
 
-    // Ranged weapons & spells follow round(ft / 10)
-    expect(getWeaponRangeSquares("Shortbow", true).normalSq).toBe(8);
+    // Bows & Crossbows are unified to 6 sq; spells follow round(ft / 10)
+    expect(getWeaponRangeSquares("Shortbow", true).normalSq).toBe(6);
     expect(getSpellRangeSquares("120 feet").normalSq).toBe(12);
     expect(getSpellRangeSquares("60 ft").normalSq).toBe(6);
 

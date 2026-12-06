@@ -454,6 +454,35 @@ const MARTIAL_WEAPON_KEYWORDS = [
   "net",
 ];
 
+/** Official D&D 5e (2024) default weapon proficiencies by class slug. */
+export function getDefaultWeaponProficienciesForClass(
+  classSlug: string | null | undefined,
+): string[] {
+  const slug = (classSlug ?? "").trim().toLowerCase();
+  switch (slug) {
+    case "barbarian":
+    case "fighter":
+    case "paladin":
+    case "ranger":
+      return ["Simple weapons", "Martial weapons"];
+    case "rogue":
+      return ["Simple weapons", "Shortsword", "Rapier", "Scimitar", "Hand Crossbow", "Whip"];
+    case "monk":
+      return ["Simple weapons", "Shortsword"];
+    case "bard":
+      return ["Simple weapons", "Hand Crossbow", "Longsword", "Rapier", "Shortsword"];
+    case "cleric":
+    case "druid":
+    case "warlock":
+      return ["Simple weapons"];
+    case "sorcerer":
+    case "wizard":
+      return ["Dagger", "Dart", "Sling", "Quarterstaff", "Light Crossbow"];
+    default:
+      return ["Simple weapons", "Martial weapons"];
+  }
+}
+
 /**
  * Checks whether a given weapon is proficient for a class's weapon proficiencies list.
  */

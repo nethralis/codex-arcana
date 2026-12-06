@@ -502,11 +502,12 @@ export function BossVictoryDialog({
             </div>
           </DialogHeader>
 
-          {/* Fixed-Size Internal Scrollable Body (scrollbar hidden + stable gutter so accordion NEVER shifts tab widths!) */}
+          {/* Fixed-Size Internal Scrollable Body (iOS Safari smooth scroll + bottom padding so last Loot item is always reachable!) */}
           <div
+            style={{ WebkitOverflowScrolling: "touch" }}
             className={cn(
-              "flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [scrollbar-gutter:stable] text-xs",
-              isLandscapeFullscreen ? "p-2.5 space-y-2" : "p-3.5 space-y-3",
+              "flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden text-xs",
+              isLandscapeFullscreen ? "p-2.5 pb-5 space-y-2" : "p-3.5 pb-6 space-y-3",
             )}
           >
             {tab === "summary" ? (

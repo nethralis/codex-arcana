@@ -541,6 +541,7 @@ export function DmActionHub({
                 : null,
             spellId:
               typeof meta.spellId === "string" ? meta.spellId : null,
+            isReaction: meta.isReaction === true,
             damageDice:
               typeof meta.damageDice === "string" ? meta.damageDice : null,
             damageType:
@@ -1052,6 +1053,7 @@ export function DmActionHub({
         weaponName: req.weaponName,
         inventoryItemId: req.inventoryItemId,
         spellId: req.spellId ?? null,
+        isReaction: Boolean(req.isReaction),
       });
       if (!res.ok) {
         toast.error(res.error ?? "Gagal memproses izin serang.");
@@ -1850,30 +1852,35 @@ export function DmActionHub({
             }
           }}
         >
-          <DialogContent className="max-w-[95vw] sm:max-w-3xl max-h-[92dvh] overflow-y-auto overflow-x-hidden border-gold/45 bg-obsidian text-parchment">
-            <DialogHeader>
-              <DialogTitle className="font-display text-lg text-gold-bright">
+          <DialogContent className="!flex !flex-col !overflow-hidden w-[94vw] max-w-3xl h-[84dvh] max-h-[84dvh] border-gold/45 bg-obsidian !p-0 !gap-0 text-parchment">
+            <DialogHeader className="shrink-0 border-b border-gold/25 px-4 pt-3.5 pb-2.5 pr-10 text-left">
+              <DialogTitle className="font-display text-lg text-gold-bright truncate">
                 Handout Aktif (DM): {previewHandout.title}
               </DialogTitle>
               {previewHandout.subtitle && (
-                <DialogDescription className="text-xs text-ink-secondary">
+                <DialogDescription className="text-xs text-ink-secondary line-clamp-2">
                   {previewHandout.subtitle}
                 </DialogDescription>
               )}
             </DialogHeader>
-            <HandoutInteractiveViewer
-              key={previewHandout.id}
-              handout={previewHandout}
-              selectedPinId={previewPinId}
-              onSelectPin={setPreviewPinId}
-              canEditPartyTokens
-              partyMembers={effectivePartyMembers}
-              isSavingTokens={isPending}
-              onSavePartyTokens={(tokens, scale) =>
-                handleSaveHandoutTokens(previewHandout.id, tokens, scale)
-              }
-            />
-            <div className="flex justify-end gap-2">
+            <div
+              style={{ WebkitOverflowScrolling: "touch" }}
+              className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y px-4 py-3"
+            >
+              <HandoutInteractiveViewer
+                key={previewHandout.id}
+                handout={previewHandout}
+                selectedPinId={previewPinId}
+                onSelectPin={setPreviewPinId}
+                canEditPartyTokens
+                partyMembers={effectivePartyMembers}
+                isSavingTokens={isPending}
+                onSavePartyTokens={(tokens, scale) =>
+                  handleSaveHandoutTokens(previewHandout.id, tokens, scale)
+                }
+              />
+            </div>
+            <div className="shrink-0 flex justify-end gap-2 border-t border-gold/20 bg-obsidian/95 px-4 py-2.5">
               <Button
                 type="button"
                 size="xs"

@@ -7,6 +7,14 @@ export type CenterDiceOutcomeTone =
   | "fumble"
   | "neutral";
 
+export interface CenterDiceMultiRollCard {
+  label: string;
+  dieSides: number;
+  rolled: number;
+  bonus: number;
+  total: number;
+}
+
 export interface CenterDiceRollPayload {
   id?: string;
   title: string;
@@ -20,7 +28,9 @@ export interface CenterDiceRollPayload {
   outcomeLabel?: string;
   outcomeTone?: CenterDiceOutcomeTone;
   extraLine?: string;
-  /** Optional callback fired ONCE right when the dice overlay closes (tap anywhere or 1s auto-close). */
+  /** Sequential multi-roll cards (e.g. Magic Missile 1 -> 2 -> 3 Force darts) */
+  multiRolls?: CenterDiceMultiRollCard[];
+  /** Optional callback fired ONCE right when the dice overlay closes (tap anywhere or ×). */
   onDismiss?: () => void;
 }
 

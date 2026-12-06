@@ -187,8 +187,20 @@ export function formatSpellQuickSummary(
   };
 }
 
+export type SpellTargetKind = "enemy" | "ally" | "self";
+
+export interface AutoHitDartsSpec {
+  baseCount: number;
+  dieSides: number;
+  bonusPerDart: number;
+}
+
 export interface SpellCombatProfile {
   category: CombatSpellCategory;
+  /** Who this spell must target (`enemy`, `ally`, or `self`). Prevents Hunter's Mark / Hex / Bane from self-targeting! */
+  targetKind: SpellTargetKind;
+  /** Auto-hit multi-dart spec (e.g., Magic Missile: 3× 1d4+1 Force without d20 vs AC). */
+  autoHitDarts: AutoHitDartsSpec | null;
   /** Base dice notation (already scaled by cantrip caster level if level === 0). */
   diceFormula: string | null;
   /** Whether to add the caster's spellcasting ability modifier (e.g. Cure Wounds, Healing Word). */
@@ -197,7 +209,7 @@ export interface SpellCombatProfile {
   saveAbility: "str" | "dex" | "con" | "int" | "wis" | "cha" | null;
   halfOnSave: boolean;
   isMelee: boolean;
-  /** Automatic condition applied on hit / failed save (e.g. "Paralyzed", "Restrained", "Guiding Bolt"). */
+  /** Automatic condition applied on hit / failed save (e.g. "Paralyzed", "Restrained", "Guiding Bolt", "Hunter's Mark"). */
   appliesCondition: string | null;
   /** Speed penalty in feet applied on hit (e.g. Ray of Frost -> 10 ft = -2 sq). */
   speedPenaltyFeet: number;
@@ -233,6 +245,8 @@ function scaleCantripDice(baseDice: string, level: number, casterLevel = 1): str
 interface CuratedSpellRule {
   pattern: RegExp;
   category: CombatSpellCategory;
+  targetKind?: SpellTargetKind;
+  autoHitDarts?: AutoHitDartsSpec | null;
   diceFormula: string | null;
   addsSpellMod?: boolean;
   damageType?: string | null;
@@ -328,9 +342,12 @@ const CURATED_SPELL_RULES: readonly CuratedSpellRule[] = [
   {
     pattern: /magic[\s_-]?missile/i,
     category: "attack",
-    diceFormula: "3d4+3",
+    targetKind: "enemy",
+    autoHitDarts: { baseCount: 3, dieSides: 4, bonusPerDart: 1 },
+    diceFormula: "3×(1d4+1)",
     damageType: "force",
-    effectNoteId: "3 anak panah Force (3d4+3).",
+    effectNoteId:
+      "Auto-Hit (tanpa d20 vs AC)! 3 anak panah Force (1d4+1 per panah, +1 panah per level slot di atas Lv 1).",
   },
 
   // ── SPELL HEALS ──
@@ -459,10 +476,50 @@ const CURATED_SPELL_RULES: readonly CuratedSpellRule[] = [
     halfOnSave: false,
   },
 
+  // ── ENEMY-TARGETED MARKS & DEBUFFS (NEVER self-target!) ──
+  {
+    pattern: /hunter'?s[\s_-]?mark/i,
+    category: "utility",
+    targetKind: "enemy",
+    diceFormula: null,
+    appliesCondition: "Hunter's Mark",
+    effectNoteId:
+      "Tandai 1 MUSUH: +1d6 damage ekstra tiap serangan senjata kena! Jika target mati, pindah gratis pakai Bonus Action.",
+  },
+  {
+    pattern: /^hex$/i,
+    category: "utility",
+    targetKind: "enemy",
+    diceFormula: null,
+    appliesCondition: "Hex",
+    effectNoteId:
+      "Kutuk 1 MUSUH: +1d6 Necrotic damage ekstra tiap serangan kena.",
+  },
+  {
+    pattern: /^bane$/i,
+    category: "save",
+    targetKind: "enemy",
+    diceFormula: null,
+    saveAbility: "cha",
+    halfOnSave: false,
+    appliesCondition: "Bane",
+    effectNoteId:
+      "CHA Save gagal: musuh terkena -1d4 pada seluruh Attack Roll & Saving Throw.",
+  },
+
   // ── UTILITY / BUFF ──
   {
-    pattern: /^(light|mage[\s_-]?hand|guidance|prestidigitation|shield|mage[\s_-]?armor|bless|detect[\s_-]?magic|misty[\s_-]?step|invisibility|minor[\s_-]?illusion|thaumaturgy|druidcraft|spare[\s_-]?the[\s_-]?dying|detect[\s_-]?evil|hunter'?s[\s_-]?mark|hex)$/i,
+    pattern: /^(bless|shield[\s_-]?of[\s_-]?faith|guidance|invisibility|spare[\s_-]?the[\s_-]?dying)$/i,
     category: "utility",
+    targetKind: "ally",
+    diceFormula: null,
+    appliesCondition: null,
+    effectNoteId: "Buff / dukungan untuk rekan satu party atau diri sendiri.",
+  },
+  {
+    pattern: /^(light|mage[\s_-]?hand|prestidigitation|shield|mage[\s_-]?armor|detect[\s_-]?magic|misty[\s_-]?step|minor[\s_-]?illusion|thaumaturgy|druidcraft|detect[\s_-]?evil)$/i,
+    category: "utility",
+    targetKind: "self",
     diceFormula: null,
     effectNoteId: "Mantra Utilitas / Buff aktif langsung tanpa lemparan serangan.",
   },
@@ -499,8 +556,17 @@ export function classifyCombatSpell(
       const scaledDice = rule.diceFormula
         ? scaleCantripDice(rule.diceFormula, input.level, input.casterLevel)
         : null;
+      const defaultTargetKind: SpellTargetKind =
+        rule.targetKind ??
+        (rule.category === "attack" || rule.category === "save"
+          ? "enemy"
+          : rule.category === "heal"
+            ? "ally"
+            : "self");
       return {
         category: rule.category,
+        targetKind: defaultTargetKind,
+        autoHitDarts: rule.autoHitDarts ?? null,
         diceFormula: scaledDice,
         addsSpellMod: Boolean(rule.addsSpellMod),
         damageType: rule.damageType ?? null,
@@ -523,6 +589,8 @@ export function classifyCombatSpell(
   if (/(regains?|restore[sd]?|heals?)\b.*hit points/i.test(desc)) {
     return {
       category: "heal",
+      targetKind: "ally",
+      autoHitDarts: null,
       diceFormula: scaledDice ?? "1d8",
       addsSpellMod: /spellcasting ability modifier/i.test(desc),
       damageType: "healing",
@@ -538,6 +606,8 @@ export function classifyCombatSpell(
   if (/(melee|ranged)\s+spell\s+attack/i.test(desc)) {
     return {
       category: "attack",
+      targetKind: "enemy",
+      autoHitDarts: null,
       diceFormula: scaledDice ?? "1d8",
       addsSpellMod: false,
       damageType: null,
@@ -566,6 +636,8 @@ export function classifyCombatSpell(
                 : null;
     return {
       category: "save",
+      targetKind: "enemy",
+      autoHitDarts: null,
       diceFormula: scaledDice,
       addsSpellMod: false,
       damageType: null,
@@ -580,6 +652,8 @@ export function classifyCombatSpell(
 
   return {
     category: "utility",
+    targetKind: "self",
+    autoHitDarts: null,
     diceFormula: null,
     addsSpellMod: false,
     damageType: null,

@@ -508,6 +508,7 @@ export function PlayerActionHub({
                   ? meta.inventoryItemId
                   : null,
               spellId,
+              isReaction: meta.isReaction === true,
               rollMode,
               createdAt: new Date().toISOString(),
             });
@@ -952,6 +953,7 @@ export function PlayerActionHub({
           targetCombatantId: prompt.targetId,
           mode: prompt.rollMode,
           inventoryItemId: prompt.inventoryItemId,
+          isReaction: Boolean(prompt.isReaction),
         });
         if (!res.ok || !res.data) {
           toast.error(res.error ?? "Serangan gagal diproses.");
@@ -1042,7 +1044,18 @@ export function PlayerActionHub({
         }
         removeApprovedPrompt(prompt.requestId);
         const d = res.data;
-        if (d.category === "attack" && d.attackResolution) {
+        if (d.multiRolls && d.multiRolls.length > 0) {
+          useDiceOverlayStore.getState().triggerRoll({
+            title: `${d.spellName} → ${d.targetName ?? "Target"}`,
+            subtitle: `${d.casterName} · Auto-Hit Force`,
+            naturalD20: 20,
+            modifier: 0,
+            total: d.multiRollTotal ?? 0,
+            multiRolls: d.multiRolls,
+            outcomeLabel: `TOTAL -${d.multiRollTotal ?? 0} FORCE HP!`,
+            outcomeTone: "success",
+          });
+        } else if (d.category === "attack" && d.attackResolution) {
           const r = d.attackResolution;
           useDiceOverlayStore.getState().triggerRoll({
             title: `${d.spellName} → ${d.targetName ?? "Target"}`,
@@ -1945,41 +1958,17 @@ export function PlayerActionHub({
             showCloseButton={false}
             onInteractOutside={(e) => e.preventDefault()}
             onEscapeKeyDown={(e) => e.preventDefault()}
-            className="max-w-[92vw] sm:max-w-md border-2 border-gold bg-gradient-to-b from-[#33240d] via-obsidian to-[#11151d] p-4 sm:p-5 text-parchment shadow-[0_24px_80px_rgba(217,175,78,0.35)]"
+            className="w-[min(290px,92vw)] sm:w-full sm:max-w-[320px] border-2 border-gold bg-gradient-to-b from-[#33240d] via-obsidian to-[#11151d] p-3 text-parchment shadow-[0_20px_60px_rgba(217,175,78,0.35)] gap-2"
           >
-            <DialogHeader className="text-left space-y-1.5">
-              <Badge className="w-fit bg-gold text-abyss font-bold text-[10px] uppercase tracking-wider">
-                <Swords className="mr-1 size-3" /> Izin DM Diterima
-              </Badge>
-              <DialogTitle className="font-display text-lg sm:text-xl text-gold-bright">
-                ⚔️ DM Mengizinkan! Siap Lempar Dadu
-              </DialogTitle>
-              <DialogDescription className="text-xs text-ink-secondary">
-                Tekan tombol di bawah untuk melempar dadu sekarang, atau Batal jika ingin membatalkan.
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="rounded-lg border border-gold/45 bg-abyss/85 p-3 space-y-1.5 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-ink-muted">
-                  {activeApprovedPrompt.kind === "spell" ? "Mantra" : "Senjata"}
-                </span>
-                <span className="font-bold text-gold-bright truncate">
-                  {activeApprovedPrompt.actionLabel}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-ink-muted">Target</span>
-                <span className="font-semibold text-crimson-soft truncate">
-                  {activeApprovedPrompt.targetName}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-ink-muted">Mode Dadu</span>
+            <DialogHeader className="text-left space-y-1">
+              <div className="flex items-center gap-1.5">
+                <Badge className="w-fit bg-gold text-abyss font-bold text-[9px] px-1.5 py-0 uppercase tracking-wider">
+                  <Swords className="mr-0.5 size-2.5" /> Izin DM
+                </Badge>
                 <Badge
                   variant="outline"
                   className={cn(
-                    "font-mono text-[10px] font-bold uppercase",
+                    "font-mono text-[9px] font-bold uppercase px-1.5 py-0",
                     activeApprovedPrompt.rollMode === "advantage"
                       ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
                       : activeApprovedPrompt.rollMode === "disadvantage"
@@ -1988,34 +1977,59 @@ export function PlayerActionHub({
                   )}
                 >
                   {activeApprovedPrompt.rollMode === "advantage"
-                    ? "Advantage (2d20 Tertinggi)"
+                    ? "Adv"
                     : activeApprovedPrompt.rollMode === "disadvantage"
-                      ? "Disadvantage (2d20 Terendah)"
-                      : "Normal (1d20)"}
+                      ? "Disadv"
+                      : "Normal"}
                 </Badge>
+              </div>
+              <DialogTitle className="font-display text-sm sm:text-base text-gold-bright leading-tight">
+                ⚔️ DM Mengizinkan!
+              </DialogTitle>
+              <DialogDescription className="sr-only">
+                Konfirmasi lempar dadu serangan atau mantra yang telah diizinkan DM.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="rounded-md border border-gold/40 bg-abyss/85 px-2.5 py-1.5 space-y-1 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-muted shrink-0">
+                  {activeApprovedPrompt.kind === "spell" ? "Mantra" : "Senjata"}
+                </span>
+                <span className="font-bold text-gold-bright truncate">
+                  {activeApprovedPrompt.actionLabel}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-muted shrink-0">Target</span>
+                <span className="font-semibold text-crimson-soft truncate">
+                  {activeApprovedPrompt.targetName}
+                </span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 pt-1">
+            <div className="flex items-center gap-1.5 pt-0.5">
               <Button
                 type="button"
+                size="xs"
                 variant="outline"
                 disabled={executingApprovedRoll}
                 onClick={() => removeApprovedPrompt(activeApprovedPrompt.requestId)}
-                className="border-border bg-surface text-ink-secondary hover:text-parchment"
+                className="h-7 border-border bg-surface px-2.5 text-[11px] text-ink-secondary hover:text-parchment"
               >
                 Batal
               </Button>
               <Button
                 type="button"
+                size="xs"
                 disabled={executingApprovedRoll}
                 onClick={() => void handleExecuteApprovedRoll(activeApprovedPrompt)}
-                className="flex-1 bg-gold text-abyss font-bold hover:bg-gold-bright shadow-lg"
+                className="h-7 flex-1 bg-gold text-[11px] text-abyss font-bold hover:bg-gold-bright shadow-md"
               >
                 {executingApprovedRoll ? (
-                  <Loader2 className="size-4 animate-spin" />
+                  <Loader2 className="size-3.5 animate-spin" />
                 ) : (
-                  <Dices className="size-4" />
+                  <Dices className="size-3.5" />
                 )}
                 🎲 Lempar Dadu!
               </Button>

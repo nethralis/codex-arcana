@@ -75,13 +75,17 @@ import {
   stepEncounterTurnAction,
   summonPlayersToBattleMapAction,
   toggleEncounterVisibilityAction,
+  triggerPartyGameOverAction,
   updateCombatantFieldsAction,
   updateCombatantPositionAction,
   updateEncounterMapAction,
   updateEncounterStatusAction,
   consumeInventoryItemAction,
+  type PartyGameOverPayload,
   type ResolveAttackActionData,
 } from "./actions";
+import type { CombatConditionOrigin } from "@/game/combat/condition-meta";
+import { PartyGameOverDialog } from "@/components/combat/party-game-over-dialog";
 import { applyHpDelta, DND_CONDITIONS } from "@/game/character/calculations";
 import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { sendCampaignClientBroadcast } from "@/lib/realtime/campaign-realtime-bus";
@@ -233,6 +237,21 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     moverName: string;
     reactorCombatantId: string;
   } | null>(null);
+  const [pendingShieldPrompt, setPendingShieldPrompt] = useState<{
+    encounterId: string;
+    targetCombatantId: string;
+    attackerName: string;
+    attackTotal: number;
+    targetAc: number;
+  } | null>(null);
+  const [conditionOrigins, setConditionOrigins] = useState<
+    Record<string, CombatConditionOrigin>
+  >({});
+  const [partyGameOver, setPartyGameOver] =
+    useState<PartyGameOverPayload | null>(null);
+  const [gameOverOpen, setGameOverOpen] = useState(false);
+  /** Holds target IDs whose visual HP bar drop is deferred until the player closes the HASIL DADU pop-up */
+  const deferredHpTargetsRef = useRef<Set<string>>(new Set());
 
   // Optimistic & Realtime Broadcast combatant + encounter patches (0ms updates, zero full-page reload!)
   const [liveCombatantPatches, setLiveCombatantPatches] = useState<
@@ -818,7 +837,54 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         return;
       }
 
+      if (eventType === "combat" && source === "shield_reaction_prompt" && meta) {
+        const encId =
+          typeof meta.encounterId === "string" ? meta.encounterId : null;
+        const targetCid =
+          typeof meta.targetCombatantId === "string"
+            ? meta.targetCombatantId
+            : null;
+        if (!data.isDm && encId && targetCid) {
+          const enc = data.encounters.find((e) => e.id === encId);
+          const targetComb = enc?.combatants.find((x) => x.id === targetCid);
+          if (
+            targetComb?.character_id &&
+            data.ownedCharacterIds.includes(targetComb.character_id)
+          ) {
+            setPendingShieldPrompt({
+              encounterId: encId,
+              targetCombatantId: targetCid,
+              attackerName:
+                typeof meta.attackerName === "string"
+                  ? meta.attackerName
+                  : "Musuh",
+              attackTotal:
+                typeof meta.attackTotal === "number" ? meta.attackTotal : 0,
+              targetAc:
+                typeof meta.targetAc === "number"
+                  ? meta.targetAc
+                  : targetComb.armor_class,
+            });
+          }
+        }
+        return;
+      }
+
+      if (eventType === "combat" && source === "party_game_over" && meta) {
+        if (meta.gameOver && typeof meta.gameOver === "object") {
+          const go = meta.gameOver as PartyGameOverPayload;
+          setPartyGameOver(go);
+          setGameOverOpen(true);
+          setLiveEncounterPatches((prev) => ({
+            ...prev,
+            [go.encounterId]: { ...prev[go.encounterId], status: "completed" },
+          }));
+        }
+        return;
+      }
+
       if (eventType === "combat" && source === "shield_reaction" && meta) {
+        setPendingShieldPrompt(null);
         const cid =
           typeof meta.combatantId === "string" ? meta.combatantId : null;
         if (cid) {
@@ -946,6 +1012,24 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             );
           }
         }
+        if (
+          typeof meta.targetId === "string" &&
+          typeof meta.appliedCondition === "string" &&
+          meta.appliedCondition
+        ) {
+          const key = `${meta.targetId}:${meta.appliedCondition.trim().toLowerCase()}`;
+          setConditionOrigins((prev) => ({
+            ...prev,
+            [key]: {
+              sourceName:
+                typeof meta.casterName === "string" ? meta.casterName : "Mantra",
+              durationText:
+                typeof meta.durationText === "string"
+                  ? meta.durationText
+                  : "Konsentrasi",
+            },
+          }));
+        }
         return;
       }
 
@@ -1039,12 +1123,36 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         }
 
         if (targetId || attackerId) {
+          const isDeferredTarget = Boolean(
+            targetId && deferredHpTargetsRef.current.has(targetId),
+          );
+          if (
+            targetId &&
+            typeof meta.appliedCondition === "string" &&
+            meta.appliedCondition
+          ) {
+            const cKey = `${targetId}:${meta.appliedCondition.trim().toLowerCase()}`;
+            setConditionOrigins((prev) => ({
+              ...prev,
+              [cKey]: {
+                sourceName:
+                  typeof meta.attackerName === "string"
+                    ? meta.attackerName
+                    : "Serangan",
+              },
+            }));
+          }
           setLiveCombatantPatches((prev) => {
             const next = { ...prev };
             if (attackerId) {
-              next[attackerId] = { ...next[attackerId], action_used: true };
+              next[attackerId] = {
+                ...next[attackerId],
+                ...(meta.isReaction === true
+                  ? { reaction_used: true }
+                  : { action_used: true }),
+              };
             }
-            if (targetId) {
+            if (targetId && !isDeferredTarget) {
               const baseTarget = data.encounters
                 .flatMap((e) => e.combatants)
                 .find((c) => c.id === targetId);
@@ -1146,6 +1254,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
       if (eventType === "combat" && source.startsWith("turn_") && meta) {
         setPlayerOpportunityAttack(null);
+        setPendingShieldPrompt(null);
         const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
         if (encId && typeof meta.roundNumber === "number" && typeof meta.activeTurnIndex === "number") {
           setLiveEncounterPatches((prev) => ({
@@ -2346,11 +2455,14 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     dmDamageDice?: string;
     dmWeaponName?: string;
     dmOnHitCondition?: AttackConditionOption | null;
+    isReaction?: boolean;
   }) {
     const atkName =
       activeEncounter?.combatants.find((c) => c.id === opts.attackerId)?.name ??
       "Peserta";
     recordTurnUndoPoint(`Serangan ${atkName}`);
+    // Hold target HP bar visually until the player closes the HASIL DADU pop-up!
+    deferredHpTargetsRef.current.add(opts.targetId);
     startTransition(async () => {
       const res = await resolveAttackAction({
         encounterId: opts.encounterId,
@@ -2362,25 +2474,27 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         weaponName: data.isDm ? opts.dmWeaponName : undefined,
         inventoryItemId: !data.isDm ? (opts.inventoryItemId ?? null) : null,
         onHitCondition: data.isDm ? (opts.dmOnHitCondition ?? null) : null,
+        isReaction: Boolean(opts.isReaction),
       });
       if (!res.ok || !res.data) {
+        deferredHpTargetsRef.current.delete(opts.targetId);
         toast.error(res.error ?? "Serangan gagal diproses.");
         return;
       }
       setLastAttackResult(res.data);
       const attackerId = opts.attackerId;
       const targetId = opts.targetId;
+      const targetHpAfter = res.data.targetHpAfter;
+      const targetConditions = res.data.targetConditions;
+      const instantDeath = res.data.instantDeath;
       setAttackAttacker(null);
 
-      // 0ms Optimistic HP, Conditions, Ammo & Action Used update (zero router.refresh()!)
+      // Update attacker economy immediately; defer target HP bar drop until HASIL DADU closes!
       setLiveCombatantPatches((prev) => ({
         ...prev,
-        [attackerId]: { ...prev[attackerId], action_used: true },
-        [targetId]: {
-          ...prev[targetId],
-          hp_current: res.data!.targetHpAfter,
-          conditions: res.data!.targetConditions,
-          ...(res.data!.instantDeath ? { death_save_failures: 3 } : {}),
+        [attackerId]: {
+          ...prev[attackerId],
+          ...(opts.isReaction ? { reaction_used: true } : { action_used: true }),
         },
       }));
       const atkComb = activeEncounter?.combatants.find((c) => c.id === attackerId);
@@ -2397,14 +2511,14 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         });
       }
 
-      // Trigger dramatic center-screen d20 roll overlay; broadcast synchronized VFX + shake to everyone right when it closes!
+      // Trigger dramatic center-screen d20 roll overlay; release HP bar drop + token shake + floating VFX together on close!
       const r = res.data.resolution;
       const localAtkVfx = classifyFloatingCombatFeedback({
         kind: "attack",
         isHit: r.outcome === "hit" || r.outcome === "critical_hit",
         isCrit: r.outcome === "critical_hit",
         damageTotal: r.damageTotal,
-        targetHpAfter: res.data.targetHpAfter,
+        targetHpAfter,
         appliedCondition: res.data.appliedCondition,
       });
       const weaponSuffix = res.data.weaponName ? ` · ${res.data.weaponName}` : "";
@@ -2437,6 +2551,16 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             ? `Damage: ${r.damageTotal} (${r.damageBreakdown})`
             : `vs AC ${r.targetAc}`,
         onDismiss: () => {
+          deferredHpTargetsRef.current.delete(targetId);
+          setLiveCombatantPatches((prev) => ({
+            ...prev,
+            [targetId]: {
+              ...prev[targetId],
+              hp_current: targetHpAfter,
+              conditions: targetConditions,
+              ...(instantDeath ? { death_save_failures: 3 } : {}),
+            },
+          }));
           if (localAtkVfx.length > 0) {
             useCombatVfxStore.getState().emitVfx(opts.targetId, localAtkVfx);
             sendCampaignClientBroadcast(
@@ -2964,6 +3088,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         return;
       }
       const d = res.data;
+      setPendingShieldPrompt(null);
       setLiveCombatantPatches((prev) => ({
         ...prev,
         [comb.id]: {
@@ -2985,6 +3110,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   function handleUseConsumable(
     comb: EncounterCombatantRow,
     inventoryItemId: string,
+    targetCombatantId?: string | null,
   ) {
     if (!activeEncounter || !comb.character_id) return;
     startTransition(async () => {
@@ -2993,6 +3119,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         inventoryItemId,
         encounterId: activeEncounter.id,
         combatantId: comb.id,
+        targetCombatantId: targetCombatantId ?? comb.id,
       });
       if (!res.ok || !res.data) {
         const msg = res.error ?? "Gagal memakai item consumable.";
@@ -3004,18 +3131,27 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         return;
       }
       const d = res.data;
+      const recipientId = d.targetCombatantId ?? comb.id;
       setLiveCombatantPatches((prev) => ({
         ...prev,
         [comb.id]: {
           ...prev[comb.id],
-          hp_current: d.newHp,
           bonus_action_used: true,
+        },
+        [recipientId]: {
+          ...prev[recipientId],
+          hp_current: d.newHp,
+          conditions: d.targetConditions,
+          ...(recipientId === comb.id ? { bonus_action_used: true } : {}),
         },
       }));
       if (d.healedAmount > 0) {
         useDiceOverlayStore.getState().triggerRoll({
           title: `🧪 ${d.itemName}`,
-          subtitle: comb.name,
+          subtitle:
+            recipientId !== comb.id
+              ? `${comb.name} → ${d.targetName}`
+              : comb.name,
           naturalD20: Math.min(20, d.healedAmount),
           modifier: 0,
           total: d.healedAmount,
@@ -3030,6 +3166,59 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         toast.success(d.summary, { id: "consumable-used-ok" });
       }
       scheduleGlobalRouterRefresh(() => router.refresh(), 900);
+    });
+  }
+
+  async function handleTriggerGameOver() {
+    if (!activeEncounter || !data.activeCampaignId) return;
+    const confirmed = await codexConfirm({
+      title: `Akhiri "${activeEncounter.name}" sebagai Game Over (TPK)?`,
+      message:
+        "Pertarungan akan ditutup sebagai kekalahan total party tanpa membagikan XP, koin, atau loot. Pop-up dramatis PARTY GUGUR akan tampil di layar semua pemain.",
+      confirmLabel: "💀 Ya, Game Over",
+      variant: "danger",
+    });
+    if (!confirmed) return;
+
+    const trackedStats =
+      useBossVictoryStore.getState().statsByEncounter[activeEncounter.id] ?? {};
+    const pcStats = activeEncounter.combatants
+      .filter((c) => c.kind === "pc" && c.character_id)
+      .map((c) => {
+        const st = trackedStats[c.character_id!];
+        const pc = partyCharMap.get(c.character_id!);
+        return {
+          characterId: c.character_id!,
+          characterName: c.name,
+          className: pc?.class_name ?? null,
+          damageDealt: st?.damageDealt ?? 0,
+          damageTaken: st?.damageTaken ?? 0,
+          hits: st?.hits ?? 0,
+          criticalHits: st?.criticalHits ?? 0,
+        };
+      });
+
+    startTransition(async () => {
+      const res = await triggerPartyGameOverAction({
+        campaignId: data.activeCampaignId!,
+        encounterId: activeEncounter.id,
+        encounterName: activeEncounter.name,
+        roundsSurvived: activeEncounter.round_number,
+        playerStats: pcStats,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal memicu Game Over.");
+        return;
+      }
+      setPartyGameOver(res.data.payload);
+      setGameOverOpen(true);
+      setLiveEncounterPatches((prev) => ({
+        ...prev,
+        [activeEncounter.id]: {
+          ...prev[activeEncounter.id],
+          status: "completed",
+        },
+      }));
     });
   }
 
@@ -3091,6 +3280,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       targetId: target.id,
       mode: "normal",
       inventoryItemId: meleeWeapon?.id ?? null,
+      isReaction: true,
     });
   }
 
@@ -3163,7 +3353,16 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       const d = res.data;
       setSpellCaster(null);
 
-      // 0ms Optimistic Action / Bonus Action / Reaction update for caster + Target HP update
+      const willShowDicePopup = Boolean(
+        (d.multiRolls && d.multiRolls.length > 0) ||
+          (d.category === "attack" && d.attackResolution) ||
+          (d.category === "heal" && d.healTotal !== null),
+      );
+      if (willShowDicePopup && d.targetId && d.targetHpAfter !== null) {
+        deferredHpTargetsRef.current.add(d.targetId);
+      }
+
+      // 0ms Optimistic Action / Bonus Action / Reaction update for caster; defer target HP drop until dice pop-up closes!
       setLiveCombatantPatches((prev) => {
         const next: Record<string, Partial<EncounterCombatantRow>> = {
           ...prev,
@@ -3176,10 +3375,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 : { action_used: true }),
           },
         };
-        if (d.targetId && d.targetHpAfter !== null) {
+        if (d.targetId && !willShowDicePopup) {
           next[d.targetId] = {
             ...prev[d.targetId],
-            hp_current: d.targetHpAfter,
+            ...(d.targetHpAfter !== null ? { hp_current: d.targetHpAfter } : {}),
             conditions: d.targetConditions,
           };
         }
@@ -3190,7 +3389,16 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       let spellSyncVfx: FloatingCombatFeedbackSpec[] = [];
       if (d.targetId && d.targetHpAfter !== null) {
         const prevTarget = activeEncounter.combatants.find((c) => c.id === d.targetId);
-        if (d.category === "attack" && d.attackResolution) {
+        if (d.multiRolls && d.multiRolls.length > 0) {
+          spellSyncVfx = classifyFloatingCombatFeedback({
+            kind: "attack",
+            isHit: (d.multiRollTotal ?? 0) > 0,
+            isCrit: false,
+            damageTotal: d.multiRollTotal ?? 0,
+            prevHp: prevTarget?.hp_current ?? null,
+            targetHpAfter: d.targetHpAfter,
+          });
+        } else if (d.category === "attack" && d.attackResolution) {
           spellSyncVfx = classifyFloatingCombatFeedback({
             kind: "attack",
             isHit: d.attackResolution.isHit,
@@ -3209,6 +3417,19 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       }
 
       const emitSpellVfxSynchronized = () => {
+        if (spellSyncVfxTargetId) {
+          deferredHpTargetsRef.current.delete(spellSyncVfxTargetId);
+          if (d.targetHpAfter !== null) {
+            setLiveCombatantPatches((prev) => ({
+              ...prev,
+              [spellSyncVfxTargetId]: {
+                ...prev[spellSyncVfxTargetId],
+                hp_current: d.targetHpAfter!,
+                conditions: d.targetConditions,
+              },
+            }));
+          }
+        }
         if (spellSyncVfxTargetId && spellSyncVfx.length > 0) {
           useCombatVfxStore
             .getState()
@@ -3222,8 +3443,20 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         }
       };
 
-      // Show center-screen 3D Dice Overlay for Attack / Heal / Save spells!
-      if (d.category === "attack" && d.attackResolution) {
+      // Show center-screen 3D Dice Overlay (including Multi-Roll 1->2->3 for Magic Missile!)
+      if (d.multiRolls && d.multiRolls.length > 0) {
+        useDiceOverlayStore.getState().triggerRoll({
+          title: `${d.spellName} → ${d.targetName ?? "Target"}`,
+          subtitle: `${d.casterName}${d.conditionNotes.length > 0 ? ` · ${d.conditionNotes.join(", ")}` : ""}`,
+          naturalD20: 20,
+          modifier: 0,
+          total: d.multiRollTotal ?? 0,
+          multiRolls: d.multiRolls,
+          outcomeLabel: `TOTAL -${d.multiRollTotal ?? 0} FORCE HP!`,
+          outcomeTone: (d.multiRollTotal ?? 0) > 0 ? "success" : "fail",
+          onDismiss: emitSpellVfxSynchronized,
+        });
+      } else if (d.category === "attack" && d.attackResolution) {
         const r = d.attackResolution;
         useDiceOverlayStore.getState().triggerRoll({
           title: `${d.spellName} → ${d.targetName ?? "Target"}`,
@@ -4072,6 +4305,36 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           </Button>
                         </ActionTooltip>
 
+                        {(() => {
+                          const pcs = activeEncounter.combatants.filter(
+                            (c) => c.kind === "pc",
+                          );
+                          const allPartyDowned =
+                            pcs.length > 0 &&
+                            pcs.every((c) => c.hp_current <= 0);
+                          return (
+                            <ActionTooltip
+                              title="Akhiri sebagai Kekalahan (Game Over)"
+                              content="Akhiri pertarungan sebagai TPK / Party Gugur tanpa membagikan XP atau loot."
+                            >
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={isPending}
+                                onClick={() => void handleTriggerGameOver()}
+                                className={cn(
+                                  "font-semibold",
+                                  allPartyDowned
+                                    ? "border-crimson-soft bg-crimson-rpg text-parchment ring-2 ring-crimson-soft/75 animate-pulse hover:bg-crimson-rpg/90"
+                                    : "border-crimson-rpg/55 bg-crimson-rpg/15 text-crimson-soft hover:bg-crimson-rpg hover:text-parchment",
+                                )}
+                              >
+                                <Skull className="size-3.5" /> 💀 Game Over
+                              </Button>
+                            </ActionTooltip>
+                          );
+                        })()}
+
                         <ActionTooltip
                           title="Reset Encounter"
                           content="Kembalikan encounter ke Fase Formasi (Ronde 1), pulihkan penuh HP monster, dan bersihkan initiative & kondisi."
@@ -4329,7 +4592,21 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 pendingConcentrationChecks={pendingConcentrationChecks}
                 onRollConcentrationCheck={handleRollConcentrationCheck}
                 onCastShieldReaction={handleCastShieldReaction}
+                pendingShieldPrompt={
+                  pendingShieldPrompt &&
+                  pendingShieldPrompt.encounterId === activeEncounter.id
+                    ? {
+                        targetCombatantId: pendingShieldPrompt.targetCombatantId,
+                        attackerName: pendingShieldPrompt.attackerName,
+                        attackTotal: pendingShieldPrompt.attackTotal,
+                        targetAc: pendingShieldPrompt.targetAc,
+                      }
+                    : null
+                }
+                onDismissShieldPrompt={() => setPendingShieldPrompt(null)}
                 onUseConsumable={handleUseConsumable}
+                requireDmApproval={requireDmApproval}
+                conditionOrigins={conditionOrigins}
                 pendingOpportunityAttack={
                   playerOpportunityAttack &&
                   playerOpportunityAttack.encounterId === activeEncounter.id
@@ -6631,7 +6908,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                     </div>
 
                     <div className="min-w-0 space-y-3">
-                      {profile && profile.category !== "utility" && (
+                      {profile &&
+                        (profile.category !== "utility" ||
+                          profile.targetKind === "enemy") && (
                         <div className="space-y-1">
                           <Label className="text-xs text-parchment">
                             {profile.category === "heal"
@@ -6804,6 +7083,16 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             ? createPortal(oaCard, landscapeContainer)
             : oaCard;
         })()}
+
+      {/* Dramatic Party Defeat / Game Over Modal (TPK — No XP/Loot) */}
+      <PartyGameOverDialog
+        payload={partyGameOver}
+        open={gameOverOpen}
+        isDm={data.isDm}
+        isPending={isPending}
+        onOpenChange={setGameOverOpen}
+        onResetEncounter={handleResetEncounter}
+      />
     </div>
   );
 }

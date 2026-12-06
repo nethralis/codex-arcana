@@ -340,40 +340,54 @@ export function DmSkillCheckDialog({
                 Pemain akan melempar <strong className="text-parchment">1d20 + DEX modifier</strong> secara live untuk menentukan urutan giliran sebelum pertarungan dimulai.
               </p>
             </div>
-          ) : (
+          ) : checkType === "ability" || checkType === "saving_throw" ? (
             <div className="space-y-1.5">
               <Label className="text-xs">
-                {checkType === "skill"
-                  ? "Pilih Skill"
-                  : checkType === "saving_throw"
-                    ? "Pilih Saving Throw"
-                    : "Pilih Atribut"}
+                {checkType === "saving_throw"
+                  ? "Pilih Saving Throw (STR / DEX / CON / INT / WIS / CHA)"
+                  : "Pilih Ability Check (STR / DEX / CON / INT / WIS / CHA)"}
               </Label>
+              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                {ABILITIES.map((ab) => {
+                  const active = skillKey === ab;
+                  return (
+                    <button
+                      key={ab}
+                      type="button"
+                      onClick={() => setSkillKey(ab)}
+                      className={cn(
+                        "flex flex-col items-center justify-center rounded-md border py-1.5 text-center transition-colors",
+                        active
+                          ? "border-gold-bright bg-gold text-abyss font-bold shadow"
+                          : "border-border bg-abyss text-parchment hover:border-gold/55 hover:bg-surface",
+                      )}
+                    >
+                      <span className="font-mono text-xs font-bold uppercase">
+                        {ab}
+                      </span>
+                      <span
+                        className={cn(
+                          "text-[9.5px] leading-tight truncate max-w-full px-0.5",
+                          active ? "text-abyss/85" : "text-ink-muted",
+                        )}
+                      >
+                        {ABILITY_NAMES[ab]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <Label className="text-xs">Pilih Skill (18 Skill D&amp;D 5e)</Label>
               <FantasySelect
                 value={skillKey}
                 onValueChange={setSkillKey}
-                options={
-                  checkType === "skill"
-                    ? ruleset.skills.map((sk) => ({
-                        value: sk.key,
-                        label: `${sk.name} (${sk.ability.toUpperCase()})`,
-                      }))
-                    : checkType === "ability"
-                      ? [
-                          {
-                            value: "initiative",
-                            label: "Initiative (DEX)",
-                          },
-                          ...ABILITIES.map((ab) => ({
-                            value: ab,
-                            label: `${ABILITY_NAMES[ab]} (${ab.toUpperCase()})`,
-                          })),
-                        ]
-                      : ABILITIES.map((ab) => ({
-                          value: ab,
-                          label: `${ABILITY_NAMES[ab]} (${ab.toUpperCase()})`,
-                        }))
-                }
+                options={ruleset.skills.map((sk) => ({
+                  value: sk.key,
+                  label: `${sk.name} (${sk.ability.toUpperCase()})`,
+                }))}
               />
             </div>
           )}

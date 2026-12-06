@@ -16,6 +16,7 @@ export interface PendingAttackApproval {
   weaponName: string;
   inventoryItemId: string | null;
   spellId?: string | null;
+  isReaction?: boolean;
   damageDice?: string | null;
   damageType?: string | null;
   rangeSummary?: string | null;
@@ -37,6 +38,7 @@ export interface ApprovedRollPrompt {
   actionLabel: string;
   inventoryItemId: string | null;
   spellId?: string | null;
+  isReaction?: boolean;
   rollMode: RollMode;
   createdAt: string;
 }

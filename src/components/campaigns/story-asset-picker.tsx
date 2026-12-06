@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Compass,
   Gem,
@@ -17,8 +17,11 @@ import {
   getCatalogAssetsForTab,
   groupAssetsByBiomeAlphabetical,
   resolveDefaultGalleryTabForKind,
+  type AssetBiome,
   type AssetGalleryTabKey,
+  type CatalogAssetEntry,
 } from "@/game/adventures/asset-catalog";
+import type { GlobalAssetRow } from "@/types/database";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -101,7 +104,24 @@ export function StoryAssetPicker({
   const [biomeFilter, setBiomeFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [devAssets, setDevAssets] = useState<GlobalAssetRow[]>([]);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!galleryOpen) return;
+    let cancelled = false;
+    fetch("/api/global-catalog", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((payload: { assets?: GlobalAssetRow[] } | null) => {
+        if (!cancelled && Array.isArray(payload?.assets)) {
+          setDevAssets(payload.assets);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [galleryOpen]);
 
   const isWideUpload =
     kind === "scene" || kind === "map" || kind === "battle_map";
@@ -111,10 +131,19 @@ export function StoryAssetPicker({
     return PICKER_TABS.filter((t) => t.key !== "item");
   }, [kind]);
 
-  const tabAssets = useMemo(
-    () => getCatalogAssetsForTab(activeTab),
-    [activeTab],
-  );
+  const tabAssets = useMemo(() => {
+    const builtin = getCatalogAssetsForTab(activeTab);
+    const dynamic: CatalogAssetEntry[] = devAssets
+      .filter((a) => a.category === activeTab)
+      .map((a) => ({
+        label: a.title,
+        url: a.image_url,
+        category: activeTab,
+        biome: (a.biome || "Dungeon") as AssetBiome,
+        isPixel: a.category === "token" || a.category === "item",
+      }));
+    return [...dynamic, ...builtin];
+  }, [activeTab, devAssets]);
 
   const availableBiomes = useMemo(() => {
     const set = new Set(tabAssets.map((a) => a.biome));

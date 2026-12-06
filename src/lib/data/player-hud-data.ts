@@ -2,6 +2,10 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, ItemCategory, ItemRarity, Json } from "@/types/database";
 import { getShopForPack, type VillageShopCatalog } from "@/game/adventures/shops";
+import {
+  clampReputationTier,
+  type CampaignFactionReputationSummary,
+} from "@/game/world/faction-reputation";
 import { getCachedSrdSpells } from "@/lib/data/srd-cache";
 import { createAdminSupabaseClient } from "@/lib/supabase/server";
 import { sortCombatantsByInitiative } from "@/game/combat/engine";
@@ -109,6 +113,7 @@ export interface CampaignLiveExtras {
   activeTurnCombatantId?: string | null;
   activeTurnCombatantName?: string | null;
   playerCombatState?: PlayerCombatLiveState | null;
+  factionReputations?: CampaignFactionReputationSummary[];
 }
 
 const COMPANION_REGEX =
@@ -322,7 +327,7 @@ export async function getCampaignLiveExtras(
   campaignId: string,
   playerCharacterId?: string | null,
 ): Promise<CampaignLiveExtras> {
-  const [shopRpcRes, openEncsRes] = await Promise.all([
+  const [shopRpcRes, openEncsRes, factionsRes] = await Promise.all([
     supabase.rpc("get_campaign_shop", { p_campaign_id: campaignId }),
     supabase
       .from("encounters")
@@ -331,7 +336,26 @@ export async function getCampaignLiveExtras(
       .in("status", ["active", "prep"])
       .order("updated_at", { ascending: false })
       .limit(4),
+    supabase
+      .from("factions")
+      .select("id, name, reputation_tier, shop_locked, standing")
+      .eq("campaign_id", campaignId)
+      .eq("is_dm_only", false)
+      .order("name", { ascending: true }),
   ]);
+
+  const factionReputations: CampaignFactionReputationSummary[] =
+    factionsRes.error || !factionsRes.data
+      ? []
+      : factionsRes.data.map((f) => ({
+          id: f.id,
+          name: f.name,
+          reputationTier: clampReputationTier(
+            (f as { reputation_tier?: number }).reputation_tier,
+          ),
+          shopLocked: Boolean((f as { shop_locked?: boolean }).shop_locked),
+          standing: f.standing,
+        }));
 
   const openEncs = openEncsRes.data ?? [];
   const activeEnc = openEncs.find((e) => e.status === "active") ?? null;
@@ -424,5 +448,6 @@ export async function getCampaignLiveExtras(
     activeTurnCombatantId,
     activeTurnCombatantName,
     playerCombatState,
+    factionReputations,
   };
 }

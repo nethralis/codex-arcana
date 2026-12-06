@@ -14,6 +14,7 @@ import {
   Lock,
   MapPin,
   MapPinOff,
+  Minus,
   Pencil,
   Plus,
   ScrollText,
@@ -22,6 +23,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Unlock,
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -35,6 +37,7 @@ import type {
 } from "@/lib/data/world-data";
 import {
   addQuestObjectiveAction,
+  adjustFactionReputationAction,
   createFactionAction,
   createLocationAction,
   createNpcAction,
@@ -55,6 +58,10 @@ import {
   updateQuestStatusAction,
 } from "./actions";
 import { DmAssistantPanel } from "./dm-assistant-panel";
+import {
+  clampReputationTier,
+  getReputationTierMeta,
+} from "@/game/world/faction-reputation";
 import { InteractiveAtlasMap } from "@/components/world/interactive-atlas-map";
 import { StoryAssetPicker } from "@/components/campaigns/story-asset-picker";
 import { ActionTooltip } from "@/components/ui/help-tooltip";
@@ -106,14 +113,6 @@ const QUEST_STATUS_LABELS: Record<string, string> = {
   available: "Tersedia",
   completed: "Selesai",
   failed: "Gagal",
-};
-
-const STANDING_LABELS: Record<string, string> = {
-  allied: "Bersekutu",
-  friendly: "Ramah",
-  neutral: "Netral",
-  wary: "Waspada",
-  hostile: "Bermusuhan",
 };
 
 const DISPOSITION_COLORS: Record<string, string> = {
@@ -2302,17 +2301,24 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {filteredFactions.map((fac: WorldFaction) => (
+              {filteredFactions.map((fac: WorldFaction) => {
+                const repTier = clampReputationTier(fac.reputation_tier);
+                const repMeta = getReputationTierMeta(repTier);
+                const shopLocked = Boolean(fac.shop_locked);
+                return (
                 <div key={fac.id} className="panel-stone rounded-md p-4 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <Shield className="size-4 text-gold" />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Shield className="size-4 text-gold shrink-0" />
                         <h3 className="font-display text-base font-semibold text-parchment">
                           {fac.name}
                         </h3>
-                        <Badge variant="outline" className="text-[10px] border-gold/40 text-gold">
-                          {STANDING_LABELS[fac.standing] ?? fac.standing}
+                        <Badge
+                          variant="outline"
+                          className={cn("text-[10px] font-semibold", repMeta.badgeClassName)}
+                        >
+                          {repMeta.emoji} {repMeta.labelId} ({repTier > 0 ? `+${repTier}` : repTier})
                         </Badge>
                         {fac.is_dm_only && (
                           <Badge variant="outline" className="border-amber-500/40 text-[10px] text-amber-300">
@@ -2320,7 +2326,7 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                           </Badge>
                         )}
                       </div>
-                      <p className="text-xs text-ink-muted">
+                      <p className="text-xs text-ink-muted mt-0.5">
                         {[
                           fac.alignment,
                           fac.headquarters_location_id
@@ -2362,6 +2368,137 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                       </div>
                     )}
                   </div>
+
+                  {/* Gameplay Effects Summary + 1-Click DM Reputation Controls (-2..+2) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/80 bg-abyss/80 px-2.5 py-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge
+                        variant="outline"
+                        className={cn("text-[10px]", repMeta.badgeClassName)}
+                      >
+                        🏪 {repTier <= -2 && shopLocked ? "Toko Dikunci" : repMeta.priceBadgeId}
+                      </Badge>
+                      {repMeta.persuasionMode === "advantage" && (
+                        <Badge
+                          variant="outline"
+                          className="border-emerald-400/55 bg-emerald-500/15 text-[10px] text-emerald-200"
+                        >
+                          ✨ Advantage Persuasion
+                        </Badge>
+                      )}
+                      {repMeta.persuasionMode === "disadvantage" && (
+                        <Badge
+                          variant="outline"
+                          className="border-crimson-soft/70 bg-crimson-rpg/20 text-[10px] text-red-200"
+                        >
+                          ⚠️ Disadvantage Persuasion
+                        </Badge>
+                      )}
+                    </div>
+
+                    {data.isDm && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="outline"
+                          disabled={isPending || repTier <= -2}
+                          title="Turunkan reputasi faksi (-1)"
+                          onClick={() =>
+                            startTransition(async () => {
+                              const res = await adjustFactionReputationAction({
+                                campaignId,
+                                factionId: fac.id,
+                                reputationTier: repTier - 1,
+                                shopLocked,
+                              });
+                              if (res.error) toast.error(res.error);
+                              else {
+                                toast.success(`Reputasi ${fac.name} diturunkan.`);
+                                router.refresh();
+                              }
+                            })
+                          }
+                          className="border-crimson-soft/50 bg-obsidian text-crimson-soft hover:bg-crimson-rpg/20"
+                        >
+                          <Minus className="size-3" />
+                        </Button>
+                        <span className="w-7 text-center font-mono text-xs font-bold text-gold-bright">
+                          {repTier > 0 ? `+${repTier}` : repTier}
+                        </span>
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="outline"
+                          disabled={isPending || repTier >= 2}
+                          title="Naikkan reputasi faksi (+1)"
+                          onClick={() =>
+                            startTransition(async () => {
+                              const res = await adjustFactionReputationAction({
+                                campaignId,
+                                factionId: fac.id,
+                                reputationTier: repTier + 1,
+                                shopLocked: false,
+                              });
+                              if (res.error) toast.error(res.error);
+                              else {
+                                toast.success(`Reputasi ${fac.name} dinaikkan!`);
+                                router.refresh();
+                              }
+                            })
+                          }
+                          className="border-emerald-400/55 bg-obsidian text-emerald-300 hover:bg-emerald-500/20"
+                        >
+                          <Plus className="size-3" />
+                        </Button>
+
+                        {repTier <= -2 && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={isPending}
+                            onClick={() =>
+                              startTransition(async () => {
+                                const res = await adjustFactionReputationAction({
+                                  campaignId,
+                                  factionId: fac.id,
+                                  reputationTier: -2,
+                                  shopLocked: !shopLocked,
+                                });
+                                if (res.error) toast.error(res.error);
+                                else {
+                                  toast.info(
+                                    !shopLocked
+                                      ? `🔒 Toko ${fac.name} dikunci untuk pemain.`
+                                      : `🔓 Toko ${fac.name} dibuka kembali (+30% harga).`,
+                                  );
+                                  router.refresh();
+                                }
+                              })
+                            }
+                            className={cn(
+                              "h-6 px-2 text-[10px]",
+                              shopLocked
+                                ? "border-crimson-soft bg-crimson-rpg/30 text-red-100"
+                                : "border-amber-400/50 bg-obsidian text-amber-200",
+                            )}
+                          >
+                            {shopLocked ? (
+                              <>
+                                <Unlock className="size-2.5" /> Buka Toko
+                              </>
+                            ) : (
+                              <>
+                                <Lock className="size-2.5" /> Kunci Toko
+                              </>
+                            )}
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   {fac.goals && (
                     <p className="text-xs text-parchment/90">
                       <span className="font-semibold text-gold">Tujuan:</span> {fac.goals}
@@ -2371,7 +2508,8 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                     <p className="text-xs text-ink-secondary">{fac.description}</p>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </TabsContent>

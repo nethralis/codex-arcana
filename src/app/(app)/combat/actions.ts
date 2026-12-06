@@ -320,7 +320,7 @@ export async function createEncounterAction(
     const monsterIds = d.monsters.map((m) => m.monsterId);
     const { data: monsterRows } = await supabase
       .from("monsters")
-      .select("id, name, armor_class, hit_points, dex")
+      .select("id, name, armor_class, hit_points, dex, token_image_url")
       .in("id", monsterIds);
     const mMap = new Map((monsterRows ?? []).map((m) => [m.id, m]));
 
@@ -343,6 +343,7 @@ export async function createEncounterAction(
           hp_current: mon.hit_points,
           hp_temp: 0,
           movement_max: 30,
+          token_image: mon.token_image_url ?? null,
         });
       }
     }
@@ -530,7 +531,7 @@ export async function addMonsterToEncounterAction(
       .maybeSingle(),
     supabase
       .from("monsters")
-      .select("id, name, armor_class, hit_points, dex")
+      .select("id, name, armor_class, hit_points, dex, token_image_url")
       .eq("id", monsterId)
       .maybeSingle(),
   ]);
@@ -558,6 +559,7 @@ export async function addMonsterToEncounterAction(
       hp_current: mon.hit_points,
       hp_temp: 0,
       movement_max: 30,
+      token_image: mon.token_image_url ?? null,
     });
   }
 

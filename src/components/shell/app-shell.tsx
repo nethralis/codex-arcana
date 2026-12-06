@@ -309,6 +309,22 @@ export function AppShell({
         </nav>
 
         <div className="border-t border-border p-2 space-y-1.5">
+          {data.isDevAdmin && (
+            <Link
+              href="/admin"
+              className={cn(
+                "flex w-full items-center gap-2 rounded-md border px-2.5 py-2 text-xs font-semibold transition-colors",
+                collapsed ? "justify-center px-0" : "justify-start",
+                pathname.startsWith("/admin")
+                  ? "border-gold bg-gold text-abyss shadow"
+                  : "border-gold/45 bg-gold/10 text-gold-bright hover:bg-gold/20",
+              )}
+              title="Dev Studio — Pengelolaan Konten Global"
+            >
+              <span>🛠️</span>
+              {!collapsed && <span className="truncate">Dev Studio</span>}
+            </Link>
+          )}
           {isPlayerFocusMode && !collapsed && (
             <Link
               href="/campaigns"
@@ -743,6 +759,17 @@ export function AppShell({
                 className="flex w-full items-center justify-center rounded border border-border/80 bg-abyss/80 px-3 py-1.5 text-xs font-medium text-ink-secondary hover:border-gold/50 hover:text-gold-bright"
               >
                 Semua Campaign
+              </Link>
+            </div>
+          )}
+          {data.isDevAdmin && (
+            <div className="border-t border-border px-3 py-2">
+              <Link
+                href="/admin"
+                onClick={() => setMobileNavOpen(false)}
+                className="flex w-full items-center justify-center gap-1.5 rounded border border-gold/50 bg-gold/15 px-3 py-1.5 text-xs font-semibold text-gold-bright hover:bg-gold/25"
+              >
+                🛠️ Dev Studio
               </Link>
             </div>
           )}

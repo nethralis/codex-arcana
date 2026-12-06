@@ -3,6 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
+import {
+  clampReputationTier,
+  getReputationTierMeta,
+} from "@/game/world/faction-reputation";
 import {
   pinLocationSchema,
   resolveIsDmOnly,
@@ -253,6 +258,66 @@ export async function updateFactionAction(
   if (error) return { error: error.message };
   revalidatePath("/world");
   return { ok: true };
+}
+
+export async function adjustFactionReputationAction(input: {
+  campaignId: string;
+  factionId: string;
+  reputationTier: number;
+  shopLocked?: boolean;
+}) {
+  if (
+    !z.string().uuid().safeParse(input.campaignId).success ||
+    !z.string().uuid().safeParse(input.factionId).success
+  ) {
+    return { error: "ID campaign atau faksi tidak valid." };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const auth = await requireWorldDmAccess(supabase, input.campaignId);
+  if (!auth.ok) return { error: auth.error };
+
+  const nextTier = clampReputationTier(input.reputationTier);
+  const meta = getReputationTierMeta(nextTier);
+  const nextShopLocked = nextTier <= -2 ? Boolean(input.shopLocked) : false;
+
+  const standingByTier: Record<number, string> = {
+    2: "allied",
+    1: "friendly",
+    0: "neutral",
+    [-1]: "suspicious",
+    [-2]: "hostile",
+  };
+
+  const { error } = await supabase
+    .from("factions")
+    .update({
+      reputation_tier: nextTier,
+      shop_locked: nextShopLocked,
+      standing: standingByTier[nextTier] ?? "neutral",
+    })
+    .eq("id", input.factionId)
+    .eq("campaign_id", input.campaignId);
+
+  if (error) return { error: error.message };
+
+  await broadcastCampaignEventServer(
+    input.campaignId,
+    "campaign",
+    "faction_reputation_updated",
+    {
+      factionId: input.factionId,
+      reputationTier: nextTier,
+      shopLocked: nextShopLocked,
+      label: meta.labelId,
+    },
+  );
+
+  revalidatePath("/world");
+  revalidatePath("/party");
+  revalidatePath("/characters");
+  revalidatePath("/campaigns");
+  return { ok: true, reputationTier: nextTier, shopLocked: nextShopLocked };
 }
 
 export async function deleteFactionAction(factionId: string) {

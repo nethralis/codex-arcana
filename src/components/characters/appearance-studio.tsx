@@ -10,6 +10,7 @@ import {
   type PortraitExpression,
   type PortraitGender,
 } from "./appearance-types";
+import type { GlobalRacePortraitRow } from "@/types/database";
 import { CharacterAvatar } from "./character-avatar";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +31,9 @@ interface AppearanceStudioProps {
   /** Displayed class name from Step 3 (independent of race portrait!) */
   classNameLabel?: string;
   speciesNameLabel?: string;
+  /** Unlimited dynamic race portraits managed via Dev Studio (/admin) */
+  dynamicPortraits?: GlobalRacePortraitRow[];
+  onSelectDynamicPortraitUrl?: (url: string) => void;
 }
 
 /**
@@ -48,6 +52,8 @@ export function AppearanceStudio({
   characterName,
   classNameLabel,
   speciesNameLabel,
+  dynamicPortraits = [],
+  onSelectDynamicPortraitUrl,
 }: AppearanceStudioProps) {
   const { t } = useI18n();
 
@@ -59,6 +65,16 @@ export function AppearanceStudio({
     resolvePortraitForSpecies(value.speciesSlug, currentGender);
 
   const racePortraits = getPortraitsForSpecies(value.speciesSlug, currentGender);
+  const dynamicRacePortraits = (() => {
+    const slug = value.speciesSlug.toLowerCase();
+    const bySpecies = dynamicPortraits.filter(
+      (p) => p.species_slug.toLowerCase() === slug,
+    );
+    const byGender = bySpecies.filter(
+      (p) => p.gender === currentGender || p.gender === "androgynous",
+    );
+    return byGender.length > 0 ? byGender : bySpecies;
+  })();
   const supportsManualPortrait = MANUAL_PORTRAIT_SPECIES.has(
     value.speciesSlug.toLowerCase(),
   );
@@ -174,6 +190,48 @@ export function AppearanceStudio({
               )
             </Label>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {dynamicRacePortraits.map((dyn) => {
+                const selectedDyn =
+                  Boolean(portraitUrl) && portraitUrl === dyn.image_url;
+                return (
+                  <button
+                    key={dyn.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectDynamicPortraitUrl?.(dyn.image_url);
+                      onChange({
+                        ...value,
+                        speciesSlug: dyn.species_slug,
+                        gender:
+                          dyn.gender === "feminine"
+                            ? "feminine"
+                            : dyn.gender === "androgynous"
+                              ? "androgynous"
+                              : "masculine",
+                        attireStyle: dyn.label,
+                      });
+                    }}
+                    className={cn(
+                      "group overflow-hidden rounded-md border-2 bg-[radial-gradient(circle_at_50%_40%,#252c38_0%,#0e1116_100%)] text-left transition-all",
+                      selectedDyn
+                        ? "border-gold ring-2 ring-gold/40 shadow-md"
+                        : "border-gold/35 hover:border-gold/70",
+                    )}
+                  >
+                    <div className="aspect-square w-full overflow-hidden">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={dyn.image_url}
+                        alt={dyn.label}
+                        className="size-full object-cover transition-transform duration-200 group-hover:scale-105"
+                      />
+                    </div>
+                    <div className="bg-black/85 px-1.5 py-1 text-center text-[10px] font-medium text-gold-bright truncate">
+                      {dyn.label}
+                    </div>
+                  </button>
+                );
+              })}
               {racePortraits.map((preset) => {
                 const selected = value.portraitKey === preset.key;
                 const thumbSrc = resolvePresetPortraitPath(

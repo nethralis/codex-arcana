@@ -28,6 +28,7 @@ import {
   type CampaignLiveExtras,
   type PlayerCharacterHudSnapshot,
 } from "./player-hud-data";
+import { isDevAdminAccount } from "@/lib/auth/dev-admin";
 
 export type { CampaignLiveExtras, PlayerCharacterHudSnapshot };
 
@@ -68,6 +69,7 @@ export interface ActivityItem extends ActivityLogRow {
 export interface AppShellData {
   userId: string;
   email: string;
+  isDevAdmin: boolean;
   profile: ProfileRow;
   campaigns: CampaignWithRole[];
   activeCampaign: CampaignWithRole | null;
@@ -237,9 +239,15 @@ export const requireAppShellData = cache(async (): Promise<AppShellData> => {
         },
       ];
 
+  const isDevAdmin = isDevAdminAccount({
+    email: user.email,
+    isDevColumn: Boolean((profile as { is_dev?: boolean }).is_dev),
+  });
+
   return {
     userId: user.id,
     email: user.email ?? "",
+    isDevAdmin,
     profile,
     campaigns,
     activeCampaign,

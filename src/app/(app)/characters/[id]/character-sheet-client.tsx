@@ -87,6 +87,8 @@ import { ActionTooltip } from "@/components/ui/help-tooltip";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
+import { FactionReputationBadges } from "@/components/world/faction-reputation-badges";
+import type { CampaignFactionReputationSummary } from "@/game/world/faction-reputation";
 import { downloadCharacterCardPng } from "@/components/characters/character-card-exporter";
 import { InventoryTab } from "./inventory-tab";
 import { SpellbookTab } from "./spellbook-tab";
@@ -113,8 +115,10 @@ import { cn } from "@/lib/utils";
 
 export function CharacterSheetClient({
   sheet,
+  factionReputations = [],
 }: {
   sheet: FullCharacterSheetData;
+  factionReputations?: CampaignFactionReputationSummary[];
 }) {
   const router = useRouter();
   const openDiceDrawer = useUiStore((s) => s.openDiceDrawer);
@@ -911,7 +915,7 @@ export function CharacterSheetClient({
               size="md"
             />
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="font-display text-2xl font-semibold text-parchment sm:text-3xl">
                   {character.name}
@@ -932,6 +936,13 @@ export function CharacterSheetClient({
                 {nextXp ? ` / ${nextXp.toLocaleString()}` : " (Max Level)"} ·{" "}
                 {ruleset.shortName}
               </p>
+              {factionReputations.length > 0 && (
+                <FactionReputationBadges
+                  factions={factionReputations}
+                  compact
+                  className="pt-1"
+                />
+              )}
             </div>
           </div>
 

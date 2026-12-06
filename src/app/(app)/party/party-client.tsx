@@ -17,6 +17,8 @@ import {
 import { toast } from "sonner";
 import type { CampaignWithRole, PartyMemberSummary } from "@/lib/data/app-data";
 import type { SkillCheckRequestView } from "@/lib/data/skill-checks-data";
+import type { CampaignFactionReputationSummary } from "@/game/world/faction-reputation";
+import { FactionReputationBadges } from "@/components/world/faction-reputation-badges";
 import { updateMemberAvailabilityAction } from "@/app/(app)/actions";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { DmPlayerInspectDrawer } from "@/components/party/dm-player-inspect-drawer";
@@ -39,11 +41,13 @@ export function PartyClient({
   currentUserId,
   members,
   skillCheckRequests = [],
+  factionReputations = [],
 }: {
   activeCampaign: CampaignWithRole | null;
   currentUserId: string;
   members: PartyMemberSummary[];
   skillCheckRequests?: SkillCheckRequestView[];
+  factionReputations?: CampaignFactionReputationSummary[];
 }) {
   const router = useRouter();
   const { t } = useI18n();
@@ -155,6 +159,15 @@ export function PartyClient({
           </div>
         )}
       </div>
+
+      {activeCampaign && factionReputations.length > 0 && (
+        <div className="panel-stone rounded-md px-3.5 py-2.5 space-y-1.5">
+          <p className="text-[10.5px] font-semibold uppercase tracking-wider text-gold">
+            Reputasi Faksi Party
+          </p>
+          <FactionReputationBadges factions={factionReputations} />
+        </div>
+      )}
 
       {activeCampaign && isDm && (
         <DmSkillCheckQueuePanel requests={skillCheckRequests} />

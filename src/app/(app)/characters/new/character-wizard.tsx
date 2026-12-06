@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { CharacterBuilderCompendium } from "@/lib/data/character-data";
+import type { GlobalRacePortraitRow } from "@/types/database";
 import { createFullCharacterAction } from "../actions";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import {
@@ -124,11 +125,13 @@ export function CharacterWizard({
   campaigns,
   defaultCampaignId,
   compendium,
+  globalRacePortraits = [],
 }: {
   userId: string;
   campaigns: { id: string; name: string }[];
   defaultCampaignId: string | null;
   compendium: CharacterBuilderCompendium;
+  globalRacePortraits?: GlobalRacePortraitRow[];
 }) {
   const router = useRouter();
   const { locale, t } = useI18n();
@@ -965,6 +968,8 @@ export function CharacterWizard({
               portraitUrl={portraitUrl}
               onUploadPortrait={handlePortraitUpload}
               isUploadingPortrait={isUploading}
+              dynamicPortraits={globalRacePortraits}
+              onSelectDynamicPortraitUrl={(url) => setPortraitUrl(url)}
               onClearCustomPortrait={() => setPortraitUrl("")}
               characterName={name}
               speciesNameLabel={selectedSpecies?.name ?? ""}

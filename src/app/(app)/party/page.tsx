@@ -14,6 +14,7 @@ export default async function PartyPage() {
       currentUserId={data.shell.userId}
       members={data.partyMembers}
       skillCheckRequests={data.shell.skillCheckRequests}
+      factionReputations={data.shell.campaignLiveExtras.factionReputations ?? []}
     />
   );
 }

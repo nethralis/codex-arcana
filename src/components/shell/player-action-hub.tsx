@@ -1300,6 +1300,7 @@ export function PlayerActionHub({
           characters={shopBuyerCharacters}
           isDm={false}
           shopOpenToPlayers={effectiveShopOpen}
+          factions={initialExtras.factionReputations ?? []}
         />
       )}
 

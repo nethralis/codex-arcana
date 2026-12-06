@@ -23,6 +23,8 @@ export interface WorldFaction {
   name: string;
   alignment: string;
   standing: string;
+  reputation_tier: number;
+  shop_locked: boolean;
   goals: string;
   description: string;
   is_dm_only: boolean;
@@ -127,7 +129,7 @@ export async function getWorldWorkspaceData(): Promise<WorldWorkspaceData> {
     supabase
       .from("factions")
       .select(
-        "id, campaign_id, headquarters_location_id, name, alignment, standing, goals, description, is_dm_only, created_at",
+        "id, campaign_id, headquarters_location_id, name, alignment, standing, reputation_tier, shop_locked, goals, description, is_dm_only, created_at",
       )
       .eq("campaign_id", active.id)
       .order("name", { ascending: true }),

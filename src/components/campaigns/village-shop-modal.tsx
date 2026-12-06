@@ -20,6 +20,13 @@ import {
   type VillageShopCatalog,
   type VillageShopItem,
 } from "@/game/adventures/shops";
+import {
+  computeReputationAdjustedPriceCp,
+  getReputationTierMeta,
+  resolveEffectiveShopFaction,
+  type CampaignFactionReputationSummary,
+} from "@/game/world/faction-reputation";
+import { FactionReputationBadges } from "@/components/world/faction-reputation-badges";
 import { pickLocalized } from "@/game/adventures/story-parser";
 import type { Locale } from "@/lib/i18n/translations";
 import { purchaseShopItemAction } from "@/app/(app)/campaigns/story-actions";
@@ -60,6 +67,8 @@ interface VillageShopModalProps {
   shopOpenToPlayers?: boolean;
   isTogglingShop?: boolean;
   onToggleShopOpen?: (nextOpen: boolean) => void;
+  /** Visible campaign factions so shop prices & badges reflect live Faction Reputation! */
+  factions?: CampaignFactionReputationSummary[];
 }
 
 const GROUP_LABELS: Record<
@@ -82,6 +91,7 @@ export function VillageShopModal({
   shopOpenToPlayers = false,
   isTogglingShop = false,
   onToggleShopOpen,
+  factions = [],
 }: VillageShopModalProps) {
   const router = useRouter();
   const [selectedCharId, setSelectedCharId] = useState<string>(
@@ -102,6 +112,15 @@ export function VillageShopModal({
   }, [characters, selectedCharId]);
 
   const activeTotalCp = activeChar ? characterTotalCopper(activeChar) : 0;
+  const effectiveFaction = useMemo(
+    () => resolveEffectiveShopFaction(factions),
+    [factions],
+  );
+  const effectiveTier = effectiveFaction?.reputationTier ?? 0;
+  const repMeta = getReputationTierMeta(effectiveTier);
+  const isHostileShopLocked = Boolean(
+    !isDm && effectiveFaction && effectiveTier <= -2 && effectiveFaction.shopLocked,
+  );
 
   const visibleItems =
     groupFilter === "all"
@@ -196,6 +215,21 @@ export function VillageShopModal({
           <DialogDescription className="text-xs italic text-ink-secondary">
             {pickLocalized(shop.greeting, locale)}
           </DialogDescription>
+          {factions.length > 0 && (
+            <div className="pt-1.5 space-y-1">
+              <FactionReputationBadges
+                factions={factions}
+                locale={locale}
+                compact
+              />
+              {isHostileShopLocked && effectiveFaction && (
+                <div className="rounded border border-crimson-soft/70 bg-crimson-rpg/25 px-2.5 py-1.5 text-[11px] font-semibold text-red-200">
+                  ⚔️ {effectiveFaction.name} mengunci toko ini karena reputasi{" "}
+                  <span className="underline">Musuhan (-2)</span>!
+                </div>
+              )}
+            </div>
+          )}
         </DialogHeader>
 
         {/* Buyer Character Selector + Live Coin Pouch */}
@@ -291,8 +325,16 @@ export function VillageShopModal({
         <div className="space-y-2">
           {visibleItems.map((item) => {
             const qty = getQty(item.id);
-            const totalCost = item.costCp * qty;
-            const canAfford = Boolean(activeChar) && activeTotalCp >= totalCost;
+            const unitAdjustedCp = computeReputationAdjustedPriceCp(
+              item.costCp,
+              effectiveTier,
+            );
+            const hasPriceDelta = unitAdjustedCp !== item.costCp;
+            const totalCost = unitAdjustedCp * qty;
+            const canAfford =
+              !isHostileShopLocked &&
+              Boolean(activeChar) &&
+              activeTotalCp >= totalCost;
             const isBuyingThis = isPending && buyingItemId === item.id;
 
             return (
@@ -317,9 +359,22 @@ export function VillageShopModal({
                     />
                     <Badge
                       variant="outline"
-                      className="border-gold/45 bg-gold/10 font-mono text-[10px] text-gold-bright"
+                      className={cn(
+                        "font-mono text-[10px]",
+                        effectiveTier > 0
+                          ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-200"
+                          : effectiveTier < 0
+                            ? "border-amber-400/55 bg-amber-500/15 text-amber-200"
+                            : "border-gold/45 bg-gold/10 text-gold-bright",
+                      )}
                     >
-                      {formatCoinPrice(item.costCp)}
+                      {hasPriceDelta && (
+                        <span className="mr-1 line-through opacity-60">
+                          {formatCoinPrice(item.costCp)}
+                        </span>
+                      )}
+                      {formatCoinPrice(unitAdjustedCp)}
+                      {hasPriceDelta && ` (${repMeta.pricePercentDelta > 0 ? "+" : ""}${repMeta.pricePercentDelta}%)`}
                     </Badge>
                   </div>
                   <p className="text-[11.5px] text-ink-muted">

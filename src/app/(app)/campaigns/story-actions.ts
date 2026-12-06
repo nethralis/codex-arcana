@@ -1005,6 +1005,12 @@ export async function purchaseShopItemAction(
         error: "Toko sedang ditutup. Tunggu Dungeon Master membuka toko terlebih dahulu.",
       };
     }
+    if (error.message.includes("FACTION_SHOP_LOCKED")) {
+      return {
+        ok: false,
+        error: "⚔️ Toko faksi ini sedang dikunci karena reputasi Musuhan (-2)!",
+      };
+    }
     if (error.message.includes("ITEM_NOT_FOUND")) {
       return {
         ok: false,

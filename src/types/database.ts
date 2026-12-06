@@ -52,3 +52,7 @@ export type SkillCheckRequestRow =
   Database["public"]["Tables"]["skill_check_requests"]["Row"];
 export type ContentSourceRow = Database["public"]["Tables"]["content_sources"]["Row"];
 export type RulesetRow = Database["public"]["Tables"]["rulesets"]["Row"];
+export type GlobalRacePortraitRow =
+  Database["public"]["Tables"]["global_race_portraits"]["Row"];
+export type GlobalAssetRow =
+  Database["public"]["Tables"]["global_assets"]["Row"];

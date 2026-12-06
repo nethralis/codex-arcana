@@ -591,14 +591,14 @@ isOneToOne: false
                   ]
                 },"factions": {
                   Row: {
-                    "alignment": string,"campaign_id": string,"created_at": string,"created_by": string | null,"description": string,"goals": string,"headquarters_location_id": string | null,"id": string,"is_dm_only": boolean,"name": string,"standing": string,"updated_at": string
+                    "alignment": string,"campaign_id": string,"created_at": string,"created_by": string | null,"description": string,"goals": string,"headquarters_location_id": string | null,"id": string,"is_dm_only": boolean,"name": string,"reputation_tier": number,"shop_locked": boolean,"standing": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "alignment"?: string,"campaign_id": string,"created_at"?: string,"created_by"?: string | null,"description"?: string,"goals"?: string,"headquarters_location_id"?: string | null,"id"?: string,"is_dm_only"?: boolean,"name": string,"standing"?: string,"updated_at"?: string
+                    "alignment"?: string,"campaign_id": string,"created_at"?: string,"created_by"?: string | null,"description"?: string,"goals"?: string,"headquarters_location_id"?: string | null,"id"?: string,"is_dm_only"?: boolean,"name": string,"reputation_tier"?: number,"shop_locked"?: boolean,"standing"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "alignment"?: string,"campaign_id"?: string,"created_at"?: string,"created_by"?: string | null,"description"?: string,"goals"?: string,"headquarters_location_id"?: string | null,"id"?: string,"is_dm_only"?: boolean,"name"?: string,"standing"?: string,"updated_at"?: string
+                    "alignment"?: string,"campaign_id"?: string,"created_at"?: string,"created_by"?: string | null,"description"?: string,"goals"?: string,"headquarters_location_id"?: string | null,"id"?: string,"is_dm_only"?: boolean,"name"?: string,"reputation_tier"?: number,"shop_locked"?: boolean,"standing"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -659,16 +659,40 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
-                },"items": {
+                },"global_assets": {
                   Row: {
-                    "armor_class_base": number | null,"category": Database["public"]['Enums']["item_category"],"cost_gp": number,"created_at": string,"damage_dice": string | null,"damage_type": string | null,"description": string,"dex_cap": number | null,"id": string,"magic_bonus": number,"name": string,"properties": (string)[],"rarity": Database["public"]['Enums']["item_rarity"],"ruleset_id": string,"slug": string,"source_id": string,"weapon_finesse": boolean,"weapon_ranged": boolean,"weight": number
+                    "biome": string,"category": string,"created_at": string,"created_by": string | null,"id": string,"image_url": string,"tags": (string)[],"title": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "armor_class_base"?: number | null,"category": Database["public"]['Enums']["item_category"],"cost_gp"?: number,"created_at"?: string,"damage_dice"?: string | null,"damage_type"?: string | null,"description"?: string,"dex_cap"?: number | null,"id"?: string,"magic_bonus"?: number,"name": string,"properties"?: (string)[],"rarity"?: Database["public"]['Enums']["item_rarity"],"ruleset_id"?: string,"slug": string,"source_id"?: string,"weapon_finesse"?: boolean,"weapon_ranged"?: boolean,"weight"?: number
+                    "biome"?: string,"category": string,"created_at"?: string,"created_by"?: string | null,"id"?: string,"image_url": string,"tags"?: (string)[],"title": string,"updated_at"?: string
                   }
                   Update: {
-                    "armor_class_base"?: number | null,"category"?: Database["public"]['Enums']["item_category"],"cost_gp"?: number,"created_at"?: string,"damage_dice"?: string | null,"damage_type"?: string | null,"description"?: string,"dex_cap"?: number | null,"id"?: string,"magic_bonus"?: number,"name"?: string,"properties"?: (string)[],"rarity"?: Database["public"]['Enums']["item_rarity"],"ruleset_id"?: string,"slug"?: string,"source_id"?: string,"weapon_finesse"?: boolean,"weapon_ranged"?: boolean,"weight"?: number
+                    "biome"?: string,"category"?: string,"created_at"?: string,"created_by"?: string | null,"id"?: string,"image_url"?: string,"tags"?: (string)[],"title": string,"updated_at"?: string
+                  }
+                  Relationships: []
+                },"global_race_portraits": {
+                  Row: {
+                    "created_at": string,"created_by": string | null,"gender": string,"id": string,"image_url": string,"is_active": boolean,"label": string,"sort_order": number,"species_slug": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"created_by"?: string | null,"gender"?: string,"id"?: string,"image_url": string,"is_active"?: boolean,"label": string,"sort_order"?: number,"species_slug": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "created_at"?: string,"created_by"?: string | null,"gender"?: string,"id"?: string,"image_url": string,"is_active"?: boolean,"label": string,"sort_order"?: number,"species_slug": string,"updated_at"?: string
+                  }
+                  Relationships: []
+                },"items": {
+                  Row: {
+                    "armor_class_base": number | null,"category": Database["public"]['Enums']["item_category"],"cost_gp": number,"created_at": string,"damage_dice": string | null,"damage_type": string | null,"description": string,"dex_cap": number | null,"icon_url"?: string | null,"id": string,"magic_bonus": number,"name": string,"properties": (string)[],"rarity": Database["public"]['Enums']["item_rarity"],"ruleset_id": string,"slug": string,"source_id": string,"weapon_finesse": boolean,"weapon_ranged": boolean,"weight": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "armor_class_base"?: number | null,"category": Database["public"]['Enums']["item_category"],"cost_gp"?: number,"created_at"?: string,"damage_dice"?: string | null,"damage_type"?: string | null,"description"?: string,"dex_cap"?: number | null,"icon_url"?: string | null,"id"?: string,"magic_bonus"?: number,"name": string,"properties"?: (string)[],"rarity"?: Database["public"]['Enums']["item_rarity"],"ruleset_id"?: string,"slug": string,"source_id"?: string,"weapon_finesse"?: boolean,"weapon_ranged"?: boolean,"weight"?: number
+                  }
+                  Update: {
+                    "armor_class_base"?: number | null,"category"?: Database["public"]['Enums']["item_category"],"cost_gp"?: number,"created_at"?: string,"damage_dice"?: string | null,"damage_type"?: string | null,"description"?: string,"dex_cap"?: number | null,"icon_url"?: string | null,"id"?: string,"magic_bonus"?: number,"name"?: string,"properties"?: (string)[],"rarity"?: Database["public"]['Enums']["item_rarity"],"ruleset_id"?: string,"slug"?: string,"source_id"?: string,"weapon_finesse"?: boolean,"weapon_ranged"?: boolean,"weight"?: number
                   }
                   Relationships: [
                     {
@@ -719,14 +743,14 @@ isOneToOne: false
                   ]
                 },"monsters": {
                   Row: {
-                    "actions": NonNullable<Json>,"alignment": string,"armor_class": number,"armor_note": string | null,"bonus_actions": NonNullable<Json>,"cha": number,"challenge_rating": number,"con": number,"created_at": string,"creature_type": string,"description": string,"dex": number,"environment": (string)[],"hit_dice": string,"hit_points": number,"id": string,"immunities": string | null,"int": number,"languages": string,"legendary_actions": NonNullable<Json>,"name": string,"owner_id": string | null,"reactions": NonNullable<Json>,"resistances": string | null,"ruleset_id": string,"saving_throws": string | null,"senses": string,"size": string,"skills": string | null,"slug": string,"source_id": string,"speed": string,"str": number,"traits": NonNullable<Json>,"updated_at": string,"vulnerabilities": string | null,"wis": number,"xp": number
+                    "actions": NonNullable<Json>,"alignment": string,"armor_class": number,"armor_note": string | null,"bonus_actions": NonNullable<Json>,"cha": number,"challenge_rating": number,"con": number,"created_at": string,"creature_type": string,"description": string,"dex": number,"environment": (string)[],"hit_dice": string,"hit_points": number,"id": string,"immunities": string | null,"int": number,"languages": string,"legendary_actions": NonNullable<Json>,"name": string,"owner_id": string | null,"reactions": NonNullable<Json>,"resistances": string | null,"ruleset_id": string,"saving_throws": string | null,"senses": string,"size": string,"skills": string | null,"slug": string,"source_id": string,"speed": string,"str": number,"token_image_url"?: string | null,"traits": NonNullable<Json>,"updated_at": string,"vulnerabilities": string | null,"wis": number,"xp": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "actions"?: NonNullable<Json>,"alignment"?: string,"armor_class": number,"armor_note"?: string | null,"bonus_actions"?: NonNullable<Json>,"cha"?: number,"challenge_rating"?: number,"con"?: number,"created_at"?: string,"creature_type": string,"description"?: string,"dex"?: number,"environment"?: (string)[],"hit_dice"?: string,"hit_points": number,"id"?: string,"immunities"?: string | null,"int"?: number,"languages"?: string,"legendary_actions"?: NonNullable<Json>,"name": string,"owner_id"?: string | null,"reactions"?: NonNullable<Json>,"resistances"?: string | null,"ruleset_id"?: string,"saving_throws"?: string | null,"senses"?: string,"size"?: string,"skills"?: string | null,"slug": string,"source_id"?: string,"speed"?: string,"str"?: number,"traits"?: NonNullable<Json>,"updated_at"?: string,"vulnerabilities"?: string | null,"wis"?: number,"xp"?: number
+                    "actions"?: NonNullable<Json>,"alignment"?: string,"armor_class": number,"armor_note"?: string | null,"bonus_actions"?: NonNullable<Json>,"cha"?: number,"challenge_rating"?: number,"con"?: number,"created_at"?: string,"creature_type": string,"description"?: string,"dex"?: number,"environment"?: (string)[],"hit_dice"?: string,"hit_points": number,"id"?: string,"immunities"?: string | null,"int"?: number,"languages"?: string,"legendary_actions"?: NonNullable<Json>,"name": string,"owner_id"?: string | null,"reactions"?: NonNullable<Json>,"resistances"?: string | null,"ruleset_id"?: string,"saving_throws"?: string | null,"senses"?: string,"size"?: string,"skills"?: string | null,"slug": string,"source_id"?: string,"speed"?: string,"str"?: number,"token_image_url"?: string | null,"traits"?: NonNullable<Json>,"updated_at"?: string,"vulnerabilities"?: string | null,"wis"?: number,"xp"?: number
                   }
                   Update: {
-                    "actions"?: NonNullable<Json>,"alignment"?: string,"armor_class"?: number,"armor_note"?: string | null,"bonus_actions"?: NonNullable<Json>,"cha"?: number,"challenge_rating"?: number,"con"?: number,"created_at"?: string,"creature_type"?: string,"description"?: string,"dex"?: number,"environment"?: (string)[],"hit_dice"?: string,"hit_points"?: number,"id"?: string,"immunities"?: string | null,"int"?: number,"languages"?: string,"legendary_actions"?: NonNullable<Json>,"name"?: string,"owner_id"?: string | null,"reactions"?: NonNullable<Json>,"resistances"?: string | null,"ruleset_id"?: string,"saving_throws"?: string | null,"senses"?: string,"size"?: string,"skills"?: string | null,"slug"?: string,"source_id"?: string,"speed"?: string,"str"?: number,"traits"?: NonNullable<Json>,"updated_at"?: string,"vulnerabilities"?: string | null,"wis"?: number,"xp"?: number
+                    "actions"?: NonNullable<Json>,"alignment"?: string,"armor_class"?: number,"armor_note"?: string | null,"bonus_actions"?: NonNullable<Json>,"cha"?: number,"challenge_rating"?: number,"con"?: number,"created_at"?: string,"creature_type"?: string,"description"?: string,"dex"?: number,"environment"?: (string)[],"hit_dice"?: string,"hit_points"?: number,"id"?: string,"immunities"?: string | null,"int"?: number,"languages"?: string,"legendary_actions"?: NonNullable<Json>,"name"?: string,"owner_id"?: string | null,"reactions"?: NonNullable<Json>,"resistances"?: string | null,"ruleset_id"?: string,"saving_throws"?: string | null,"senses"?: string,"size"?: string,"skills"?: string | null,"slug"?: string,"source_id"?: string,"speed"?: string,"str"?: number,"token_image_url"?: string | null,"traits"?: NonNullable<Json>,"updated_at"?: string,"vulnerabilities"?: string | null,"wis"?: number,"xp"?: number
                   }
                   Relationships: [
                     {
@@ -815,14 +839,14 @@ isOneToOne: false
                   ]
                 },"profiles": {
                   Row: {
-                    "active_campaign_id": string | null,"avatar_path": string | null,"bio": string | null,"created_at": string,"display_name": string,"id": string,"notifications_seen_at": string,"preferred_ruleset_id": string,"updated_at": string,"username": string | null
+                    "active_campaign_id": string | null,"avatar_path": string | null,"bio": string | null,"created_at": string,"display_name": string,"id": string,"is_dev": boolean,"notifications_seen_at": string,"preferred_ruleset_id": string,"updated_at": string,"username": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "active_campaign_id"?: string | null,"avatar_path"?: string | null,"bio"?: string | null,"created_at"?: string,"display_name": string,"id": string,"notifications_seen_at"?: string,"preferred_ruleset_id"?: string,"updated_at"?: string,"username"?: string | null
+                    "active_campaign_id"?: string | null,"avatar_path"?: string | null,"bio"?: string | null,"created_at"?: string,"display_name": string,"id": string,"is_dev"?: boolean,"notifications_seen_at"?: string,"preferred_ruleset_id"?: string,"updated_at"?: string,"username"?: string | null
                   }
                   Update: {
-                    "active_campaign_id"?: string | null,"avatar_path"?: string | null,"bio"?: string | null,"created_at"?: string,"display_name"?: string,"id"?: string,"notifications_seen_at"?: string,"preferred_ruleset_id"?: string,"updated_at"?: string,"username"?: string | null
+                    "active_campaign_id"?: string | null,"avatar_path"?: string | null,"bio"?: string | null,"created_at"?: string,"display_name"?: string,"id"?: string,"is_dev"?: boolean,"notifications_seen_at"?: string,"preferred_ruleset_id"?: string,"updated_at"?: string,"username"?: string | null
                   }
                   Relationships: [
                     {

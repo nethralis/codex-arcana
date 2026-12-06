@@ -629,17 +629,25 @@ export function DmStoryReader({
   function handleSaveStoryToDb(overrideStory?: CustomCampaignStory) {
     const payload = overrideStory ?? story;
     startSaveStory(async () => {
-      const res = await saveCampaignStoryAction({
-        campaignId,
-        storyData: payload,
-        syncWorldMap: true,
-      });
-      if (!res.ok) {
-        toast.error(res.error ?? "Gagal menyimpan perubahan cerita.");
-        return;
+      try {
+        const res = await saveCampaignStoryAction({
+          campaignId,
+          storyData: payload,
+          syncWorldMap: true,
+        });
+        if (!res.ok) {
+          toast.error(res.error ?? "Gagal menyimpan perubahan cerita.");
+          return;
+        }
+        setIsDirty(false);
+        toast.success("Semua perubahan cerita, map & pin tersimpan ke database!");
+      } catch (err) {
+        toast.error(
+          err instanceof Error
+            ? `Gagal menyimpan cerita: ${err.message}`
+            : "Gagal menyimpan cerita ke server. Silakan coba lagi.",
+        );
       }
-      setIsDirty(false);
-      toast.success("Semua perubahan cerita, map & pin tersimpan ke database!");
     });
   }
 
@@ -1326,52 +1334,76 @@ export function DmStoryReader({
 
   function handleExportStoryJson() {
     startSaveStory(async () => {
-      // Save current edits first so export reflects latest state
-      if (isDirty) {
-        await saveCampaignStoryAction({
-          campaignId,
-          storyData: story,
-          syncWorldMap: true,
+      try {
+        // Save current edits first so export reflects latest state
+        if (isDirty) {
+          const saveRes = await saveCampaignStoryAction({
+            campaignId,
+            storyData: story,
+            syncWorldMap: true,
+          });
+          if (!saveRes.ok) {
+            toast.error(saveRes.error ?? "Gagal menyimpan sebelum ekspor.");
+            return;
+          }
+          setIsDirty(false);
+        }
+        const res = await exportCampaignJsonAction(campaignId);
+        if (!res.ok || !res.data) {
+          toast.error(res.error ?? "Gagal mengekspor JSON.");
+          return;
+        }
+        const blob = new Blob([JSON.stringify(res.data, null, 2)], {
+          type: "application/json",
         });
-        setIsDirty(false);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `codex-story-${campaignName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "backup"}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        toast.success("Backup JSON cerita berhasil diunduh!");
+      } catch (err) {
+        toast.error(
+          err instanceof Error
+            ? `Gagal mengekspor JSON: ${err.message}`
+            : "Terjadi kesalahan saat mengekspor backup JSON.",
+        );
       }
-      const res = await exportCampaignJsonAction(campaignId);
-      if (!res.ok || !res.data) {
-        toast.error(res.error ?? "Gagal mengekspor JSON.");
-        return;
-      }
-      const blob = new Blob([JSON.stringify(res.data, null, 2)], {
-        type: "application/json",
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `codex-story-${campaignName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "backup"}.json`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      toast.success("Backup JSON cerita berhasil diunduh!");
     });
   }
 
   function handleDuplicateCampaignFromReader() {
     startSaveStory(async () => {
-      if (isDirty) {
-        await saveCampaignStoryAction({
-          campaignId,
-          storyData: story,
-          syncWorldMap: true,
-        });
-        setIsDirty(false);
+      try {
+        if (isDirty) {
+          const saveRes = await saveCampaignStoryAction({
+            campaignId,
+            storyData: story,
+            syncWorldMap: true,
+          });
+          if (!saveRes.ok) {
+            toast.error(saveRes.error ?? "Gagal menyimpan sebelum duplikasi.");
+            return;
+          }
+          setIsDirty(false);
+        }
+        const res = await duplicateCampaignAction(campaignId);
+        if (!res.ok || !res.data) {
+          toast.error(res.error ?? "Gagal menduplikasi campaign.");
+          return;
+        }
+        toast.success(`Campaign "${res.data.name}" berhasil diduplikasi!`);
+        router.push(`/campaigns/${res.data.campaignId}?tab=story`);
+      } catch (err) {
+        toast.error(
+          err instanceof Error
+            ? `Gagal menduplikasi campaign: ${err.message}`
+            : "Terjadi kesalahan saat menduplikasi campaign.",
+        );
       }
-      const res = await duplicateCampaignAction(campaignId);
-      if (!res.ok || !res.data) {
-        toast.error(res.error ?? "Gagal menduplikasi campaign.");
-        return;
-      }
-      toast.success(`Campaign "${res.data.name}" berhasil diduplikasi!`);
-      router.push(`/campaigns/${res.data.campaignId}?tab=story`);
     });
   }
 

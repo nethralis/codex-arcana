@@ -7,6 +7,11 @@ import type { NextConfig } from "next";
  * (e.g. a public SRD compendium) are added.
  */
 const nextConfig: NextConfig = {
+  experimental: {
+    serverActions: {
+      bodySizeLimit: "8mb",
+    },
+  },
   turbopack: {
     rules: {
       "*.css": {

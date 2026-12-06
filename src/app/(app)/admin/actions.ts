@@ -4,6 +4,10 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireDevAdminAction } from "@/lib/auth/dev-admin";
 import { createAdminSupabaseClient } from "@/lib/supabase/server";
+import {
+  broadcastSystemAnnouncementServer,
+  type SystemAnnouncementTone,
+} from "@/lib/realtime/system-broadcast";
 import { getPortraitsForSpecies } from "@/components/characters/appearance-types";
 import {
   buildBuiltinGlobalAssetSeedRows,
@@ -909,5 +913,68 @@ export async function devDeleteGlobalSpellAction(
   const { error } = await admin.from("spells").delete().eq("id", id);
   if (error) return { ok: false, error: error.message };
   revalidateGlobalCatalogPaths();
+  return { ok: true };
+}
+
+// =============================================================================
+// 6. GLOBAL SYSTEM ANNOUNCEMENT BROADCAST (UPDATE / MAINTENANCE BANNER)
+// =============================================================================
+
+const systemAnnouncementSchema = z.object({
+  message: z
+    .string()
+    .trim()
+    .min(2, "Pesan pengumuman minimal 2 karakter.")
+    .max(320, "Pesan pengumuman maksimal 320 karakter."),
+  tone: z.enum(["warning", "update", "info"]).default("warning"),
+});
+
+export async function devBroadcastSystemAnnouncementAction(input: {
+  message: string;
+  tone?: SystemAnnouncementTone;
+}): Promise<DevActionResult<{ id: string }>> {
+  const auth = await requireDevAdminAction();
+  if (!auth.ok) return { ok: false, status: auth.status, error: auth.error };
+
+  const parsed = systemAnnouncementSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Pesan pengumuman tidak valid.",
+    };
+  }
+
+  const id = `announce-${Date.now()}`;
+  const sent = await broadcastSystemAnnouncementServer({
+    id,
+    message: parsed.data.message,
+    tone: parsed.data.tone,
+    clear: false,
+    createdAt: Date.now(),
+  });
+
+  if (!sent.ok) {
+    return { ok: false, error: sent.error ?? "Gagal mengirim pengumuman." };
+  }
+
+  return { ok: true, data: { id } };
+}
+
+export async function devClearSystemAnnouncementAction(): Promise<DevActionResult> {
+  const auth = await requireDevAdminAction();
+  if (!auth.ok) return { ok: false, status: auth.status, error: auth.error };
+
+  const sent = await broadcastSystemAnnouncementServer({
+    id: `clear-${Date.now()}`,
+    message: "",
+    tone: "info",
+    clear: true,
+    createdAt: Date.now(),
+  });
+
+  if (!sent.ok) {
+    return { ok: false, error: sent.error ?? "Gagal menutup pengumuman." };
+  }
+
   return { ok: true };
 }

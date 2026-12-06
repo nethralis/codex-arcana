@@ -4,6 +4,7 @@ import { TooltipPreferencesProvider } from "@/components/ui/tooltip-preferences-
 import { Toaster } from "@/components/ui/sonner";
 import { PwaRegister } from "@/components/pwa/pwa-register";
 import { RecoveryHashRedirect } from "@/components/auth/recovery-hash-redirect";
+import { SystemUpdateBanner } from "@/components/system/system-update-banner";
 import "./globals.css";
 
 const displaySerif = Cinzel({
@@ -79,6 +80,7 @@ export default function RootLayout({
       <body className="min-h-dvh bg-abyss text-parchment antialiased selection:bg-gold/25 selection:text-parchment">
         <TooltipPreferencesProvider>
           <RecoveryHashRedirect />
+          <SystemUpdateBanner />
           <PwaRegister />
           {children}
           <Toaster position="top-right" closeButton />

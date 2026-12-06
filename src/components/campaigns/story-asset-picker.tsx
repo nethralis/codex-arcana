@@ -106,6 +106,14 @@ export function StoryAssetPicker({
   const [uploading, setUploading] = useState(false);
   const [devAssets, setDevAssets] = useState<GlobalAssetRow[]>([]);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!galleryOpen) return;
@@ -188,7 +196,47 @@ export function StoryAssetPicker({
     setGalleryOpen(true);
   }
 
+  async function compressImageFallback(
+    file: File,
+    maxDim: number,
+  ): Promise<string | null> {
+    return new Promise((resolve) => {
+      const objectUrl = URL.createObjectURL(file);
+      const img = new window.Image();
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round((img.width || 1) * scale));
+          const h = Math.max(1, Math.round((img.height || 1) * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            URL.revokeObjectURL(objectUrl);
+            resolve(null);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+          URL.revokeObjectURL(objectUrl);
+          // Cap fallback data URL at ~220 KB so story JSON never exceeds Server Action limits
+          resolve(dataUrl.length <= 240_000 ? dataUrl : null);
+        } catch {
+          URL.revokeObjectURL(objectUrl);
+          resolve(null);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        resolve(null);
+      };
+      img.src = objectUrl;
+    });
+  }
+
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    e.stopPropagation();
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
@@ -207,38 +255,82 @@ export function StoryAssetPicker({
       const {
         data: { user },
       } = await supabase.auth.getUser();
-      const ownerPrefix = userId || user?.id;
+      // Always prioritize live auth.uid() first so Storage RLS folder check passes reliably
+      const ownerPrefix = user?.id || userId;
+      let lastUploadError: string | null = null;
 
       if (ownerPrefix) {
-        const bucket = isWideUpload ? "world-maps" : "portraits";
-        const ext = file.name.split(".").pop()?.toLowerCase() || "png";
+        const primaryBucket = isWideUpload ? "world-maps" : "portraits";
+        const bucketOrder =
+          primaryBucket === "world-maps"
+            ? (["world-maps", "portraits"] as const)
+            : (["portraits", "world-maps"] as const);
+        const rawExt = (file.name.split(".").pop() || "png")
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "");
+        const ext =
+          rawExt === "jpg" || rawExt === "jpeg" || rawExt === "webp" || rawExt === "png"
+            ? rawExt
+            : "png";
+        const contentType =
+          file.type && file.type.startsWith("image/")
+            ? file.type
+            : ext === "jpg" || ext === "jpeg"
+              ? "image/jpeg"
+              : ext === "webp"
+                ? "image/webp"
+                : "image/png";
         const filePath = `${ownerPrefix}/story-${kind}-${Date.now()}.${ext}`;
 
-        const { error } = await supabase.storage
-          .from(bucket)
-          .upload(filePath, file, { upsert: true });
-
-        if (!error) {
-          const { data: pub } = supabase.storage
+        for (const bucket of bucketOrder) {
+          const { error } = await supabase.storage
             .from(bucket)
-            .getPublicUrl(filePath);
-          onChange(pub.publicUrl);
-          toast.success("Gambar berhasil diunggah!");
-          return;
+            .upload(filePath, file, {
+              upsert: true,
+              contentType,
+              cacheControl: "3600",
+            });
+
+          if (!error) {
+            const { data: pub } = supabase.storage
+              .from(bucket)
+              .getPublicUrl(filePath);
+            if (mountedRef.current) {
+              onChange(pub.publicUrl);
+              toast.success("Gambar berhasil diunggah!");
+            }
+            return;
+          }
+          lastUploadError = error.message;
         }
       }
 
-      // Safe fallback: read small image as data URL so DM never gets blocked
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === "string") {
-          onChange(reader.result);
-          toast.success("Gambar lokal diterapkan (fallback aman).");
-        }
-      };
-      reader.readAsDataURL(file);
+      // Compact resized fallback (never inject raw multi-MB Base64 into story state)
+      const compactUrl = await compressImageFallback(
+        file,
+        isWideUpload ? 960 : 512,
+      );
+      if (compactUrl && mountedRef.current) {
+        onChange(compactUrl);
+        toast.success("Gambar lokal terkompresi diterapkan.");
+        return;
+      }
+
+      toast.error(
+        lastUploadError
+          ? `Gagal mengunggah gambar: ${lastUploadError}`
+          : "Gagal mengunggah gambar. Pastikan format PNG/JPG/WebP dan ukuran di bawah 5 MB.",
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? `Upload gagal: ${err.message}`
+          : "Terjadi kesalahan saat mengunggah gambar.",
+      );
     } finally {
-      setUploading(false);
+      if (mountedRef.current) {
+        setUploading(false);
+      }
     }
   }
 
@@ -253,7 +345,10 @@ export function StoryAssetPicker({
           size="xs"
           variant="outline"
           disabled={uploading}
-          onClick={() => fileRef.current?.click()}
+          onClick={(e) => {
+            e.stopPropagation();
+            fileRef.current?.click();
+          }}
           className="border-gold/45 bg-abyss text-gold-bright hover:bg-gold/15"
         >
           {uploading ? (
@@ -288,6 +383,7 @@ export function StoryAssetPicker({
           ref={fileRef}
           type="file"
           accept="image/png,image/jpeg,image/webp"
+          onClick={(e) => e.stopPropagation()}
           onChange={(e) => void handleFileUpload(e)}
           className="hidden"
         />

@@ -134,39 +134,69 @@ export function StoryItemEditorDialog({
   userId,
   onSave,
 }: StoryItemEditorDialogProps) {
+  const draftKey = initialDraft
+    ? `${initialDraft.id ?? "new"}:${initialDraft.afterBlockIndex}:${initialDraft.name}:${initialDraft.imageUrl}`
+    : "closed";
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto border-gold/45 bg-obsidian text-parchment sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle className="font-display text-lg text-gold-bright flex items-center gap-2">
+            <Gem className="size-4 text-gold" />
+            {initialDraft?.id ? "Edit Kartu Item Cerita" : "Pilih / Sisipkan Item ke Cerita"}
+          </DialogTitle>
+          <DialogDescription className="text-xs text-ink-secondary">
+            Pilih cepat dari preset SRD/cerita atau atur sendiri nama, gambar, kategori inventory, berat, dan deskripsinya.
+          </DialogDescription>
+        </DialogHeader>
+
+        {open && initialDraft && (
+          <StoryItemEditorForm
+            key={draftKey}
+            initialDraft={initialDraft}
+            userId={userId}
+            onCancel={() => onOpenChange(false)}
+            onSave={(draft) => {
+              onSave(draft);
+              onOpenChange(false);
+            }}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function StoryItemEditorForm({
+  initialDraft,
+  userId,
+  onCancel,
+  onSave,
+}: {
+  initialDraft: StoryItemEditorDraft;
+  userId?: string;
+  onCancel: () => void;
+  onSave: (draft: StoryItemEditorDraft) => void;
+}) {
   const [presetSearch, setPresetSearch] = useState("");
-  const [name, setName] = useState(initialDraft?.name ?? "");
+  const [name, setName] = useState(initialDraft.name);
   const [imageUrl, setImageUrl] = useState(
-    initialDraft?.imageUrl ?? "/items/lentera-penyingkap.jpg",
+    initialDraft.imageUrl || "/items/lentera-penyingkap.jpg",
   );
   const [category, setCategory] = useState<StoryItemCategory>(
-    initialDraft?.category ?? "gear",
+    initialDraft.category || "gear",
   );
   const [rarity, setRarity] = useState<StoryItemRarity>(
-    initialDraft?.rarity ?? "common",
+    initialDraft.rarity || "common",
   );
-  const [weight, setWeight] = useState<number>(initialDraft?.weight ?? 1);
+  const [weight, setWeight] = useState<number>(
+    Number.isFinite(initialDraft.weight) ? initialDraft.weight : 1,
+  );
   const [visibleDescription, setVisibleDescription] = useState(
-    initialDraft?.visibleDescription ?? "",
+    initialDraft.visibleDescription,
   );
-  const [dmNote, setDmNote] = useState(initialDraft?.dmNote ?? "");
-
-  // Reset form state cleanly whenever initialDraft changes
-  const [lastDraftKey, setLastDraftKey] = useState<string>("");
-  const draftKey = initialDraft
-    ? `${initialDraft.id ?? "new"}:${initialDraft.afterBlockIndex}:${initialDraft.name}`
-    : "closed";
-  if (open && initialDraft && draftKey !== lastDraftKey) {
-    setLastDraftKey(draftKey);
-    setPresetSearch("");
-    setName(initialDraft.name);
-    setImageUrl(initialDraft.imageUrl || "/items/lentera-penyingkap.jpg");
-    setCategory(initialDraft.category || "gear");
-    setRarity(initialDraft.rarity || "common");
-    setWeight(Number.isFinite(initialDraft.weight) ? initialDraft.weight : 1);
-    setVisibleDescription(initialDraft.visibleDescription);
-    setDmNote(initialDraft.dmNote);
-  }
+  const [dmNote, setDmNote] = useState(initialDraft.dmNote);
 
   const filteredPresets = useMemo(() => {
     const q = presetSearch.trim().toLowerCase();
@@ -191,7 +221,6 @@ export function StoryItemEditorDialog({
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!initialDraft) return;
     const cleanName = name.trim();
     if (!cleanName) return;
 
@@ -209,22 +238,9 @@ export function StoryItemEditorDialog({
       dmNote:
         dmNote.trim() || "Catatan mekanik / rahasia khusus DM.",
     });
-    onOpenChange(false);
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto border-gold/45 bg-obsidian text-parchment sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle className="font-display text-lg text-gold-bright flex items-center gap-2">
-            <Gem className="size-4 text-gold" />
-            {initialDraft?.id ? "Edit Kartu Item Cerita" : "Pilih / Sisipkan Item ke Cerita"}
-          </DialogTitle>
-          <DialogDescription className="text-xs text-ink-secondary">
-            Pilih cepat dari preset SRD/cerita atau atur sendiri nama, gambar, kategori inventory, berat, dan deskripsinya.
-          </DialogDescription>
-        </DialogHeader>
-
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Quick Preset Picker (SRD + Story Relics) */}
           <div className="rounded-md border border-border bg-abyss/75 p-3 space-y-2">
@@ -369,7 +385,7 @@ export function StoryItemEditorDialog({
             <Button
               type="button"
               variant="outline"
-              onClick={() => onOpenChange(false)}
+              onClick={onCancel}
               className="border-border bg-surface text-parchment"
             >
               Batal
@@ -380,11 +396,9 @@ export function StoryItemEditorDialog({
               className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
             >
               <Gem className="size-3.5" />
-              {initialDraft?.id ? "Simpan Perubahan Item" : "Sisipkan ke Cerita"}
+              {initialDraft.id ? "Simpan Perubahan Item" : "Sisipkan ke Cerita"}
             </Button>
           </DialogFooter>
         </form>
-      </DialogContent>
-    </Dialog>
   );
 }

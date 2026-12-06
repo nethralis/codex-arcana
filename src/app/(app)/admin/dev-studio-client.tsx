@@ -6,6 +6,7 @@ import {
   BookOpen,
   Image as ImageIcon,
   Loader2,
+  Megaphone,
   Package,
   Pencil,
   Plus,
@@ -17,6 +18,7 @@ import {
   Upload,
   Users,
   Wrench,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { DevStudioWorkspaceData } from "@/lib/data/dev-studio-data";
@@ -31,6 +33,8 @@ import type {
   SpellSchool,
 } from "@/types/database";
 import {
+  devBroadcastSystemAnnouncementAction,
+  devClearSystemAnnouncementAction,
   devDeleteGlobalAssetAction,
   devDeleteGlobalItemAction,
   devDeleteGlobalMonsterAction,
@@ -45,6 +49,7 @@ import {
   devUpsertGlobalSpellAction,
   devUpsertRacePortraitAction,
 } from "./actions";
+import type { SystemAnnouncementTone } from "@/lib/realtime/system-broadcast";
 import { RPG_PORTRAIT_PRESETS } from "@/components/characters/appearance-types";
 import { resolveItemIconUrl } from "@/game/items/rare-loot-catalog";
 import { resolveMonsterSprite } from "@/components/monsters/monster-sprites";
@@ -188,6 +193,42 @@ export function DevStudioClient({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [tab, setTab] = useState<DevTab>("portraits");
+
+  // Global Update / Maintenance Broadcast modal state
+  const [announceOpen, setAnnounceOpen] = useState(false);
+  const [announceMessage, setAnnounceMessage] = useState(
+    "⚠️ Codex Arcana akan update dalam 1 menit — simpan aksimu!",
+  );
+  const [announceTone, setAnnounceTone] =
+    useState<SystemAnnouncementTone>("warning");
+
+  function handleSendAnnouncement(e: React.FormEvent) {
+    e.preventDefault();
+    startTransition(async () => {
+      const res = await devBroadcastSystemAnnouncementAction({
+        message: announceMessage,
+        tone: announceTone,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal mengirim pengumuman.");
+        return;
+      }
+      toast.success("Pengumuman live dikirim ke semua user online!");
+      setAnnounceOpen(false);
+    });
+  }
+
+  function handleClearAnnouncement() {
+    startTransition(async () => {
+      const res = await devClearSystemAnnouncementAction();
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal menutup pengumuman.");
+        return;
+      }
+      toast.success("Banner pengumuman ditutup di layar semua user online.");
+      setAnnounceOpen(false);
+    });
+  }
 
   const speciesOptions =
     initialData.species.length > 0 ? initialData.species : FALLBACK_SPECIES;
@@ -855,6 +896,18 @@ export function DevStudioClient({
             <p className="text-xs text-ink-secondary">
               Semua perubahan disimpan ke PostgreSQL &amp; Supabase Storage dan langsung aktif lintas campaign tanpa deploy ulang.
             </p>
+            <div className="pt-1">
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setAnnounceOpen(true)}
+                className="border-amber-400/55 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25 hover:text-amber-50 font-semibold"
+              >
+                <Megaphone className="size-3.5 text-amber-300" />
+                📢 Pengumuman Update / Maintenance
+              </Button>
+            </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
             <div className="rounded border border-border bg-abyss/80 px-2.5 py-1.5">
@@ -2149,6 +2202,141 @@ export function DevStudioClient({
               >
                 {isPending ? "Menyimpan…" : "Simpan Mantra"}
               </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================================================================= */}
+      {/* MODAL: BROADCAST PENGUMUMAN UPDATE / MAINTENANCE GLOBAL           */}
+      {/* ================================================================= */}
+      <Dialog open={announceOpen} onOpenChange={setAnnounceOpen}>
+        <DialogContent className="border-amber-400/45 bg-obsidian text-parchment sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg text-gold-bright flex items-center gap-2">
+              <Megaphone className="size-4 text-amber-300" />
+              Pengumuman Update / Maintenance Global
+            </DialogTitle>
+            <DialogDescription className="text-xs text-ink-secondary">
+              Kirim banner notifikasi real-time ke seluruh pemain &amp; DM yang sedang membuka Codex Arcana (tanpa memaksa reload).
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSendAnnouncement} className="space-y-3">
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                Template Cepat 1-Klik
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  {
+                    label: "⚠️ Update 1 Menit",
+                    tone: "warning" as SystemAnnouncementTone,
+                    msg: "⚠️ Codex Arcana akan update dalam 1 menit — simpan aksimu!",
+                  },
+                  {
+                    label: "🛠️ Maintenance Singkat",
+                    tone: "warning" as SystemAnnouncementTone,
+                    msg: "🛠️ Maintenance singkat sedang berlangsung — mohon tunggu 1–2 menit sebelum menyimpan perubahan.",
+                  },
+                  {
+                    label: "✨ Update Sudah Live",
+                    tone: "update" as SystemAnnouncementTone,
+                    msg: "✨ Versi baru Codex Arcana sudah aktif! Klik Muat Ulang untuk menikmati fitur terbaru.",
+                  },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setAnnounceMessage(preset.msg);
+                      setAnnounceTone(preset.tone);
+                    }}
+                    className="rounded-md border border-border bg-abyss px-2.5 py-1 text-[11px] text-parchment transition-colors hover:border-amber-400/60 hover:text-amber-200"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] text-ink-muted">Gaya Banner</label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { value: "warning", label: "⚠️ Peringatan" },
+                    { value: "update", label: "✨ Update (+Reload)" },
+                    { value: "info", label: "📢 Info Umum" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setAnnounceTone(opt.value)}
+                    className={cn(
+                      "rounded-md border px-2 py-1.5 text-[11px] font-semibold transition-colors",
+                      announceTone === opt.value
+                        ? "border-gold bg-gold text-abyss"
+                        : "border-border bg-abyss text-ink-secondary hover:text-parchment",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] text-ink-muted">
+                Pesan Banner ({announceMessage.length}/320)
+              </label>
+              <Textarea
+                required
+                maxLength={320}
+                rows={3}
+                value={announceMessage}
+                onChange={(e) => setAnnounceMessage(e.target.value)}
+                placeholder="⚠️ Codex Arcana akan update dalam 1 menit — simpan aksimu!"
+                className="bg-abyss border-border text-xs"
+              />
+            </div>
+
+            <DialogFooter className="flex-col gap-2 sm:flex-row sm:justify-between">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={isPending}
+                onClick={handleClearAnnouncement}
+                className="border-crimson-rpg/50 bg-abyss text-crimson-soft hover:bg-crimson-rpg/20"
+              >
+                <XCircle className="size-3.5" />
+                Tutup Banner Aktif
+              </Button>
+              <div className="flex items-center gap-2 justify-end">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAnnounceOpen(false)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={isPending || !announceMessage.trim()}
+                  className="bg-amber-400 text-abyss font-bold hover:bg-amber-300"
+                >
+                  {isPending ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Megaphone className="size-3.5" />
+                  )}
+                  Kirim ke Semua User
+                </Button>
+              </div>
             </DialogFooter>
           </form>
         </DialogContent>

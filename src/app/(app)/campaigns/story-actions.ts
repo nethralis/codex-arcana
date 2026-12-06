@@ -135,7 +135,11 @@ export async function saveCampaignStoryAction(input: {
     return { ok: false, error: error.message };
   }
 
-  if (input.syncWorldMap && input.storyData.worldMapUrl) {
+  if (
+    input.syncWorldMap &&
+    input.storyData.worldMapUrl &&
+    input.storyData.worldMapUrl.length <= 1000
+  ) {
     await supabase
       .from("campaigns")
       .update({ world_map_path: input.storyData.worldMapUrl })

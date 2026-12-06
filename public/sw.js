@@ -1,5 +1,5 @@
 // Lightweight network-first service worker enabling native PWA Install App (Standalone)
-const CACHE_NAME = "codex-arcana-v1.21.0.2";
+const CACHE_NAME = "codex-arcana-v1.22.0";
 const STATIC_ASSETS = [
   "/manifest.json",
   "/icons/icon-192.png",

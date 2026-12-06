@@ -152,7 +152,9 @@ export function StoryAssetGalleryDialog({
   onGrantItem,
   onGrantCompanion,
 }: StoryAssetGalleryDialogProps) {
-  const [activeTab, setActiveTab] = useState<StoryGalleryTab>(initialTab);
+  const [selectedTab, setSelectedTab] = useState<StoryGalleryTab | null>(null);
+  const activeTab: StoryGalleryTab = selectedTab ?? initialTab;
+  const setActiveTab = setSelectedTab;
   const [search, setSearch] = useState("");
   const [editingKey, setEditingKey] = useState<string | null>(null);
 
@@ -161,11 +163,11 @@ export function StoryAssetGalleryDialog({
     Record<string, { label: string; description: string; url: string }>
   >({});
 
-  // Sync initialTab when dialog opens with a different tab
-  const [lastSyncedTab, setLastSyncedTab] = useState<StoryGalleryTab>(initialTab);
-  if (open && initialTab !== lastSyncedTab) {
-    setLastSyncedTab(initialTab);
-    setActiveTab(initialTab);
+  function handleDialogOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      setSelectedTab(null);
+    }
+    onOpenChange(nextOpen);
   }
 
   const query = search.trim().toLowerCase();
@@ -385,7 +387,7 @@ export function StoryAssetGalleryDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleDialogOpenChange}>
       <DialogContent className="max-w-[96vw] sm:max-w-4xl max-h-[90dvh] flex flex-col border-gold/50 bg-obsidian text-parchment p-0 overflow-hidden">
         <DialogHeader className="border-b border-border bg-gradient-to-r from-[#241c10] via-obsidian to-[#141a24] px-4 py-3.5 shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-2 pr-7">

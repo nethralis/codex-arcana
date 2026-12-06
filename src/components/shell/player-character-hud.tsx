@@ -23,6 +23,7 @@ import type { CharacterRow } from "@/types/database";
 import { abilityModifier } from "@/game/rules/core";
 import { rollDiceServerAction } from "@/app/(app)/actions";
 import { linkCharacterToCampaignAction } from "@/app/(app)/campaigns/actions";
+import { consumeInventoryItemAction } from "@/app/(app)/combat/actions";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
@@ -77,6 +78,7 @@ export function PlayerCharacterHud({
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [rollingAbility, setRollingAbility] = useState<AbilityKey | null>(null);
+  const [usingConsumableId, setUsingConsumableId] = useState<string | null>(null);
   const [cooldownSec, setCooldownSec] = useState<number>(0);
   const [isLinking, startLinkTransition] = useTransition();
 
@@ -218,6 +220,39 @@ export function PlayerCharacterHud({
       await fetchLiveCharacter();
       scheduleGlobalRouterRefresh(() => router.refresh());
     });
+  }
+
+  async function handleUseHudConsumable(inventoryItemId: string) {
+    if (!character || usingConsumableId) return;
+    setUsingConsumableId(inventoryItemId);
+    try {
+      const res = await consumeInventoryItemAction({
+        characterId: character.id,
+        inventoryItemId,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal memakai item consumable.");
+        return;
+      }
+      const d = res.data;
+      if (d.healedAmount > 0) {
+        useDiceOverlayStore.getState().triggerRoll({
+          title: `🧪 ${d.itemName}`,
+          subtitle: character.name,
+          naturalD20: Math.min(20, d.healedAmount),
+          modifier: 0,
+          total: d.healedAmount,
+          breakdown: d.rollBreakdown ?? `+${d.healedAmount} HP`,
+          outcomeLabel: `PULIH +${d.healedAmount} HP!`,
+          outcomeTone: "success",
+        });
+      }
+      toast.success(d.summary, { id: "hud-consumable-ok" });
+      await fetchLiveCharacter(true);
+      scheduleGlobalRouterRefresh(() => router.refresh(), 600);
+    } finally {
+      setUsingConsumableId(null);
+    }
   }
 
   // Shared "Pick or Create Character" Dialog for players with no linked character
@@ -421,6 +456,44 @@ export function PlayerCharacterHud({
         ? "bg-amber-500"
         : "bg-crimson-rpg";
 
+  const consumables = (character.inventory ?? []).filter(
+    (item) => item.category === "consumable" && item.quantity > 0,
+  );
+
+  const quickConsumablesSection =
+    consumables.length > 0 ? (
+      <div className="space-y-1">
+        <p className="text-[9px] font-semibold uppercase tracking-widest text-amber-300/85">
+          🧪 Consumable Cepat (Potion)
+        </p>
+        <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {consumables.slice(0, 6).map((item) => {
+            const busy = usingConsumableId === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                disabled={usingConsumableId !== null}
+                onClick={() => void handleUseHudConsumable(item.id)}
+                title={`Pakai ${item.name} (sisa ${item.quantity}) — otomatis pulihkan HP & kurangi jumlah`}
+                className="inline-flex max-w-full items-center gap-1 rounded border border-orange-400/50 bg-orange-950/35 px-2 py-0.5 text-[10px] font-medium text-orange-100 transition-colors hover:border-orange-300 hover:bg-orange-900/50 disabled:opacity-50"
+              >
+                {busy ? (
+                  <Loader2 className="size-2.5 shrink-0 animate-spin text-orange-300" />
+                ) : (
+                  <span className="shrink-0">🧪</span>
+                )}
+                <span className="truncate max-w-[125px]">{item.name}</span>
+                <span className="shrink-0 font-mono text-[9px] text-orange-300">
+                  ×{item.quantity}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    ) : null;
+
   const abilitiesGrid = (
     <div className="space-y-1">
       <div className="grid grid-cols-3 gap-1">
@@ -556,6 +629,9 @@ export function PlayerCharacterHud({
               )}
             </div>
 
+            {/* Quick Consumables (Potion) */}
+            {quickConsumablesSection}
+
             {/* 6 Clickable Ability Modifiers */}
             <div>
               <p className="mb-1 text-[10px] uppercase tracking-wider text-ink-muted">
@@ -647,6 +723,9 @@ export function PlayerCharacterHud({
           <span className="truncate font-medium">{character.companion.name}</span>
         </div>
       )}
+
+      {/* Quick Consumables (Potion) */}
+      {quickConsumablesSection}
 
       {/* 6 Clickable Ability Modifiers */}
       <div className="space-y-1">

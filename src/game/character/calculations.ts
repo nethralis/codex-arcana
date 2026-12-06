@@ -271,6 +271,7 @@ export function buildEquippedArmorInputs(
 
     if (
       item.category === "armor" &&
+      !/\b(shield|perisai)\b/i.test(item.name ?? "") &&
       !armorSeen &&
       typeof item.armor_class_base === "number" &&
       item.armor_class_base > 0
@@ -282,7 +283,10 @@ export function buildEquippedArmorInputs(
         dexCap: item.dex_cap ?? null,
         magicBonus,
       });
-    } else if (item.category === "shield" && !shieldSeen) {
+    } else if (
+      (item.category === "shield" || /\b(shield|perisai)\b/i.test(item.name ?? "")) &&
+      !shieldSeen
+    ) {
       shieldSeen = true;
       result.push({
         category: "shield",

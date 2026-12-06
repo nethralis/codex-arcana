@@ -7,6 +7,12 @@ import {
 } from "@/lib/supabase/server";
 import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
 import type { ActiveCampaignHandout } from "@/lib/data/handouts-data";
+import {
+  mergeHandoutPinsAndTokens,
+  splitHandoutPinsAndTokens,
+  type HandoutPartyToken,
+  type HandoutTokenScale,
+} from "@/game/handouts/handout-tokens";
 import type { Json } from "@/types/database";
 
 const publicHandoutPinSchema = z.object({
@@ -92,12 +98,24 @@ export async function presentHandoutAction(
     };
   }
 
-  // Deactivate any previously active handout in this campaign first
-  await admin
+  // Multi-Handout support: keep existing active handouts open so DM can show >1 simultaneously!
+  // Only deactivate oldest overflow if campaign already has >= 8 active handouts.
+  const { data: existingActive } = await admin
     .from("campaign_handouts")
-    .update({ is_active: false, dismissed_at: new Date().toISOString() })
+    .select("id")
     .eq("campaign_id", d.campaignId)
-    .eq("is_active", true);
+    .eq("is_active", true)
+    .order("created_at", { ascending: false });
+
+  if (existingActive && existingActive.length >= 8) {
+    const staleIds = existingActive.slice(7).map((r) => r.id);
+    if (staleIds.length > 0) {
+      await admin
+        .from("campaign_handouts")
+        .update({ is_active: false, dismissed_at: new Date().toISOString() })
+        .in("id", staleIds);
+    }
+  }
 
   const targetIds =
     d.targetUserIds && d.targetUserIds.length > 0 ? d.targetUserIds : null;
@@ -154,10 +172,12 @@ export async function presentHandoutAction(
 }
 
 /**
- * DM-only action: dismisses / recalls the currently projected handout from all players' screens.
+ * DM-only action: dismisses a single active handout (when handoutId is provided)
+ * OR recalls ALL active handouts in the campaign (when handoutId is omitted).
  */
 export async function dismissHandoutAction(
   campaignId: string,
+  handoutId?: string | null,
 ): Promise<HandoutActionResult> {
   const idParsed = z.string().uuid().safeParse(campaignId);
   if (!idParsed.success) {
@@ -185,11 +205,22 @@ export async function dismissHandoutAction(
     };
   }
 
-  const { error } = await admin
+  let query = admin
     .from("campaign_handouts")
     .update({ is_active: false, dismissed_at: new Date().toISOString() })
     .eq("campaign_id", campaignId)
     .eq("is_active", true);
+
+  const validHandoutId =
+    handoutId && z.string().uuid().safeParse(handoutId).success
+      ? handoutId
+      : null;
+
+  if (validHandoutId) {
+    query = query.eq("id", validHandoutId);
+  }
+
+  const { error } = await query;
 
   if (error) {
     return { ok: false, error: error.message };
@@ -197,7 +228,101 @@ export async function dismissHandoutAction(
 
   await broadcastCampaignEventServer(campaignId, "handout", "dismissed", {
     dismissed: true,
+    ...(validHandoutId ? { handoutId: validHandoutId } : { all: true }),
   });
 
-  return { ok: true };
+  return { ok: true, handoutId: validHandoutId ?? undefined };
+}
+
+const partyTokenSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1).max(80),
+  x: z.number().min(0).max(100),
+  y: z.number().min(0).max(100),
+  portraitUrl: z.string().trim().max(4000).nullable().optional(),
+});
+
+/**
+ * DM-only action: updates party token positions & token size ("small" | "medium" | "large")
+ * over a Map / Scene Handout and broadcasts them live to all players (players are read-only).
+ */
+export async function updateHandoutPartyTokensAction(input: {
+  campaignId: string;
+  handoutId: string;
+  partyTokens: HandoutPartyToken[];
+  tokenScale: HandoutTokenScale;
+}): Promise<HandoutActionResult> {
+  const parsed = z
+    .object({
+      campaignId: z.string().uuid(),
+      handoutId: z.string().uuid(),
+      partyTokens: z.array(partyTokenSchema).max(16),
+      tokenScale: z.enum(["small", "medium", "large"]),
+    })
+    .safeParse(input);
+
+  if (!parsed.success) {
+    return { ok: false, error: "Data token handout tidak valid." };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", parsed.data.campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership || membership.role !== "dm") {
+    return {
+      ok: false,
+      error: "Hanya Dungeon Master yang dapat memindahkan token di Map Handout.",
+    };
+  }
+
+  const { data: existing } = await admin
+    .from("campaign_handouts")
+    .select("id, pins")
+    .eq("id", parsed.data.handoutId)
+    .eq("campaign_id", parsed.data.campaignId)
+    .maybeSingle();
+
+  if (!existing) {
+    return { ok: false, error: "Handout tidak ditemukan." };
+  }
+
+  const { pins } = splitHandoutPinsAndTokens(existing.pins);
+  const merged = mergeHandoutPinsAndTokens(
+    pins,
+    parsed.data.partyTokens,
+    parsed.data.tokenScale,
+  );
+
+  const { error } = await admin
+    .from("campaign_handouts")
+    .update({ pins: merged as unknown as NonNullable<Json> })
+    .eq("id", parsed.data.handoutId);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  await broadcastCampaignEventServer(
+    parsed.data.campaignId,
+    "handout",
+    "tokens_updated",
+    {
+      handoutId: parsed.data.handoutId,
+      partyTokens: parsed.data.partyTokens,
+      tokenScale: parsed.data.tokenScale,
+    },
+  );
+
+  return { ok: true, handoutId: parsed.data.handoutId };
 }

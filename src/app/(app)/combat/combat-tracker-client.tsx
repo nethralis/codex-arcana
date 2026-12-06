@@ -54,6 +54,7 @@ import {
   addPartyToEncounterAction,
   applyCombatantHpAction,
   castCombatSpellAction,
+  castShieldReactionAction,
   createEncounterAction,
   deleteEncounterAction,
   dmAdjustCharacterSpellSlotAction,
@@ -78,6 +79,7 @@ import {
   updateCombatantPositionAction,
   updateEncounterMapAction,
   updateEncounterStatusAction,
+  consumeInventoryItemAction,
   type ResolveAttackActionData,
 } from "./actions";
 import { applyHpDelta, DND_CONDITIONS } from "@/game/character/calculations";
@@ -224,6 +226,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     moverName: string;
     enemyId: string;
     enemyName: string;
+  } | null>(null);
+  const [playerOpportunityAttack, setPlayerOpportunityAttack] = useState<{
+    encounterId: string;
+    moverId: string;
+    moverName: string;
+    reactorCombatantId: string;
   } | null>(null);
 
   // Optimistic & Realtime Broadcast combatant + encounter patches (0ms updates, zero full-page reload!)
@@ -765,16 +773,17 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         source === "opportunity_attack_prompt" &&
         meta
       ) {
+        const encId =
+          typeof meta.encounterId === "string" ? meta.encounterId : null;
+        const moverId =
+          typeof meta.moverId === "string" ? meta.moverId : null;
+        const moverName =
+          typeof meta.moverName === "string" ? meta.moverName : "Musuh";
+        const triggers = Array.isArray(meta.triggers)
+          ? (meta.triggers as Array<{ enemyId?: string; enemyName?: string }>)
+          : [];
+
         if (data.isDm) {
-          const encId =
-            typeof meta.encounterId === "string" ? meta.encounterId : null;
-          const moverId =
-            typeof meta.moverId === "string" ? meta.moverId : null;
-          const moverName =
-            typeof meta.moverName === "string" ? meta.moverName : "Pemain";
-          const triggers = Array.isArray(meta.triggers)
-            ? (meta.triggers as Array<{ enemyId?: string; enemyName?: string }>)
-            : [];
           const first = triggers[0];
           if (encId && moverId && first?.enemyId && first?.enemyName) {
             setPendingOpportunityAttack({
@@ -785,7 +794,86 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
               enemyName: first.enemyName,
             });
           }
+        } else if (encId && moverId) {
+          const enc = data.encounters.find((e) => e.id === encId);
+          const matchingPc = triggers.find((t) => {
+            if (!t.enemyId) return false;
+            const c = enc?.combatants.find((x) => x.id === t.enemyId);
+            return Boolean(
+              c &&
+                c.kind === "pc" &&
+                c.character_id &&
+                data.ownedCharacterIds.includes(c.character_id),
+            );
+          });
+          if (matchingPc?.enemyId) {
+            setPlayerOpportunityAttack({
+              encounterId: encId,
+              moverId,
+              moverName,
+              reactorCombatantId: matchingPc.enemyId,
+            });
+          }
         }
+        return;
+      }
+
+      if (eventType === "combat" && source === "shield_reaction" && meta) {
+        const cid =
+          typeof meta.combatantId === "string" ? meta.combatantId : null;
+        if (cid) {
+          setLiveCombatantPatches((prev) => ({
+            ...prev,
+            [cid]: {
+              ...prev[cid],
+              ...(typeof meta.armorClass === "number"
+                ? { armor_class: meta.armorClass }
+                : {}),
+              reaction_used: true,
+              ...(Array.isArray(meta.conditions)
+                ? {
+                    conditions: meta.conditions.filter(
+                      (x): x is string => typeof x === "string",
+                    ),
+                  }
+                : {}),
+            },
+          }));
+          if (
+            typeof meta.characterId === "string" &&
+            meta.spellSlots &&
+            typeof meta.spellSlots === "object"
+          ) {
+            setLiveSpellSlots((prev) => ({
+              ...prev,
+              [meta.characterId as string]: meta.spellSlots as Record<
+                string,
+                { max: number; used: number }
+              >,
+            }));
+          }
+        }
+        return;
+      }
+
+      if (eventType === "combat" && source === "consumable_used" && meta) {
+        const cid =
+          typeof meta.combatantId === "string" ? meta.combatantId : null;
+        if (cid) {
+          setLiveCombatantPatches((prev) => ({
+            ...prev,
+            [cid]: {
+              ...prev[cid],
+              ...(typeof meta.hpCurrent === "number"
+                ? { hp_current: meta.hpCurrent }
+                : {}),
+              ...(meta.bonusActionUsed === true
+                ? { bonus_action_used: true }
+                : {}),
+            },
+          }));
+        }
+        scheduleGlobalRouterRefresh(() => router.refresh(), 1200);
         return;
       }
 
@@ -1057,6 +1145,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       }
 
       if (eventType === "combat" && source.startsWith("turn_") && meta) {
+        setPlayerOpportunityAttack(null);
         const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
         if (encId && typeof meta.roundNumber === "number" && typeof meta.activeTurnIndex === "number") {
           setLiveEncounterPatches((prev) => ({
@@ -2827,6 +2916,184 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     });
   }
 
+  function handleCastShieldReaction(comb: EncounterCombatantRow) {
+    if (!activeEncounter || !data.activeCampaignId) return;
+    if (!data.isDm && requireDmApproval) {
+      startTransition(async () => {
+        const res = await requestPlayerAttackApprovalAction({
+          campaignId: data.activeCampaignId!,
+          encounterId: activeEncounter.id,
+          attackerCombatantId: comb.id,
+          targetCombatantId: comb.id,
+          weaponName: "🟣 Reaction: Shield (+5 AC)",
+          inventoryItemId: null,
+          spellId: "__shield_reaction__",
+          isReaction: true,
+        });
+        if (!res.ok) {
+          const msg = res.error ?? "Gagal mengajukan Shield ke DM.";
+          if (useLandscapePortalStore.getState().isFullscreen) {
+            useLandscapePortalStore.getState().showInStageToast(msg, "error");
+          } else {
+            toast.error(msg);
+          }
+          return;
+        }
+        const okMsg = "🟣 Ajuan Reaction Shield (+5 AC) terkirim ke DM!";
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore.getState().showInStageToast(okMsg, "info");
+        } else {
+          toast.info(okMsg, { id: "shield-req-sent", duration: 4000 });
+        }
+      });
+      return;
+    }
+
+    startTransition(async () => {
+      const res = await castShieldReactionAction({
+        encounterId: activeEncounter.id,
+        combatantId: comb.id,
+      });
+      if (!res.ok || !res.data) {
+        const msg = res.error ?? "Gagal merapal Shield.";
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore.getState().showInStageToast(msg, "error");
+        } else {
+          toast.error(msg);
+        }
+        return;
+      }
+      const d = res.data;
+      setLiveCombatantPatches((prev) => ({
+        ...prev,
+        [comb.id]: {
+          ...prev[comb.id],
+          armor_class: d.newAc,
+          reaction_used: true,
+          conditions: d.conditions,
+        },
+      }));
+      if (useLandscapePortalStore.getState().isFullscreen) {
+        useLandscapePortalStore.getState().showInStageToast(d.summary, "success");
+      } else {
+        toast.success(d.summary, { id: "shield-reaction-ok" });
+      }
+      scheduleGlobalRouterRefresh(() => router.refresh(), 900);
+    });
+  }
+
+  function handleUseConsumable(
+    comb: EncounterCombatantRow,
+    inventoryItemId: string,
+  ) {
+    if (!activeEncounter || !comb.character_id) return;
+    startTransition(async () => {
+      const res = await consumeInventoryItemAction({
+        characterId: comb.character_id!,
+        inventoryItemId,
+        encounterId: activeEncounter.id,
+        combatantId: comb.id,
+      });
+      if (!res.ok || !res.data) {
+        const msg = res.error ?? "Gagal memakai item consumable.";
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore.getState().showInStageToast(msg, "error");
+        } else {
+          toast.error(msg);
+        }
+        return;
+      }
+      const d = res.data;
+      setLiveCombatantPatches((prev) => ({
+        ...prev,
+        [comb.id]: {
+          ...prev[comb.id],
+          hp_current: d.newHp,
+          bonus_action_used: true,
+        },
+      }));
+      if (d.healedAmount > 0) {
+        useDiceOverlayStore.getState().triggerRoll({
+          title: `🧪 ${d.itemName}`,
+          subtitle: comb.name,
+          naturalD20: Math.min(20, d.healedAmount),
+          modifier: 0,
+          total: d.healedAmount,
+          breakdown: d.rollBreakdown ?? `+${d.healedAmount} HP`,
+          outcomeLabel: `PULIH +${d.healedAmount} HP!`,
+          outcomeTone: "success",
+        });
+      }
+      if (useLandscapePortalStore.getState().isFullscreen) {
+        useLandscapePortalStore.getState().showInStageToast(d.summary, "success");
+      } else {
+        toast.success(d.summary, { id: "consumable-used-ok" });
+      }
+      scheduleGlobalRouterRefresh(() => router.refresh(), 900);
+    });
+  }
+
+  function handleExecuteOpportunityAttack(
+    reactor: EncounterCombatantRow,
+    targetId: string,
+  ) {
+    if (!activeEncounter || !data.activeCampaignId) return;
+    const target = activeEncounter.combatants.find((c) => c.id === targetId);
+    if (!target) {
+      setPlayerOpportunityAttack(null);
+      return;
+    }
+    const pc = reactor.character_id
+      ? partyCharMap.get(reactor.character_id)
+      : null;
+    const meleeWeapon =
+      pc?.weapons.find((w) => w.equipped && !w.ranged) ??
+      pc?.weapons.find((w) => !w.ranged) ??
+      null;
+    const weaponName =
+      meleeWeapon?.name ?? pc?.unarmedAttack.weaponName ?? "Serangan Melee";
+
+    setPlayerOpportunityAttack(null);
+
+    if (!data.isDm && requireDmApproval) {
+      startTransition(async () => {
+        const res = await requestPlayerAttackApprovalAction({
+          campaignId: data.activeCampaignId!,
+          encounterId: activeEncounter.id,
+          attackerCombatantId: reactor.id,
+          targetCombatantId: target.id,
+          weaponName: `🟣 Opportunity Attack (${weaponName})`,
+          inventoryItemId: meleeWeapon?.id ?? null,
+          isReaction: true,
+        });
+        if (!res.ok) {
+          const msg = res.error ?? "Gagal mengajukan Opportunity Attack.";
+          if (useLandscapePortalStore.getState().isFullscreen) {
+            useLandscapePortalStore.getState().showInStageToast(msg, "error");
+          } else {
+            toast.error(msg);
+          }
+          return;
+        }
+        const okMsg = `🟣 Ajuan Opportunity Attack (${weaponName} → ${target.name}) terkirim ke DM!`;
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore.getState().showInStageToast(okMsg, "info");
+        } else {
+          toast.info(okMsg, { id: "oa-req-sent", duration: 4000 });
+        }
+      });
+      return;
+    }
+
+    runAuthoritativeAttack({
+      encounterId: activeEncounter.id,
+      attackerId: reactor.id,
+      targetId: target.id,
+      mode: "normal",
+      inventoryItemId: meleeWeapon?.id ?? null,
+    });
+  }
+
   function executeCombatSpell(opts: {
     caster: EncounterCombatantRow;
     spellId: string;
@@ -2834,6 +3101,46 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     rollMode?: "normal" | "advantage" | "disadvantage";
   }) {
     if (!activeEncounter || !data.activeCampaignId) return;
+
+    // Consistent DM Approval Gate for player combat spells when "Wajib Izin Serang DM" is ON
+    if (!data.isDm && requireDmApproval) {
+      const pc = opts.caster.character_id
+        ? partyCharMap.get(opts.caster.character_id)
+        : null;
+      const chosenSpell = pc?.spells.find((s) => s.spellId === opts.spellId);
+      const effectiveTarget =
+        activeEncounter.combatants.find((c) => c.id === opts.targetId) ??
+        opts.caster;
+      startTransition(async () => {
+        const res = await requestPlayerAttackApprovalAction({
+          campaignId: data.activeCampaignId!,
+          encounterId: activeEncounter.id,
+          attackerCombatantId: opts.caster.id,
+          targetCombatantId: effectiveTarget.id,
+          weaponName: chosenSpell ? `✨ ${chosenSpell.name}` : "✨ Mantra",
+          inventoryItemId: null,
+          spellId: opts.spellId,
+        });
+        if (!res.ok) {
+          const msg = res.error ?? "Gagal mengajukan mantra ke DM.";
+          if (useLandscapePortalStore.getState().isFullscreen) {
+            useLandscapePortalStore.getState().showInStageToast(msg, "error");
+          } else {
+            toast.error(msg);
+          }
+          return;
+        }
+        setSpellCaster(null);
+        const okMsg = `✨ Ajuan mantra (${chosenSpell?.name ?? "Mantra"} → ${effectiveTarget.name}) terkirim ke DM!`;
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore.getState().showInStageToast(okMsg, "info");
+        } else {
+          toast.info(okMsg, { id: "spell-req-sent", duration: 4000 });
+        }
+      });
+      return;
+    }
+
     recordTurnUndoPoint(`Mantra (${opts.caster.name})`);
     startTransition(async () => {
       const res = await castCombatSpellAction({
@@ -4021,6 +4328,23 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 onRollDeathSave={handleRollDeathSave}
                 pendingConcentrationChecks={pendingConcentrationChecks}
                 onRollConcentrationCheck={handleRollConcentrationCheck}
+                onCastShieldReaction={handleCastShieldReaction}
+                onUseConsumable={handleUseConsumable}
+                pendingOpportunityAttack={
+                  playerOpportunityAttack &&
+                  playerOpportunityAttack.encounterId === activeEncounter.id
+                    ? {
+                        moverId: playerOpportunityAttack.moverId,
+                        moverName: playerOpportunityAttack.moverName,
+                        reactorCombatantId:
+                          playerOpportunityAttack.reactorCombatantId,
+                      }
+                    : null
+                }
+                onExecuteOpportunityAttack={handleExecuteOpportunityAttack}
+                onDismissOpportunityAttack={() =>
+                  setPlayerOpportunityAttack(null)
+                }
                 onEndTurn={() => handleStepTurn("next")}
                 onSoftRefresh={() => router.refresh()}
                 canUndoTurn={turnHistory.past.length > 0}
@@ -5315,8 +5639,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       >
         <DialogContent
           className={cn(
-            "border-gold/40 bg-obsidian text-parchment sm:max-w-md",
-            isLandscapeFullscreen && "p-3.5 max-w-md gap-2.5 text-xs",
+            "w-[95vw] max-w-md max-h-[88dvh] overflow-y-auto overflow-x-hidden border-gold/40 bg-obsidian text-parchment",
+            isLandscapeFullscreen ? "p-3.5 gap-2.5 text-xs" : "p-4 sm:p-5",
           )}
         >
           {attackAttacker && activeEncounter && (
@@ -5349,13 +5673,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
               <form
                 onSubmit={handleResolveAttack}
-                className={
-                  isLandscapeFullscreen
-                    ? "grid grid-cols-2 gap-2.5 items-start"
-                    : "space-y-3.5"
-                }
+                className="min-w-0 space-y-3"
               >
-                <div className={isLandscapeFullscreen ? "min-w-0 space-y-2" : "min-w-0 space-y-3.5"}>
+                <div className="min-w-0 space-y-3">
                 <div className="space-y-1">
                   <Label className="text-xs">Pilih Target *</Label>
                   {(() => {
@@ -5454,7 +5774,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 </div>
                 </div>
 
-                <div className={isLandscapeFullscreen ? "min-w-0 space-y-2" : "min-w-0 space-y-3.5"}>
+                <div className="min-w-0 space-y-3">
                 {data.isDm ? (
                   <>
                     <div className="grid grid-cols-2 gap-3">
@@ -5644,12 +5964,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   })()
                 )}
 
-                <DialogFooter className="gap-2">
+                <DialogFooter className="flex-wrap justify-end gap-2 pt-1">
                   <Button
                     type="button"
                     variant="outline"
                     onClick={() => setAttackAttacker(null)}
-                    className="border-border bg-surface"
+                    className="min-w-0 border-border bg-surface"
                   >
                     Batal
                   </Button>
@@ -6130,7 +6450,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           if (!open) setSpellCaster(null);
         }}
       >
-        <DialogContent className="border-sky-400/50 bg-obsidian text-parchment sm:max-w-lg">
+        <DialogContent
+          className={cn(
+            "w-[95vw] max-w-md max-h-[88dvh] overflow-y-auto overflow-x-hidden border-sky-400/50 bg-obsidian text-parchment",
+            isLandscapeFullscreen ? "p-3.5 gap-2.5 text-xs" : "p-4 sm:p-5",
+          )}
+        >
           {spellCaster &&
             activeEncounter &&
             (() => {
@@ -6230,13 +6555,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
                   <form
                     onSubmit={handleCastCombatSpell}
-                    className={
-                      isLandscapeFullscreen
-                        ? "grid grid-cols-2 gap-2.5 items-start text-xs"
-                        : "space-y-3 text-xs"
-                    }
+                    className="min-w-0 space-y-3 text-xs"
                   >
-                    <div className={isLandscapeFullscreen ? "min-w-0 space-y-2" : "min-w-0 space-y-3"}>
+                    <div className="min-w-0 space-y-3">
                       <div className="space-y-1">
                         <Label className="text-xs text-parchment">Pilih Mantra</Label>
                         <FantasySelect
@@ -6309,7 +6630,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       )}
                     </div>
 
-                    <div className={isLandscapeFullscreen ? "min-w-0 space-y-2" : "min-w-0 space-y-3"}>
+                    <div className="min-w-0 space-y-3">
                       {profile && profile.category !== "utility" && (
                         <div className="space-y-1">
                           <Label className="text-xs text-parchment">
@@ -6358,19 +6679,19 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                         </div>
                       )}
 
-                      <DialogFooter className="gap-2 pt-1">
+                      <DialogFooter className="flex-wrap justify-end gap-2 pt-1">
                         <Button
                           type="button"
                           variant="outline"
                           onClick={() => setSpellCaster(null)}
-                          className="border-border bg-surface"
+                          className="min-w-0 border-border bg-surface"
                         >
                           Batal
                         </Button>
                         <Button
                           type="submit"
                           disabled={isPending || !chosenSpell || blockedSpellTarget}
-                          className="bg-sky-500 text-abyss font-bold hover:bg-sky-400 disabled:opacity-50"
+                          className="min-w-0 bg-sky-500 text-abyss font-bold hover:bg-sky-400 disabled:opacity-50"
                         >
                           {isPending && <Loader2 className="size-3.5 animate-spin" />}
                           <Sparkles className="size-3.5" />

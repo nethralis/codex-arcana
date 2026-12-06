@@ -689,3 +689,81 @@ export function evaluateTargetOptionRange(params: {
     suffixLabel: ` · ${distanceSq} sq (Di luar jangkauan ${spec.maxSq} sq)`,
   };
 }
+
+export interface KingStepCell {
+  col: number;
+  row: number;
+  centerX: number;
+  centerY: number;
+  triggersOpportunityAttack: boolean;
+}
+
+/**
+ * Checks whether moving from `originCell` to `targetCell` leaves any living enemy's
+ * 1 sq (5-10ft) melee reach without Disengage — triggering Opportunity Attack!
+ */
+export function willMoveTriggerOpportunityAttack(params: {
+  originCell: { col: number; row: number };
+  targetCell: { col: number; row: number };
+  enemyCells: Array<{ col: number; row: number }>;
+  isDisengaged: boolean;
+}): boolean {
+  if (params.isDisengaged) return false;
+  for (const enemy of params.enemyCells) {
+    const startDist = chebyshevGridDistance(params.originCell, enemy);
+    const endDist = chebyshevGridDistance(params.targetCell, enemy);
+    if (startDist <= 1 && endDist > 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Chess King 1-step Tap-to-Move reachable squares (`ring 1`, strictly 8 surrounding cells).
+ * - Blocks stepping onto cells occupied by living enemies.
+ * - Flags any cell that leaves an adjacent enemy's reach without Disengage with `triggersOpportunityAttack: true` (⚠️).
+ */
+export function computeKingStepCells(params: {
+  originCell: { col: number; row: number };
+  enemyCells: Array<{ col: number; row: number }>;
+  isDisengaged: boolean;
+  cols?: number;
+  rows?: number;
+}): KingStepCell[] {
+  const cols = params.cols ?? BATTLE_MAP_GRID_COLS;
+  const rows = params.rows ?? BATTLE_MAP_GRID_ROWS;
+  const blockedEnemyKeys = new Set(
+    params.enemyCells.map((e) => `${e.col}:${e.row}`),
+  );
+
+  const cells: KingStepCell[] = [];
+  for (let dRow = -1; dRow <= 1; dRow += 1) {
+    for (let dCol = -1; dCol <= 1; dCol += 1) {
+      if (dRow === 0 && dCol === 0) continue;
+      const col = params.originCell.col + dCol;
+      const row = params.originCell.row + dRow;
+      if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
+      if (blockedEnemyKeys.has(`${col}:${row}`)) continue;
+
+      const centerX = ((col + 0.5) / cols) * 100;
+      const centerY = ((row + 0.5) / rows) * 100;
+      const triggersOpportunityAttack = willMoveTriggerOpportunityAttack({
+        originCell: params.originCell,
+        targetCell: { col, row },
+        enemyCells: params.enemyCells,
+        isDisengaged: params.isDisengaged,
+      });
+
+      cells.push({
+        col,
+        row,
+        centerX: Math.round(centerX * 100) / 100,
+        centerY: Math.round(centerY * 100) / 100,
+        triggersOpportunityAttack,
+      });
+    }
+  }
+
+  return cells;
+}

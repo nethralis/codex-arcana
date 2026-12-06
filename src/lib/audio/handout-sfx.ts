@@ -118,3 +118,111 @@ export function playHandoutChime(): boolean {
     return false;
   }
 }
+
+/**
+ * Crisp tabletop polyhedral dice rattle & tumble sound synthesized via Web Audio API.
+ * Plays whenever a player/DM rolls dice (Skill Check, Initiative, Attack, Spell, Death Save).
+ */
+export function playDiceRollSound(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return false;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => undefined);
+    }
+
+    const now = ctx.currentTime;
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.45, now);
+    master.connect(ctx.destination);
+
+    // 5 rapid crisp polyhedral clatter taps slowing down as the die settles
+    const tapTimes = [0.0, 0.07, 0.15, 0.25, 0.37];
+    const tapFreqs = [1350, 1680, 1180, 1520, 960];
+
+    for (let i = 0; i < tapTimes.length; i += 1) {
+      const t = now + tapTimes[i]!;
+      const decay = i === tapTimes.length - 1 ? 0.065 : 0.04;
+      const vol = 0.34 - i * 0.035;
+
+      // Short filtered noise burst for woody/resin die clack
+      const bufSize = Math.max(1, Math.floor(ctx.sampleRate * decay));
+      const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let s = 0; s < bufSize; s += 1) {
+        data[s] = (Math.random() * 2 - 1) * Math.exp((-s / bufSize) * 6);
+      }
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = buf;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(tapFreqs[i]!, t);
+      bp.Q.setValueAtTime(2.6, t);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(Math.max(0.08, vol), t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + decay);
+
+      noise.connect(bp);
+      bp.connect(g);
+      g.connect(master);
+      noise.start(t);
+
+      // Subtle resonant wooden-table knock harmonic
+      const osc = ctx.createOscillator();
+      const og = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(tapFreqs[i]! * 0.28, t);
+      osc.frequency.exponentialRampToValueAtTime(140, t + decay);
+      og.gain.setValueAtTime(Math.max(0.05, vol * 0.45), t);
+      og.gain.exponentialRampToValueAtTime(0.001, t + decay);
+      osc.connect(og);
+      og.connect(master);
+      osc.start(t);
+      osc.stop(t + decay + 0.01);
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Crisp two-note tabletop notification ping + soft die tap when DM requests a Skill Check / Initiative roll.
+ */
+export function playRollRequestSound(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return false;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => undefined);
+    }
+
+    const now = ctx.currentTime;
+    const notes = [
+      { freq: 587.33, start: 0, dur: 0.22, peak: 0.16 }, // D5
+      { freq: 880.0, start: 0.11, dur: 0.32, peak: 0.18 }, // A5
+    ];
+    for (const n of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(n.freq, now + n.start);
+      gain.gain.setValueAtTime(0.0001, now + n.start);
+      gain.gain.linearRampToValueAtTime(n.peak, now + n.start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + n.start);
+      osc.stop(now + n.start + n.dur + 0.02);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}

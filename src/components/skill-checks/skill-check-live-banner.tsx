@@ -19,6 +19,7 @@ import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { useSkillCheckPermissionStore } from "@/stores/skill-check-permission-store";
+import { playRollRequestSound } from "@/lib/audio/handout-sfx";
 import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -117,7 +118,12 @@ export function SkillCheckLiveBanner({
     [effectiveRequests, currentUserId],
   );
 
+  const prevPendingCountRef = useRef<number>(pendingForMe.length);
   useEffect(() => {
+    if (pendingForMe.length > prevPendingCountRef.current) {
+      playRollRequestSound();
+    }
+    prevPendingCountRef.current = pendingForMe.length;
     useSkillCheckPermissionStore
       .getState()
       .setPendingForCampaign(campaignId, pendingForMe.length);

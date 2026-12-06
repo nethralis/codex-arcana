@@ -8,6 +8,14 @@ import type {
 } from "@/lib/data/player-hud-data";
 import type { VillageShopCatalog } from "@/game/adventures/shops";
 
+export interface CampaignLivePartyMember {
+  userId: string;
+  displayName: string;
+  characterId: string | null;
+  characterName: string | null;
+  portraitUrl: string | null;
+}
+
 export interface CampaignLiveApiResponse {
   ok: boolean;
   campaignId: string;
@@ -24,6 +32,8 @@ export interface CampaignLiveApiResponse {
   playerCombatState?: PlayerCombatLiveState | null;
   skillCheckRequests: SkillCheckRequestView[];
   activeHandout: ActiveCampaignHandout | null;
+  activeHandouts?: ActiveCampaignHandout[];
+  partyMembers?: CampaignLivePartyMember[];
   activePlayerCharacter: PlayerCharacterHudSnapshot | null;
 }
 

@@ -100,10 +100,90 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
   },
   speed: {
     key: "speed",
-    title: { id: "Kecepatan (Speed)", en: "Speed" },
+    title: { id: "Kecepatan / Movement", en: "Speed / Movement" },
     summary: {
       id: "Jarak maksimal karaktermu berjalan dalam 1 giliran tempur. 1 sq (1 kotak) = 10 ft (mis. 30 ft = 3 sq, 35 ft = 4 sq).",
       en: "Maximum distance you can move on your turn in combat. 1 sq (1 square) = 10 ft (e.g. 30 ft = 3 sq, 35 ft = 4 sq).",
+    },
+  },
+  movement: {
+    key: "movement",
+    title: { id: "Movement (Gerak Giliran)", en: "Movement" },
+    summary: {
+      id: "Jarak langkah yang bisa ditempuh karaktermu dalam 1 giliran. Di Battle Map, ketuk petak biru di sekeliling tokenmu (1 langkah = 1 sq, lurus atau diagonal).",
+      en: "Distance your character can walk on their turn. On the Battle Map, tap a highlighted blue square around your token (1 step = 1 sq, straight or diagonal).",
+    },
+    rule: {
+      id: "Tidak menghabiskan Action. Gunakan Dash jika butuh jarak gerak 2× lipat pada giliran ini.",
+      en: "Does not cost your Action. Use Dash to double your movement distance for this turn.",
+    },
+  },
+  opportunity_attack: {
+    key: "opportunity_attack",
+    title: { id: "Opportunity Attack (Serangan Kesempatan)", en: "Opportunity Attack" },
+    summary: {
+      id: "Serangan melee gratis memakai Reaction saat musuh/pemain yang menempel (jarak 1 sq) bergerak menjauh keluar dari jangkauan tanpa memakai Disengage.",
+      en: "A free melee attack using your Reaction when an adjacent creature (1 sq away) moves out of your reach without using Disengage.",
+    },
+    rule: {
+      id: "Pakai 🌀 Disengage dulu jika ingin mundur aman dari musuh di jarak 1 sq.",
+      en: "Use Disengage first to retreat safely from an adjacent enemy.",
+    },
+  },
+  shield: {
+    key: "shield",
+    title: { id: "Shield (Perisai Fisik & Mantra Shield)", en: "Shield (Armor & Reaction Spell)" },
+    summary: {
+      id: "Perisai fisik yang dipasang di tas otomatis menambah +2 AC. Sedangkan mantra Shield dirapal sebagai 🟣 Reaction untuk menambah +5 AC hingga awal giliranmu berikutnya!",
+      en: "An equipped physical Shield grants +2 AC. The Shield spell is cast as a Reaction to grant +5 AC until the start of your next turn!",
+    },
+  },
+  d4: {
+    key: "d4",
+    title: { id: "Dadu d4 (4 Sisi)", en: "d4 (4-Sided Die)" },
+    summary: {
+      id: "Dadu piramida bernilai 1–4. Sering dipakai untuk senjata ringan (Dagger), Healing Word, Potion of Healing (2d4+2), dan mantra Bless.",
+      en: "4-sided pyramid die (1–4). Used for light weapons (Dagger), Healing Word, Potion of Healing (2d4+2), and Bless.",
+    },
+  },
+  d6: {
+    key: "d6",
+    title: { id: "Dadu d6 (6 Sisi)", en: "d6 (6-Sided Die)" },
+    summary: {
+      id: "Dadu kubus klasik bernilai 1–6. Dipakai untuk Shortsword, Shortbow, Sneak Attack Rogue, Fireball (8d6), dan Hit Die Wizard/Sorcerer.",
+      en: "Classic 6-sided die (1–6). Used for Shortsword, Shortbow, Rogue Sneak Attack, Fireball (8d6), and Wizard/Sorcerer Hit Die.",
+    },
+  },
+  d8: {
+    key: "d8",
+    title: { id: "Dadu d8 (8 Sisi)", en: "d8 (8-Sided Die)" },
+    summary: {
+      id: "Dadu oktahedron bernilai 1–8. Dipakai untuk Longsword, Rapier, Longbow, Cure Wounds, Divine Smite (2d8), dan Hit Die Rogue/Cleric/Bard/Monk.",
+      en: "8-sided die (1–8). Used for Longsword, Rapier, Longbow, Cure Wounds, Divine Smite (2d8), and Rogue/Cleric/Bard/Monk Hit Die.",
+    },
+  },
+  d10: {
+    key: "d10",
+    title: { id: "Dadu d10 (10 Sisi)", en: "d10 (10-Sided Die)" },
+    summary: {
+      id: "Dadu 10 sisi bernilai 1–10. Dipakai untuk Heavy Crossbow, Fire Bolt, Eldritch Blast, Second Wind (1d10+Lv), dan Hit Die Fighter/Paladin/Ranger.",
+      en: "10-sided die (1–10). Used for Heavy Crossbow, Fire Bolt, Eldritch Blast, Second Wind (1d10+Lv), and Fighter/Paladin/Ranger Hit Die.",
+    },
+  },
+  d12: {
+    key: "d12",
+    title: { id: "Dadu d12 (12 Sisi)", en: "d12 (12-Sided Die)" },
+    summary: {
+      id: "Dadu 12 sisi bernilai 1–12. Dipakai untuk senjata berat Greataxe, mantra Toll the Dead, dan Hit Die terbesar milik Barbarian.",
+      en: "12-sided die (1–12). Used for Greataxe, Toll the Dead, and the Barbarian's largest Hit Die.",
+    },
+  },
+  d20: {
+    key: "d20",
+    title: { id: "Dadu d20 (20 Sisi — Dadu Utama D&D)", en: "d20 (20-Sided Core Die)" },
+    summary: {
+      id: "Dadu inti D&D bernilai 1–20 untuk menentukan keberhasilan Attack Roll, Skill Check, Saving Throw, dan Initiative. Nat 20 = Critical Hit, Nat 1 = Critical Fail!",
+      en: "The core D&D die (1–20) rolled for Attack Rolls, Skill Checks, Saving Throws, and Initiative. Nat 20 = Critical Hit, Nat 1 = Critical Fail!",
     },
   },
   sq: {

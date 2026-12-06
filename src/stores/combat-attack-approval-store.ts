@@ -15,6 +15,7 @@ export interface PendingAttackApproval {
   targetName: string;
   weaponName: string;
   inventoryItemId: string | null;
+  spellId?: string | null;
   damageDice?: string | null;
   damageType?: string | null;
   rangeSummary?: string | null;

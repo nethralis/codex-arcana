@@ -23,8 +23,9 @@ export interface SkillCheckActionResult<T = undefined> {
 
 const createSkillCheckSchema = z.object({
   campaignId: z.uuid(),
-  targetMode: z.enum(["single", "all"]),
+  targetMode: z.enum(["single", "all", "selected"]),
   targetUserId: z.uuid().optional(),
+  targetUserIds: z.array(z.uuid()).max(20).optional(),
   characterId: z.uuid().nullable().optional(),
   checkType: z.enum(["skill", "saving_throw", "ability"]),
   skillKey: z
@@ -89,18 +90,27 @@ export async function createSkillCheckRequestAction(
 
   const targets: { userId: string; characterId: string | null }[] = [];
 
-  if (d.targetMode === "all") {
+  if (d.targetMode === "all" || d.targetMode === "selected") {
     const { data: members } = await supabase
       .from("campaign_members")
       .select("user_id, role, character_id")
       .eq("campaign_id", d.campaignId);
 
-    const players = (members ?? []).filter((m) => m.role !== "dm");
+    const selectedSet =
+      d.targetMode === "selected" && d.targetUserIds && d.targetUserIds.length > 0
+        ? new Set(d.targetUserIds)
+        : null;
+
+    const players = (members ?? []).filter(
+      (m) => m.role !== "dm" && (!selectedSet || selectedSet.has(m.user_id)),
+    );
     if (players.length === 0) {
       return {
         ok: false,
         error:
-          "Belum ada pemain di campaign ini. Pilih target spesifik atau undang pemain terlebih dahulu.",
+          d.targetMode === "selected"
+            ? "Pilih minimal 1 pemain tujuan terlebih dahulu."
+            : "Belum ada pemain di campaign ini. Pilih target spesifik atau undang pemain terlebih dahulu.",
       };
     }
 

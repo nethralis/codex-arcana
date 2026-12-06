@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getCampaignSkillCheckRequests } from "@/lib/data/skill-checks-data";
-import { getActiveCampaignHandout } from "@/lib/data/handouts-data";
+import { getActiveCampaignHandouts } from "@/lib/data/handouts-data";
 import {
   getCampaignLiveExtras,
   getPlayerCharacterHudSnapshot,
@@ -46,10 +46,10 @@ export async function GET(req: NextRequest) {
 
   const isDm = membership.role === "dm";
 
-  const [skillCheckRequests, activeHandout, campRes, activePlayerCharacter] =
+  const [skillCheckRequests, activeHandouts, campRes, activePlayerCharacter, membersRes, charsRes] =
     await Promise.all([
       getCampaignSkillCheckRequests(campaignId, isDm),
-      getActiveCampaignHandout(campaignId),
+      getActiveCampaignHandouts(campaignId),
       supabase
         .from("campaigns")
         .select("id, shop_open")
@@ -58,7 +58,37 @@ export async function GET(req: NextRequest) {
       isDm
         ? Promise.resolve(null)
         : getPlayerCharacterHudSnapshot(supabase, user.id, campaignId),
+      isDm
+        ? supabase
+            .from("campaign_members")
+            .select("user_id, role, profiles(display_name)")
+            .eq("campaign_id", campaignId)
+        : Promise.resolve({ data: null }),
+      isDm
+        ? supabase
+            .from("characters")
+            .select("id, owner_id, name, portrait_path, class_slug, species_slug")
+            .eq("campaign_id", campaignId)
+        : Promise.resolve({ data: null }),
     ]);
+
+  const activeHandout = activeHandouts[0] ?? null;
+
+  const partyMembers = isDm
+    ? (membersRes.data ?? [])
+        .filter((m) => m.role !== "dm")
+        .map((m) => {
+          const prof = m.profiles as unknown as { display_name?: string | null } | null;
+          const charRow = (charsRes.data ?? []).find((c) => c.owner_id === m.user_id) ?? null;
+          return {
+            userId: m.user_id,
+            displayName: prof?.display_name ?? "Pemain",
+            characterId: charRow?.id ?? null,
+            characterName: charRow?.name ?? null,
+            portraitUrl: charRow?.portrait_path ?? null,
+          };
+        })
+    : [];
 
   const extras = await getCampaignLiveExtras(
     supabase,
@@ -83,6 +113,8 @@ export async function GET(req: NextRequest) {
       playerCombatState: extras.playerCombatState ?? null,
       skillCheckRequests,
       activeHandout,
+      activeHandouts,
+      partyMembers,
       activePlayerCharacter,
     },
     {

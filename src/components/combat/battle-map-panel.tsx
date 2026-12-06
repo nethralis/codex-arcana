@@ -54,6 +54,7 @@ import {
   BATTLE_MAP_GRID_ROWS,
   chebyshevGridDistance,
   classifyTargetDistance,
+  computeKingStepCells,
   computeReachableCells,
   feetToSquares,
   getSpellRangeSquares,
@@ -151,6 +152,21 @@ interface BattleMapPanelProps {
     }
   >;
   onRollConcentrationCheck?: (combatantId: string, dc: number) => void;
+  /** Reaction: Cast Shield (+5 AC) until next turn */
+  onCastShieldReaction?: (comb: EncounterCombatantRow) => void;
+  /** Quick-use Consumable (e.g. Potion of Healing — Bonus Action in combat) */
+  onUseConsumable?: (comb: EncounterCombatantRow, inventoryItemId: string) => void;
+  /** Live Opportunity Attack prompt when a monster leaves an owned PC's 1 sq reach */
+  pendingOpportunityAttack?: {
+    moverId: string;
+    moverName: string;
+    reactorCombatantId: string;
+  } | null;
+  onExecuteOpportunityAttack?: (
+    reactor: EncounterCombatantRow,
+    targetId: string,
+  ) => void;
+  onDismissOpportunityAttack?: () => void;
   /** Optional active weapon/spell range overlay from parent Attack/Spell dialog (0% server load) */
   activeRangeOverlay?: {
     originCombatantId: string;
@@ -335,6 +351,11 @@ export function BattleMapPanel({
   onRedoTurn,
   pendingConcentrationChecks,
   onRollConcentrationCheck,
+  onCastShieldReaction,
+  onUseConsumable,
+  pendingOpportunityAttack = null,
+  onExecuteOpportunityAttack,
+  onDismissOpportunityAttack,
   activeRangeOverlay = null,
 }: BattleMapPanelProps) {
   // Grid 16×9 is always enabled automatically on Battle Map
@@ -346,6 +367,9 @@ export function BattleMapPanel({
   const [softRefreshing, setSoftRefreshing] = useState(false);
   const [helpFreeMode, setHelpFreeMode] = useState(false);
   const [classTrayOpen, setClassTrayOpen] = useState(false);
+  const [weaponDropupOpen, setWeaponDropupOpen] = useState(false);
+  const [potionDropupOpen, setPotionDropupOpen] = useState(false);
+  const [selectedWeaponId, setSelectedWeaponId] = useState<string | null>(null);
   const [basicActionConfirm, setBasicActionConfirm] = useState<{
     comb: EncounterCombatantRow;
     actionType: CombatBasicActionType;
@@ -646,6 +670,8 @@ export function BattleMapPanel({
     if (targetingMode !== null) {
       setTargetingMode(null);
     }
+    if (weaponDropupOpen) setWeaponDropupOpen(false);
+    if (potionDropupOpen) setPotionDropupOpen(false);
   }
 
   function handleSoftRefreshClick() {
@@ -772,6 +798,209 @@ export function BattleMapPanel({
       cells,
     };
   }, [encounter.status, movementHighlightCombatant, visibleCombatants]);
+
+  // King-style Tap-to-Move (Ring 1 — max 8 adjacent cells, 1 sq straight/diagonal, blocks enemy cells, flags OA)
+  const kingStepData = useMemo(() => {
+    if (
+      isDm ||
+      encounter.status !== "active" ||
+      !myActiveTurnCombatant ||
+      myActiveTurnCombatant.hp_current <= 0 ||
+      targetingMode !== null
+    ) {
+      return null;
+    }
+    const isDashing = (myActiveTurnCombatant.conditions ?? []).includes("Dashing");
+    const isDisengaged = (myActiveTurnCombatant.conditions ?? []).some(
+      (c) => c === "Disengaged" || c === "Disengaging",
+    );
+    const maxSq = feetToSquares(
+      isDashing
+        ? myActiveTurnCombatant.movement_max * 2
+        : myActiveTurnCombatant.movement_max,
+    );
+    const remainingSq = Math.max(
+      0,
+      maxSq - feetToSquares(myActiveTurnCombatant.movement_used),
+    );
+    if (remainingSq <= 0) return null;
+
+    const originPos = computeDefaultTokenPos(
+      myActiveTurnCombatant,
+      visibleCombatants,
+    );
+    const originCell = percentToGridCell(originPos.x, originPos.y);
+    const enemyCells = visibleCombatants
+      .filter((c) => c.kind === "monster" && c.hp_current > 0)
+      .map((c) => {
+        const p = computeDefaultTokenPos(c, visibleCombatants);
+        return percentToGridCell(p.x, p.y);
+      });
+
+    const cells = computeKingStepCells({
+      originCell,
+      enemyCells,
+      isDisengaged,
+      cols: BATTLE_MAP_GRID_COLS,
+      rows: BATTLE_MAP_GRID_ROWS,
+    });
+
+    return {
+      combatantId: myActiveTurnCombatant.id,
+      originPos,
+      originCell,
+      remainingSq,
+      cells,
+    };
+  }, [
+    isDm,
+    encounter.status,
+    myActiveTurnCombatant,
+    targetingMode,
+    visibleCombatants,
+  ]);
+
+  // Active Quick-Weapon metadata + Auto 1-Tap Direct Attack emerald targets (when player's turn & Action ready)
+  const activeQuickWeaponMeta = useMemo(() => {
+    if (!myActiveTurnCombatant) return null;
+    const pc = myActiveTurnCombatant.character_id
+      ? partyCharMap.get(myActiveTurnCombatant.character_id) ?? null
+      : null;
+    const weapons = pc?.weapons ?? [];
+    const matchedSelected =
+      selectedWeaponId === ""
+        ? null
+        : selectedWeaponId
+          ? weapons.find((w) => w.id === selectedWeaponId) ?? null
+          : weapons.find((w) => w.equipped) ?? weapons[0] ?? null;
+    const weaponId =
+      selectedWeaponId === "" ? "" : (matchedSelected?.id ?? "");
+    const weaponName =
+      matchedSelected?.name ??
+      pc?.unarmedAttack.weaponName ??
+      "Tangan Kosong";
+    const isRanged = Boolean(matchedSelected?.ranged);
+    const rangeSpec = getWeaponRangeSquares(weaponName, isRanged);
+
+    const autoInRangeEnemyIds = new Set<string>();
+    if (
+      !isDm &&
+      encounter.status === "active" &&
+      myActiveTurnCombatant.hp_current > 0 &&
+      !myActiveTurnCombatant.action_used &&
+      !targetingMode
+    ) {
+      const originPos = computeDefaultTokenPos(
+        myActiveTurnCombatant,
+        visibleCombatants,
+      );
+      const originCell = percentToGridCell(originPos.x, originPos.y);
+      for (const c of visibleCombatants) {
+        if (c.kind !== "monster" || c.hp_current <= 0) continue;
+        const cPos = computeDefaultTokenPos(c, visibleCombatants);
+        const distSq = chebyshevGridDistance(
+          originCell,
+          percentToGridCell(cPos.x, cPos.y),
+        );
+        if (distSq <= rangeSpec.maxSq) {
+          autoInRangeEnemyIds.add(c.id);
+        }
+      }
+    }
+
+    return {
+      pc,
+      weapons,
+      weaponId,
+      weaponName,
+      isRanged,
+      rangeSpec,
+      autoInRangeEnemyIds,
+    };
+  }, [
+    myActiveTurnCombatant,
+    partyCharMap,
+    selectedWeaponId,
+    isDm,
+    encounter.status,
+    targetingMode,
+    visibleCombatants,
+  ]);
+
+  // Check if any owned living PC can currently cast Shield (+5 AC) as a 🟣 Reaction
+  const shieldReactionCombatant = useMemo(() => {
+    if (isDm || encounter.status !== "active" || !onCastShieldReaction) {
+      return null;
+    }
+    for (const c of visibleCombatants) {
+      if (
+        c.kind !== "pc" ||
+        c.hp_current <= 0 ||
+        c.reaction_used ||
+        !c.character_id ||
+        !ownedCharSet.has(c.character_id)
+      ) {
+        continue;
+      }
+      if ((c.conditions ?? []).includes("Shield (+5 AC)")) continue;
+      const pc = partyCharMap.get(c.character_id);
+      if (!pc) continue;
+      const knowsShield = pc.spells.some(
+        (sp) =>
+          sp.slug === "shield" || sp.name.trim().toLowerCase() === "shield",
+      );
+      if (!knowsShield) continue;
+      const hasSlot = Object.entries(pc.spellSlots ?? {}).some(
+        ([lvl, s]) => Number(lvl) >= 1 && s && s.used < s.max,
+      );
+      if (hasSlot) return c;
+    }
+    return null;
+  }, [
+    isDm,
+    encounter.status,
+    onCastShieldReaction,
+    visibleCombatants,
+    ownedCharSet,
+    partyCharMap,
+  ]);
+
+  // Active Opportunity Attack reaction target for the current player
+  const activeOpportunityReactor = useMemo(() => {
+    if (
+      isDm ||
+      encounter.status !== "active" ||
+      !pendingOpportunityAttack ||
+      !onExecuteOpportunityAttack
+    ) {
+      return null;
+    }
+    const reactor = visibleCombatants.find(
+      (c) =>
+        c.id === pendingOpportunityAttack.reactorCombatantId &&
+        c.hp_current > 0 &&
+        !c.reaction_used &&
+        c.character_id !== null &&
+        ownedCharSet.has(c.character_id),
+    );
+    if (!reactor) return null;
+    const targetAlive = visibleCombatants.some(
+      (c) => c.id === pendingOpportunityAttack.moverId && c.hp_current > 0,
+    );
+    if (!targetAlive) return null;
+    return {
+      reactor,
+      moverId: pendingOpportunityAttack.moverId,
+      moverName: pendingOpportunityAttack.moverName,
+    };
+  }, [
+    isDm,
+    encounter.status,
+    pendingOpportunityAttack,
+    onExecuteOpportunityAttack,
+    visibleCombatants,
+    ownedCharSet,
+  ]);
 
   // Compute active Toggle Targeting Mode metadata (range spec, eligible targets, in-range emerald tokens!)
   const targetingMeta = useMemo(() => {
@@ -958,12 +1187,17 @@ export function BattleMapPanel({
     }
     const pc = actor.character_id ? partyCharMap.get(actor.character_id) : null;
     const defaultWeapon =
-      pc?.weapons.find((w) => w.equipped) ?? pc?.weapons[0] ?? null;
+      (selectedWeaponId && pc?.weapons.find((w) => w.id === selectedWeaponId)) ||
+      pc?.weapons.find((w) => w.equipped) ||
+      pc?.weapons[0] ||
+      null;
     setSelectedTokenId(null);
+    setWeaponDropupOpen(false);
+    setPotionDropupOpen(false);
     setTargetingMode({
       kind: "attack",
       actorId: actor.id,
-      weaponId: defaultWeapon?.id ?? "",
+      weaponId: selectedWeaponId === "" ? "" : (defaultWeapon?.id ?? ""),
       spellId: "",
       recommendation: null,
     });
@@ -1190,6 +1424,8 @@ export function BattleMapPanel({
   }
 
   function canDragToken(comb: EncounterCombatantRow): boolean {
+    // Active combat for players uses King-style 1-step Tap-to-Move (leaves 1 finger free to pan & 2 fingers to pinch-zoom!)
+    if (!isDm && encounter.status === "active") return false;
     return getTokenMovePermission(comb).allowed;
   }
 
@@ -1208,9 +1444,63 @@ export function BattleMapPanel({
       return;
     }
 
+    // Auto 1-Tap Direct Attack on living enemies glowing green in active weapon range!
+    if (
+      !targetingMode &&
+      !isDm &&
+      encounter.status === "active" &&
+      myActiveTurnCombatant &&
+      activeQuickWeaponMeta &&
+      activeQuickWeaponMeta.autoInRangeEnemyIds.has(comb.id) &&
+      onDirectAttackTarget
+    ) {
+      setWeaponDropupOpen(false);
+      setPotionDropupOpen(false);
+      onDirectAttackTarget({
+        attacker: myActiveTurnCombatant,
+        target: comb,
+        inventoryItemId: activeQuickWeaponMeta.weaponId || null,
+        weaponName: activeQuickWeaponMeta.weaponName,
+      });
+      window.setTimeout(() => {
+        suppressStageClickRef.current = false;
+      }, 140);
+      return;
+    }
+
     const initial =
       localPositions[comb.id] ?? computeDefaultTokenPos(comb, visibleCombatants);
     setSelectedTokenId(comb.id);
+
+    // Players in active combat move via Tap-to-Move King squares — never start drag on their token
+    if (!isDm && encounter.status === "active") {
+      if (
+        comb.character_id !== null &&
+        ownedCharSet.has(comb.character_id) &&
+        comb.id === activeTurnId
+      ) {
+        if (comb.hp_current <= 0) {
+          notifyMap(
+            "💀 Karaktermu sedang K.O. (0 HP) — lempar Death Save saat giliranmu.",
+            "error",
+          );
+        } else if (!kingStepData || kingStepData.cells.length === 0) {
+          notifyMap(
+            "Sisa gerak habis (0 sq) — gunakan Dash atau Akhiri Giliran.",
+            "info",
+          );
+        } else {
+          notifyMap(
+            "👑 Tap kotak biru (1) di sekeliling tokenmu untuk melangkah 1 petak.",
+            "info",
+          );
+        }
+      }
+      window.setTimeout(() => {
+        suppressStageClickRef.current = false;
+      }, 120);
+      return;
+    }
 
     const perm = getTokenMovePermission(comb);
     if (!perm.allowed) {
@@ -1906,7 +2196,9 @@ export function BattleMapPanel({
         className={cn(
           "relative overflow-auto bg-abyss",
           zoom > 1 && "cursor-grab active:cursor-grabbing",
-          expanded ? "flex-1 flex items-center justify-center p-0" : "w-full",
+          expanded
+            ? "flex-1 flex items-center justify-center p-0 touch-none"
+            : "w-full",
         )}
       >
         <div
@@ -1914,6 +2206,8 @@ export function BattleMapPanel({
           onClick={() => {
             if (suppressStageClickRef.current) return;
             setSelectedTokenId(null);
+            setWeaponDropupOpen(false);
+            setPotionDropupOpen(false);
           }}
           style={{
             width: zoom > 1 ? `${zoom * 100}%` : "100%",
@@ -1948,8 +2242,85 @@ export function BattleMapPanel({
             />
           )}
 
-          {/* Fixed 16×9 Chess / Fire Emblem Reachable Movement Grid Highlight (GPU-composited, 0% server load) */}
-          {movementHighlightData &&
+          {/* Fixed 16×9 Movement Grid Highlight: DM sees full range; Active Players get King-style Ring-1 Tap-to-Move! */}
+          {!isDm &&
+          kingStepData &&
+          kingStepData.cells.length > 0 &&
+          !attackRangeData ? (
+            <div className="pointer-events-none absolute inset-0 z-[12]">
+              {kingStepData.cells.map((cell) => (
+                <button
+                  key={`king-${cell.col}-${cell.row}`}
+                  type="button"
+                  disabled={isPending}
+                  title={
+                    cell.triggersOpportunityAttack
+                      ? "⚠️ Pindah ke petak ini memicu Opportunity Attack dari musuh terdekat!"
+                      : "Melangkah 1 petak (1 sq)"
+                  }
+                  aria-label={
+                    cell.triggersOpportunityAttack
+                      ? `Langkah 1 petak (memicu Opportunity Attack)`
+                      : `Langkah 1 petak`
+                  }
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isPending || !myActiveTurnCombatant) return;
+                    setWeaponDropupOpen(false);
+                    setPotionDropupOpen(false);
+                    setSelectedTokenId(null);
+                    setMoveHistory((prev) =>
+                      pushTokenMoveHistory(prev, {
+                        combatantId: myActiveTurnCombatant.id,
+                        x: kingStepData.originPos.x,
+                        y: kingStepData.originPos.y,
+                        movementUsed: myActiveTurnCombatant.movement_used,
+                      }),
+                    );
+                    if (cell.triggersOpportunityAttack) {
+                      notifyMap(
+                        "⚠️ Meninggalkan musuh tanpa Disengage memicu Opportunity Attack!",
+                        "info",
+                      );
+                    }
+                    onMoveToken(
+                      kingStepData.combatantId,
+                      cell.centerX,
+                      cell.centerY,
+                    );
+                  }}
+                  className={cn(
+                    "pointer-events-auto absolute flex items-center justify-center rounded-[2px] border-2 transition-all active:scale-95 disabled:opacity-45",
+                    cell.triggersOpportunityAttack
+                      ? "border-amber-400/95 bg-amber-500/30 text-amber-100 shadow-[inset_0_0_12px_rgba(251,191,36,0.45)] hover:bg-amber-500/45"
+                      : "border-sky-300/85 bg-sky-400/28 text-sky-100 shadow-[inset_0_0_12px_rgba(56,189,248,0.4)] hover:bg-sky-400/45",
+                  )}
+                  style={{
+                    left: `${(cell.col / BATTLE_MAP_GRID_COLS) * 100}%`,
+                    top: `${(cell.row / BATTLE_MAP_GRID_ROWS) * 100}%`,
+                    width: `${100 / BATTLE_MAP_GRID_COLS}%`,
+                    height: `${100 / BATTLE_MAP_GRID_ROWS}%`,
+                  }}
+                >
+                  <span
+                    className={cn(
+                      "pointer-events-none select-none font-mono text-[10px] sm:text-xs font-black drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]",
+                      cell.triggersOpportunityAttack
+                        ? "text-amber-200"
+                        : "text-sky-100",
+                    )}
+                  >
+                    {cell.triggersOpportunityAttack ? "⚠️" : "1"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            isDm &&
+            movementHighlightData &&
             movementHighlightData.cells.length > 0 &&
             !attackRangeData && (
               <div
@@ -1969,7 +2340,8 @@ export function BattleMapPanel({
                   />
                 ))}
               </div>
-            )}
+            )
+          )}
 
           {/* Weapon / Spell Tactical Attack Range Highlight (Red Translucent Grid, 0% server load) */}
           {attackRangeData && attackRangeData.cells.length > 0 && (
@@ -2200,8 +2572,13 @@ export function BattleMapPanel({
                                 : tokenFx?.flash === "orange"
                                   ? "bg-orange-500/55 ring-2 ring-orange-300"
                                   : "";
+                    const isAutoDirectAttackTarget = Boolean(
+                      !targetingMeta &&
+                        activeQuickWeaponMeta?.autoInRangeEnemyIds.has(comb.id),
+                    );
                     const isTargetInRange = Boolean(
-                      targetingMeta?.inRangeTargetIds.has(comb.id),
+                      targetingMeta?.inRangeTargetIds.has(comb.id) ||
+                        isAutoDirectAttackTarget,
                     );
                     const isTargetOutOfRange = Boolean(
                       targetingMeta &&
@@ -2788,10 +3165,200 @@ export function BattleMapPanel({
             portraitControlled!.death_save_successes < 3 &&
             portraitControlled!.death_save_failures < 3;
 
-          if (!portraitConcCheck && !portraitNeedsDeathSave) return null;
+          if (
+            !portraitConcCheck &&
+            !portraitNeedsDeathSave &&
+            !activeOpportunityReactor &&
+            !shieldReactionCombatant &&
+            !(
+              !isDm &&
+              encounter.status === "active" &&
+              myActiveTurnCombatant &&
+              myActiveTurnCombatant.hp_current > 0 &&
+              activeQuickWeaponMeta
+            )
+          ) {
+            return null;
+          }
+
+          const portraitConsumables = activeQuickWeaponMeta?.pc?.consumables ?? [];
 
           return (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gold/30 bg-obsidian/95 px-3 py-2 text-xs">
+              {/* Portrait Quick Weapon & Consumable Controls for Active Player */}
+              {!isDm &&
+                encounter.status === "active" &&
+                myActiveTurnCombatant &&
+                myActiveTurnCombatant.hp_current > 0 &&
+                activeQuickWeaponMeta && (
+                  <div className="relative flex flex-wrap items-center gap-1.5">
+                    <div className="relative">
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => {
+                          setPotionDropupOpen(false);
+                          setWeaponDropupOpen((v) => !v);
+                        }}
+                        className="inline-flex h-7 items-center gap-1 rounded-full border border-gold/55 bg-abyss px-2.5 text-[11px] font-semibold text-gold-bright hover:border-gold-bright"
+                      >
+                        <span>
+                          {activeQuickWeaponMeta.isRanged ? "🏹" : "🗡️"}{" "}
+                          {formatCompactTokenName(activeQuickWeaponMeta.weaponName, 16)}{" "}
+                          ({activeQuickWeaponMeta.rangeSpec.maxSq} sq)
+                        </span>
+                        <span className="text-[9px] opacity-80">▴</span>
+                      </button>
+                      {weaponDropupOpen && (
+                        <div className="absolute bottom-full left-0 z-40 mb-1 w-[230px] max-w-[82vw] rounded-xl border border-gold/60 bg-obsidian/98 p-1.5 shadow-2xl">
+                          <p className="px-1.5 pb-1 text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted">
+                            Senjata Aktif (Tap Musuh Hijau)
+                          </p>
+                          <div className="max-h-[96px] space-y-0.5 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                            {activeQuickWeaponMeta.weapons.map((w) => {
+                              const spec = getWeaponRangeSquares(w.name, w.ranged);
+                              const active = activeQuickWeaponMeta.weaponId === w.id;
+                              return (
+                                <button
+                                  key={w.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedWeaponId(w.id);
+                                    setWeaponDropupOpen(false);
+                                  }}
+                                  className={cn(
+                                    "flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[11px] transition-colors",
+                                    active
+                                      ? "bg-gold text-abyss font-bold"
+                                      : "text-parchment hover:bg-gold/15",
+                                  )}
+                                >
+                                  <span className="min-w-0 truncate">
+                                    {w.ranged ? "🏹 " : "🗡️ "}
+                                    {w.name}
+                                  </span>
+                                  <span className="shrink-0 font-mono text-[10px] opacity-80">
+                                    {spec.maxSq} sq
+                                  </span>
+                                </button>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedWeaponId("");
+                                setWeaponDropupOpen(false);
+                              }}
+                              className={cn(
+                                "flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[11px] transition-colors",
+                                activeQuickWeaponMeta.weaponId === ""
+                                  ? "bg-gold text-abyss font-bold"
+                                  : "text-parchment hover:bg-gold/15",
+                              )}
+                            >
+                              <span className="min-w-0 truncate">👊 Tangan Kosong</span>
+                              <span className="shrink-0 font-mono text-[10px] opacity-80">
+                                1 sq
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {onUseConsumable && portraitConsumables.length > 0 && (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          disabled={
+                            isPending || myActiveTurnCombatant.bonus_action_used
+                          }
+                          onClick={() => {
+                            setWeaponDropupOpen(false);
+                            setPotionDropupOpen((v) => !v);
+                          }}
+                          title="Pakai Potion / Consumable (🟠 Bonus Action)"
+                          className="relative inline-flex h-7 items-center gap-1 rounded-full border border-amber-400/60 bg-amber-500/15 px-2.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-45"
+                        >
+                          <span>🧪 Potion ({portraitConsumables.length})</span>
+                          <span className="size-1.5 rounded-full bg-orange-400" />
+                        </button>
+                        {potionDropupOpen && (
+                          <div className="absolute bottom-full left-0 z-40 mb-1 w-[225px] max-w-[82vw] rounded-xl border border-amber-400/60 bg-obsidian/98 p-1.5 shadow-2xl">
+                            <p className="px-1.5 pb-1 text-[9.5px] font-semibold uppercase tracking-wider text-amber-200/80">
+                              🟠 Bonus Action · Consumable
+                            </p>
+                            <div className="max-h-[96px] space-y-0.5 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                              {portraitConsumables.map((item) => (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  disabled={isPending}
+                                  onClick={() => {
+                                    setPotionDropupOpen(false);
+                                    onUseConsumable(myActiveTurnCombatant, item.id);
+                                  }}
+                                  className="flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[11px] text-parchment hover:bg-amber-500/20"
+                                >
+                                  <span className="min-w-0 truncate">
+                                    🧪 {item.name}
+                                  </span>
+                                  <span className="shrink-0 font-mono text-[10px] text-amber-200">
+                                    ×{item.quantity}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+              {/* Portrait Reaction Pills (Opportunity Attack & Shield) */}
+              {(activeOpportunityReactor || shieldReactionCombatant) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {activeOpportunityReactor && onExecuteOpportunityAttack && (
+                    <div className="inline-flex items-center gap-1 rounded-full border border-purple-400/80 bg-purple-950/90 px-2 py-0.5 shadow-[0_0_14px_rgba(168,85,247,0.55)] animate-pulse">
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() =>
+                          onExecuteOpportunityAttack(
+                            activeOpportunityReactor.reactor,
+                            activeOpportunityReactor.moverId,
+                          )
+                        }
+                        className="text-[11px] font-bold text-purple-100 hover:text-white"
+                      >
+                        🟣 Reaction: Opportunity Attack! ({formatCompactTokenName(activeOpportunityReactor.moverName, 12)})
+                      </button>
+                      {onDismissOpportunityAttack && (
+                        <button
+                          type="button"
+                          onClick={onDismissOpportunityAttack}
+                          aria-label="Abaikan Opportunity Attack"
+                          className="rounded-full p-0.5 text-purple-200 hover:bg-purple-800/60"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {shieldReactionCombatant && onCastShieldReaction && (
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => onCastShieldReaction(shieldReactionCombatant)}
+                      className="inline-flex h-7 items-center gap-1 rounded-full border border-purple-400/75 bg-purple-900/80 px-2.5 text-[11px] font-bold text-purple-100 hover:bg-purple-800 shadow-[0_0_12px_rgba(168,85,247,0.45)]"
+                    >
+                      🟣 Shield (+5 AC)
+                    </button>
+                  )}
+                </div>
+              )}
+
               {portraitNeedsDeathSave && portraitControlled && onRollDeathSave && (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-crimson-soft">
@@ -3098,57 +3665,264 @@ export function BattleMapPanel({
               }}
               className="pointer-events-none absolute z-30 flex items-end justify-between gap-1.5"
             >
-              {/* Bottom-Left Compact Floating Pill: Active Turn + Remaining sq Movement + 🟢 Aksi & 🟡 Bonus */}
-              <div className="pointer-events-auto flex min-w-0 max-w-[40%] shrink-0 items-center gap-1 overflow-x-auto rounded-full border border-gold/45 bg-obsidian/82 px-2 py-0.5 text-[10px] backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {activeTurnCombatant ? (
-                  <>
-                    <Badge className="bg-gold text-abyss font-bold text-[9.5px] px-1.5 py-0 shrink-0">
-                      {formatCompactTokenName(activeTurnCombatant.name, 10)}
-                    </Badge>
-                    <GlossaryTerm
-                      term="sq"
-                      className="font-mono text-[9.5px] font-semibold text-gold-bright shrink-0"
-                    >
-                      {remSq}/{maxSq} sq
-                    </GlossaryTerm>
-                    <GlossaryTerm
-                      term="action"
-                      className={cn(
-                        "rounded-full border px-1 py-0 text-[9px] font-semibold shrink-0 transition-opacity",
-                        activeTurnCombatant.action_used
-                          ? "border-border/60 bg-abyss/70 text-ink-muted line-through opacity-60"
-                          : "border-emerald-400/50 bg-emerald-500/15 text-emerald-200",
-                      )}
-                    >
-                      🟢 Aksi
-                    </GlossaryTerm>
-                    <GlossaryTerm
-                      term="bonus_action"
-                      className={cn(
-                        "rounded-full border px-1 py-0 text-[9px] font-semibold shrink-0 transition-opacity",
-                        activeTurnCombatant.bonus_action_used
-                          ? "border-border/60 bg-abyss/70 text-ink-muted line-through opacity-60"
-                          : "border-amber-400/50 bg-amber-500/15 text-amber-200",
-                      )}
-                    >
-                      🟡 Bonus
-                    </GlossaryTerm>
-                  </>
-                ) : (
-                  <span className="text-[10px] font-medium text-amber-200 whitespace-nowrap">
-                    {encounter.status === "prep" ? (
-                      <GlossaryTerm term="fase_formasi" className="text-amber-200">
-                        🛡️ Fase Formasi
+              {/* Bottom-Left Stack: Weapon & Potion Drop-Up DIRECTLY ABOVE Status Pill (never center-map!) */}
+              <div className="pointer-events-none flex min-w-0 max-w-[44%] shrink-0 flex-col items-start gap-1">
+                {!isDm &&
+                  encounter.status === "active" &&
+                  myActiveTurnCombatant &&
+                  myActiveTurnCombatant.hp_current > 0 &&
+                  activeQuickWeaponMeta &&
+                  !targetingMode && (
+                    <div className="pointer-events-auto relative flex items-center gap-1">
+                      {/* Weapon Drop-Up Trigger & List (max 3 visible items + smooth hidden-scrollbar scroll!) */}
+                      <div className="relative">
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => {
+                            setPotionDropupOpen(false);
+                            setWeaponDropupOpen((v) => !v);
+                          }}
+                          title="Pilih senjata aktif untuk 1-Tap Serang musuh hijau"
+                          className={cn(
+                            "inline-flex h-6 max-w-[175px] items-center gap-1 rounded-full border px-2 text-[9.5px] font-semibold backdrop-blur-md shadow-lg transition-colors",
+                            weaponDropupOpen
+                              ? "border-gold-bright bg-gold text-abyss"
+                              : "border-gold/55 bg-obsidian/88 text-gold-bright hover:border-gold-bright",
+                          )}
+                        >
+                          <span className="min-w-0 truncate">
+                            {activeQuickWeaponMeta.isRanged ? "🏹" : "🗡️"}{" "}
+                            {formatCompactTokenName(
+                              activeQuickWeaponMeta.weaponName,
+                              12,
+                            )}{" "}
+                            ({activeQuickWeaponMeta.rangeSpec.maxSq} sq)
+                          </span>
+                          <span className="shrink-0 text-[8.5px]">▴</span>
+                        </button>
+
+                        {weaponDropupOpen && (
+                          <div className="absolute bottom-full left-0 z-40 mb-1 w-[210px] max-w-[68vw] rounded-xl border border-gold/65 bg-obsidian/96 p-1 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-1 duration-150">
+                            <div className="max-h-[96px] space-y-0.5 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                              {activeQuickWeaponMeta.weapons.map((w) => {
+                                const spec = getWeaponRangeSquares(w.name, w.ranged);
+                                const active = activeQuickWeaponMeta.weaponId === w.id;
+                                return (
+                                  <button
+                                    key={w.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedWeaponId(w.id);
+                                      setWeaponDropupOpen(false);
+                                    }}
+                                    className={cn(
+                                      "flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[10px] transition-colors",
+                                      active
+                                        ? "bg-gold text-abyss font-bold"
+                                        : "text-parchment hover:bg-gold/15",
+                                    )}
+                                  >
+                                    <span className="min-w-0 truncate">
+                                      {w.ranged ? "🏹 " : "🗡️ "}
+                                      {w.name}
+                                    </span>
+                                    <span className="shrink-0 font-mono text-[9px] opacity-80">
+                                      {spec.maxSq} sq
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedWeaponId("");
+                                  setWeaponDropupOpen(false);
+                                }}
+                                className={cn(
+                                  "flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[10px] transition-colors",
+                                  activeQuickWeaponMeta.weaponId === ""
+                                    ? "bg-gold text-abyss font-bold"
+                                    : "text-parchment hover:bg-gold/15",
+                                )}
+                              >
+                                <span className="min-w-0 truncate">
+                                  👊 Tangan Kosong
+                                </span>
+                                <span className="shrink-0 font-mono text-[9px] opacity-80">
+                                  1 sq
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Quick Consumable (Potion) Drop-Up Trigger with 🟠 Bonus dot */}
+                      {onUseConsumable &&
+                        (controlledPc?.consumables.length ?? 0) > 0 && (
+                          <div className="relative">
+                            <button
+                              type="button"
+                              disabled={
+                                isPending ||
+                                myActiveTurnCombatant.bonus_action_used
+                              }
+                              onClick={() => {
+                                setWeaponDropupOpen(false);
+                                setPotionDropupOpen((v) => !v);
+                              }}
+                              title="Minum Potion / Consumable (🟠 Bonus Action)"
+                              aria-label="Buka Potion"
+                              className={cn(
+                                "relative flex h-6 items-center gap-0.5 rounded-full border px-1.5 text-[10px] font-bold backdrop-blur-md shadow-lg transition-colors disabled:opacity-45",
+                                potionDropupOpen
+                                  ? "border-orange-300 bg-orange-500 text-abyss"
+                                  : "border-orange-400/65 bg-obsidian/88 text-orange-200 hover:border-orange-300",
+                              )}
+                            >
+                              <span>🧪</span>
+                              <span
+                                aria-hidden="true"
+                                className="absolute -top-0.5 -right-0.5 size-2 rounded-full border border-abyss bg-orange-400"
+                              />
+                            </button>
+                            {potionDropupOpen && controlledPc && (
+                              <div className="absolute bottom-full left-0 z-40 mb-1 w-[205px] max-w-[66vw] rounded-xl border border-orange-400/65 bg-obsidian/96 p-1 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-1 duration-150">
+                                <p className="px-1.5 pb-0.5 text-[8.5px] font-bold uppercase tracking-wider text-orange-200/85">
+                                  🟠 Bonus Action · Potion
+                                </p>
+                                <div className="max-h-[96px] space-y-0.5 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                                  {controlledPc.consumables.map((item) => (
+                                    <button
+                                      key={item.id}
+                                      type="button"
+                                      disabled={isPending}
+                                      onClick={() => {
+                                        setPotionDropupOpen(false);
+                                        onUseConsumable(
+                                          myActiveTurnCombatant,
+                                          item.id,
+                                        );
+                                      }}
+                                      className="flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[10px] text-parchment hover:bg-orange-500/20"
+                                    >
+                                      <span className="min-w-0 truncate">
+                                        🧪 {item.name}
+                                      </span>
+                                      <span className="shrink-0 font-mono text-[9px] text-orange-200">
+                                        ×{item.quantity}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                    </div>
+                  )}
+
+                {/* Bottom-Left Compact Floating Pill: Active Turn + Remaining sq Movement + 🟢 Aksi: 1/Habis & 🟠 Bonus: 1/Habis */}
+                <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-gold/45 bg-obsidian/84 px-2 py-0.5 text-[9.5px] backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {activeTurnCombatant ? (
+                    <>
+                      <Badge className="bg-gold text-abyss font-bold text-[9px] px-1.5 py-0 shrink-0">
+                        {formatCompactTokenName(activeTurnCombatant.name, 9)}
+                      </Badge>
+                      <GlossaryTerm
+                        term="movement"
+                        className="font-mono text-[9.5px] font-semibold text-gold-bright shrink-0"
+                      >
+                        👣 {remSq}/{maxSq} sq
                       </GlossaryTerm>
-                    ) : (
-                      "Pertarungan Selesai"
-                    )}
-                  </span>
-                )}
+                      <GlossaryTerm
+                        term="action"
+                        className={cn(
+                          "rounded-full border px-1.5 py-0 text-[8.5px] font-bold shrink-0 transition-opacity whitespace-nowrap",
+                          activeTurnCombatant.action_used
+                            ? "border-border/60 bg-abyss/75 text-ink-muted opacity-70"
+                            : "border-emerald-400/60 bg-emerald-500/20 text-emerald-200",
+                        )}
+                      >
+                        {activeTurnCombatant.action_used
+                          ? "Aksi: Habis"
+                          : "🟢 Aksi: 1"}
+                      </GlossaryTerm>
+                      <GlossaryTerm
+                        term="bonus_action"
+                        className={cn(
+                          "rounded-full border px-1.5 py-0 text-[8.5px] font-bold shrink-0 transition-opacity whitespace-nowrap",
+                          activeTurnCombatant.bonus_action_used
+                            ? "border-border/60 bg-abyss/75 text-ink-muted opacity-70"
+                            : "border-orange-400/60 bg-orange-500/20 text-orange-200",
+                        )}
+                      >
+                        {activeTurnCombatant.bonus_action_used
+                          ? "Bonus: Habis"
+                          : "🟠 Bonus: 1"}
+                      </GlossaryTerm>
+                    </>
+                  ) : (
+                    <span className="text-[10px] font-medium text-amber-200 whitespace-nowrap">
+                      {encounter.status === "prep" ? (
+                        <GlossaryTerm term="fase_formasi" className="text-amber-200">
+                          🛡️ Fase Formasi
+                        </GlossaryTerm>
+                      ) : (
+                        "Pertarungan Selesai"
+                      )}
+                    </span>
+                  )}
+                </div>
               </div>
 
-              {/* Bottom-Right Stack: 1-Click Concentration Check Pill + Compact Toggle Targeting Bar / Separate "✅ Akhiri Giliran" Pill ABOVE Single-Row Swipeable Dock */}
+              {/* Bottom-Right Stack: Reaction Pills (OA & Shield) + Concentration Check + Targeting Bar / End Turn + Swipeable Dock */}
               <div className="flex min-w-0 flex-1 flex-col items-end gap-1">
+                {/* Floating 🟣 Reaction Pills (Opportunity Attack & Shield +5 AC) */}
+                {(activeOpportunityReactor || shieldReactionCombatant) && (
+                  <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1">
+                    {activeOpportunityReactor && onExecuteOpportunityAttack && (
+                      <div className="inline-flex items-center gap-1 rounded-full border border-purple-300/85 bg-gradient-to-r from-purple-950/95 via-fuchsia-950/95 to-purple-950/95 px-2 h-6 shadow-[0_0_16px_rgba(168,85,247,0.7)] animate-pulse">
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() =>
+                            onExecuteOpportunityAttack(
+                              activeOpportunityReactor.reactor,
+                              activeOpportunityReactor.moverId,
+                            )
+                          }
+                          className="text-[9.5px] font-bold text-purple-100 whitespace-nowrap"
+                        >
+                          🟣 Reaction: Opportunity Attack! ({formatCompactTokenName(activeOpportunityReactor.moverName, 10)})
+                        </button>
+                        {onDismissOpportunityAttack && (
+                          <button
+                            type="button"
+                            onClick={onDismissOpportunityAttack}
+                            aria-label="Abaikan Opportunity Attack"
+                            className="rounded-full p-0.5 text-purple-200 hover:bg-purple-800/70"
+                          >
+                            <X className="size-2.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {shieldReactionCombatant && onCastShieldReaction && (
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() =>
+                          onCastShieldReaction(shieldReactionCombatant)
+                        }
+                        className="inline-flex h-6 items-center gap-1 rounded-full border border-purple-300/80 bg-purple-950/92 px-2 text-[9.5px] font-bold text-purple-100 shadow-[0_0_14px_rgba(168,85,247,0.55)] hover:border-gold-bright whitespace-nowrap"
+                      >
+                        🟣 Shield (+5 AC)
+                      </button>
+                    )}
+                  </div>
+                )}
                 {/* 1-Click Automatic Concentration Check Pill (when concentrating PC/combatant takes damage) */}
                 {activeConcentrationCheck && onRollConcentrationCheck && (
                   <button
@@ -3514,7 +4288,7 @@ export function BattleMapPanel({
                               enterAttackTargeting(controlled);
                             }}
                             className={cn(
-                              "shrink-0 h-6 px-2 text-[10px] font-bold whitespace-nowrap",
+                              "relative shrink-0 h-6 px-2 text-[10px] font-bold whitespace-nowrap",
                               targetingMode?.kind === "attack"
                                 ? "bg-emerald-rpg text-parchment ring-1 ring-emerald-300"
                                 : !isDm && controlled.action_used
@@ -3523,6 +4297,10 @@ export function BattleMapPanel({
                             )}
                           >
                             ⚔️ Serang
+                            <span
+                              aria-hidden="true"
+                              className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-400 ring-1 ring-abyss"
+                            />
                           </Button>
                         )}
                         {(onDirectCastSpell || onQuickSpell) && controlled.character_id && (
@@ -3542,18 +4320,27 @@ export function BattleMapPanel({
                               enterSpellTargeting(controlled);
                             }}
                             className={cn(
-                              "shrink-0 font-semibold h-6 px-2 text-[10px] whitespace-nowrap disabled:opacity-45",
+                              "relative shrink-0 font-semibold h-6 px-2 text-[10px] whitespace-nowrap disabled:opacity-45",
                               targetingMode?.kind === "spell"
                                 ? "bg-sky-400 text-abyss ring-1 ring-sky-200"
                                 : onlyBonusSpellsLeft
-                                  ? "border border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35"
+                                  ? "border border-orange-400/70 bg-orange-500/20 text-orange-200 hover:bg-orange-500/35"
                                   : "border border-sky-400/60 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35",
                             )}
                           >
-                            {onlyBonusSpellsLeft ? "🟡 Mantra" : "✨ Mantra"}
+                            {onlyBonusSpellsLeft ? "🟠 Mantra" : "✨ Mantra"}
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                "absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-1 ring-abyss",
+                                onlyBonusSpellsLeft
+                                  ? "bg-orange-400"
+                                  : "bg-emerald-400",
+                              )}
+                            />
                           </Button>
                         )}
-                        {/* 4 Basic Actions: Icon-Only (🏃 🛡️ 🌀 🤝) -> Opens ~260px Mini Confirmation Popup */}
+                        {/* 4 Basic Actions: Icon-Only (🏃 🛡️ 🌀 🤝) with 🟢 Action dot -> Opens ~260px Mini Confirmation Popup */}
                         {onBasicAction &&
                           COMBAT_BASIC_ACTIONS.map((act) => {
                             const mini = BASIC_ACTION_MINI_CONFIRM_COPY[act.type];
@@ -3563,7 +4350,7 @@ export function BattleMapPanel({
                                 key={act.type}
                                 type="button"
                                 disabled={isPending}
-                                title={`${mini.emoji} ${mini.label} — ${mini.shortDesc}`}
+                                title={`${mini.emoji} ${mini.label} (🟢 Action) — ${mini.shortDesc}`}
                                 aria-label={mini.label}
                                 onClick={() => {
                                   if (disabledAction) {
@@ -3584,7 +4371,7 @@ export function BattleMapPanel({
                                   });
                                 }}
                                 className={cn(
-                                  "flex size-6 shrink-0 items-center justify-center rounded-md border text-[12px] leading-none transition-colors active:scale-95",
+                                  "relative flex size-6 shrink-0 items-center justify-center rounded-md border text-[12px] leading-none transition-colors active:scale-95",
                                   basicActionConfirm?.actionType === act.type
                                     ? "border-gold-bright bg-gold/25 text-gold-bright ring-1 ring-gold/60"
                                     : disabledAction
@@ -3593,6 +4380,10 @@ export function BattleMapPanel({
                                 )}
                               >
                                 {mini.emoji}
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-400 ring-1 ring-abyss"
+                                />
                               </button>
                             );
                           })}

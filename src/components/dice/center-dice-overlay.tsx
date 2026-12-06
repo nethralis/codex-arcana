@@ -9,6 +9,7 @@ import {
   type ActiveCenterDiceRoll,
 } from "@/stores/dice-overlay-store";
 import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
+import { playDiceRollSound } from "@/lib/audio/handout-sfx";
 import { PolyhedralDie } from "./polyhedral-die";
 import { cn } from "@/lib/utils";
 
@@ -52,6 +53,7 @@ function CenterDiceOverlayCard({
   const compact = inLandscapePortal || compactLandscape;
 
   useEffect(() => {
+    playDiceRollSound();
     const tick = window.setInterval(() => {
       setPreviewDie((prev) => ((prev + 5) % 20) + 1);
     }, 85);

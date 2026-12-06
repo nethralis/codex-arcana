@@ -841,11 +841,11 @@ export async function updateCombatantPositionAction(input: {
     movement_used: nextMovementUsed,
   });
 
-  // Official D&D 5e Opportunity Attack detection (PC moves out of 1 sq reach of an alive enemy with reaction unused)
+  // Official D&D 5e Opportunity Attack detection (BOTH PC leaving monster reach AND monster leaving PC reach!)
   let opportunityAttacks: OpportunityAttackTrigger[] = [];
   if (
     !input.isUndoRedo &&
-    comb.kind === "pc" &&
+    (comb.kind === "pc" || comb.kind === "monster") &&
     comb.token_x !== null &&
     comb.token_y !== null
   ) {
@@ -1416,6 +1416,39 @@ export async function stepEncounterTurnAction(
 
   let resetCombatantId: string | null = null;
   const activeComb = nextState.combatants[nextState.activeTurnIndex] ?? null;
+  const prevActiveComb =
+    currentState.combatants[
+      Math.min(
+        currentState.activeTurnIndex,
+        Math.max(0, currentState.combatants.length - 1),
+      )
+    ] ?? null;
+
+  // Fix Dash 1-turn rule: IMMEDIATELY clear "Dashing" & "Disengaged" from the combatant whose turn just ended!
+  if (prevActiveComb && (direction === "next" || direction === "next_round")) {
+    const rawPrevRow = rawCombs.find((c) => c.id === prevActiveComb.id);
+    const prevConds = rawPrevRow?.conditions ?? [];
+    if (prevConds.includes("Dashing") || prevConds.includes("Disengaged")) {
+      const cleanedPrevConds = prevConds.filter(
+        (c) => c !== "Dashing" && c !== "Disengaged",
+      );
+      await admin
+        .from("encounter_combatants")
+        .update({ conditions: cleanedPrevConds })
+        .eq("id", prevActiveComb.id);
+      await broadcastCampaignEventServer(
+        encRes.data.campaign_id,
+        "combat",
+        "fields_updated",
+        {
+          combatantId: prevActiveComb.id,
+          encounterId,
+          patch: { conditions: cleanedPrevConds },
+        },
+      );
+    }
+  }
+
   if (direction === "next_round") {
     await admin
       .from("encounter_combatants")
@@ -1426,16 +1459,45 @@ export async function stepEncounterTurnAction(
         movement_used: 0,
       })
       .eq("encounter_id", encounterId);
+    // Clear expired Dashing / Shield (+5 AC) across all combatants on full round advance
+    for (const r of rawCombs) {
+      const rConds = r.conditions ?? [];
+      const hadShield = rConds.includes("Shield (+5 AC)");
+      const cleaned = rConds.filter(
+        (c) =>
+          !["Dashing", "Disengaged", "Dodging", "Shield (+5 AC)"].includes(c),
+      );
+      if (cleaned.length !== rConds.length) {
+        const nextAc = hadShield ? Math.max(1, r.armor_class - 5) : r.armor_class;
+        await admin
+          .from("encounter_combatants")
+          .update({ conditions: cleaned, armor_class: nextAc })
+          .eq("id", r.id);
+      }
+    }
   } else if (direction === "next" || direction === "prev") {
     // Both Next Turn AND Prev Turn ("< Sebelum" Undo!) reset action economy & movement!
     if (activeComb) {
       resetCombatantId = activeComb.id;
-      // Clear expired per-turn statuses ("Helping", "Dashing", "Dodging", "Disengaged") when combatant's turn starts again
+      // Clear expired per-turn statuses ("Helping", "Dashing", "Dodging", "Disengaged", "Shield (+5 AC)") when combatant's turn starts again
       const rawNextRow = rawCombs.find((c) => c.id === activeComb.id);
-      const wasHelping = (rawNextRow?.conditions ?? []).includes("Helping");
-      const cleanedOwnConditions = (rawNextRow?.conditions ?? []).filter(
-        (c) => !["Helping", "Dashing", "Dodging", "Disengaged"].includes(c),
+      const rawConds = rawNextRow?.conditions ?? [];
+      const wasHelping = rawConds.includes("Helping");
+      const hadShieldReaction = rawConds.includes("Shield (+5 AC)");
+      const cleanedOwnConditions = rawConds.filter(
+        (c) =>
+          ![
+            "Helping",
+            "Dashing",
+            "Dodging",
+            "Disengaged",
+            "Shield (+5 AC)",
+          ].includes(c),
       );
+      const nextAcAfterShield =
+        hadShieldReaction && rawNextRow
+          ? Math.max(1, rawNextRow.armor_class - 5)
+          : undefined;
       await admin
         .from("encounter_combatants")
         .update({
@@ -1443,11 +1505,30 @@ export async function stepEncounterTurnAction(
           bonus_action_used: false,
           reaction_used: false,
           movement_used: 0,
-          ...(cleanedOwnConditions.length !== (rawNextRow?.conditions ?? []).length
+          ...(cleanedOwnConditions.length !== rawConds.length
             ? { conditions: cleanedOwnConditions }
+            : {}),
+          ...(nextAcAfterShield !== undefined
+            ? { armor_class: nextAcAfterShield }
             : {}),
         })
         .eq("id", activeComb.id);
+
+      if (hadShieldReaction && nextAcAfterShield !== undefined) {
+        await broadcastCampaignEventServer(
+          encRes.data.campaign_id,
+          "combat",
+          "fields_updated",
+          {
+            combatantId: activeComb.id,
+            encounterId,
+            patch: {
+              armor_class: nextAcAfterShield,
+              conditions: cleanedOwnConditions,
+            },
+          },
+        );
+      }
 
       // Official D&D 5e Help rule: if the helper's next turn starts and the Help wasn't used yet, clear "Dibantu (Advantage)"!
       if (wasHelping && direction === "next") {
@@ -2525,6 +2606,8 @@ const requestPlayerAttackSchema = z.object({
   targetCombatantId: z.string().uuid(),
   weaponName: z.string().trim().min(1).max(120),
   inventoryItemId: z.string().uuid().nullable().optional(),
+  spellId: z.string().trim().max(100).nullable().optional(),
+  isReaction: z.boolean().optional(),
 });
 
 export async function requestPlayerAttackApprovalAction(
@@ -2573,11 +2656,17 @@ export async function requestPlayerAttackApprovalAction(
   if (!attacker || !target) {
     return { ok: false, error: "Penyerang atau target tidak ditemukan." };
   }
-  if (!activeTurn || activeTurn.id !== attacker.id) {
-    return { ok: false, error: "Tunggu giliranmu sebelum mengajukan serangan." };
-  }
-  if (attacker.action_used) {
-    return { ok: false, error: "Action pada giliranmu sudah digunakan." };
+  if (d.isReaction) {
+    if (attacker.reaction_used) {
+      return { ok: false, error: "Reaction pada ronde ini sudah terpakai." };
+    }
+  } else {
+    if (!activeTurn || activeTurn.id !== attacker.id) {
+      return { ok: false, error: "Tunggu giliranmu sebelum mengajukan serangan." };
+    }
+    if (attacker.action_used && !d.spellId) {
+      return { ok: false, error: "Action pada giliranmu sudah digunakan." };
+    }
   }
   if (!attacker.character_id) {
     return { ok: false, error: "Hanya karakter milikmu yang bisa menyerang." };
@@ -2665,6 +2754,7 @@ export async function requestPlayerAttackApprovalAction(
       targetName: target.name,
       weaponName: d.weaponName,
       inventoryItemId: d.inventoryItemId ?? null,
+      spellId: d.spellId ?? null,
       damageDice: weaponInspect.damageDice,
       damageType: weaponInspect.damageType,
       rangeSummary: weaponInspect.rangeSummary,
@@ -2692,6 +2782,7 @@ const respondPlayerAttackSchema = z.object({
   targetName: z.string().trim().min(1).max(120),
   weaponName: z.string().trim().min(1).max(120),
   inventoryItemId: z.string().uuid().nullable().optional(),
+  spellId: z.string().trim().max(100).nullable().optional(),
 });
 
 export async function respondPlayerAttackApprovalAction(
@@ -2732,6 +2823,7 @@ export async function respondPlayerAttackApprovalAction(
       targetName: d.targetName,
       weaponName: d.weaponName,
       inventoryItemId: d.inventoryItemId ?? null,
+      spellId: d.spellId ?? null,
       rollMode: d.rollMode,
       summary:
         d.decision === "approve"
@@ -3625,6 +3717,362 @@ export async function activateClassCombatFeatureAction(input: {
       featureName: spec.name,
       summary,
       patch: combatantPatch,
+    },
+  };
+}
+
+/**
+ * Official D&D 5e Shield Spell (🟣 Reaction):
+ * Spends 1 available Spell Slot (Lv 1+) & Reaction to add +5 AC until the start of the caster's next turn.
+ */
+export async function castShieldReactionAction(input: {
+  encounterId: string;
+  combatantId: string;
+}): Promise<
+  CombatActionResult<{
+    newAc: number;
+    conditions: string[];
+    summary: string;
+  }>
+> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Harus login terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const [encRes, combRes] = await Promise.all([
+    admin
+      .from("encounters")
+      .select("id, campaign_id, status")
+      .eq("id", input.encounterId)
+      .maybeSingle(),
+    admin
+      .from("encounter_combatants")
+      .select("*")
+      .eq("id", input.combatantId)
+      .eq("encounter_id", input.encounterId)
+      .maybeSingle(),
+  ]);
+
+  if (!encRes.data || !combRes.data) {
+    return { ok: false, error: "Peserta combat tidak ditemukan." };
+  }
+  const comb = combRes.data;
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", encRes.data.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (!membership) return { ok: false, error: "Bukan anggota campaign ini." };
+  const isDm = membership.role === "dm";
+
+  if (!isDm && comb.reaction_used) {
+    return { ok: false, error: "Reaction ronde ini sudah terpakai." };
+  }
+  if ((comb.conditions ?? []).includes("Shield (+5 AC)")) {
+    return { ok: false, error: "Mantra Shield (+5 AC) sudah aktif!" };
+  }
+
+  let spentSlotLevel: string | null = null;
+  if (comb.character_id) {
+    const { data: charRow } = await admin
+      .from("characters")
+      .select("id, owner_id, spell_slots")
+      .eq("id", comb.character_id)
+      .maybeSingle();
+    if (!charRow) return { ok: false, error: "Karakter tidak ditemukan." };
+    if (!isDm && charRow.owner_id !== user.id) {
+      return { ok: false, error: "Hanya pemilik karakter yang bisa merapal Shield." };
+    }
+    const slots = (charRow.spell_slots ?? {}) as unknown as SpellSlotsMap;
+    const nextSlots: SpellSlotsMap = { ...slots };
+    for (const lvlKey of Object.keys(nextSlots).sort((a, b) => Number(a) - Number(b))) {
+      const pool = nextSlots[lvlKey];
+      if (pool && pool.max - (pool.used ?? 0) > 0) {
+        nextSlots[lvlKey] = { ...pool, used: (pool.used ?? 0) + 1 };
+        spentSlotLevel = lvlKey;
+        break;
+      }
+    }
+    if (!spentSlotLevel && !isDm) {
+      return { ok: false, error: "Tidak ada Spell Slot tersisa untuk merapal Shield." };
+    }
+    if (spentSlotLevel) {
+      await admin
+        .from("characters")
+        .update({ spell_slots: nextSlots as unknown as NonNullable<Json> })
+        .eq("id", charRow.id);
+    }
+  }
+
+  const nextAc = comb.armor_class + 5;
+  const nextConditions = Array.from(
+    new Set([...(comb.conditions ?? []), "Shield (+5 AC)"]),
+  );
+
+  const { error } = await admin
+    .from("encounter_combatants")
+    .update({
+      armor_class: nextAc,
+      reaction_used: true,
+      conditions: nextConditions,
+    })
+    .eq("id", comb.id);
+
+  if (error) return { ok: false, error: error.message };
+
+  const summary = `🟣 ${comb.name} merapal Shield (Reaction)! AC naik +5 → AC ${nextAc} hingga awal giliran berikutnya!`;
+
+  await admin.from("activity_log").insert({
+    campaign_id: encRes.data.campaign_id,
+    actor_id: user.id,
+    verb: "combat.reaction.shield",
+    entity_type: "encounter_combatant",
+    entity_id: comb.id,
+    summary: summary.slice(0, 300),
+    visibility: "party",
+  });
+
+  await broadcastCampaignEventServer(
+    encRes.data.campaign_id,
+    "combat",
+    "fields_updated",
+    {
+      combatantId: comb.id,
+      encounterId: encRes.data.id,
+      patch: {
+        armor_class: nextAc,
+        reaction_used: true,
+        conditions: nextConditions,
+      },
+      toastSummary: summary,
+      floatingFx: {
+        id: `shd-${Date.now()}`,
+        combatantId: comb.id,
+        text: `+5 AC (AC ${nextAc})`,
+        kind: "buff",
+      },
+    },
+  );
+
+  return {
+    ok: true,
+    data: { newAc: nextAc, conditions: nextConditions, summary },
+  };
+}
+
+/**
+ * Uses a consumable item (e.g. Potion of Healing as 🟠 Bonus Action in D&D 5e 2024)
+ * from either Battle Map Combat OR the Character Avatar HUD:
+ * deducts quantity (-1), rolls healing dice automatically, heals HP live & syncs to DB + Combat!
+ */
+export async function consumeInventoryItemAction(input: {
+  characterId: string;
+  inventoryItemId: string;
+  encounterId?: string | null;
+  combatantId?: string | null;
+}): Promise<
+  CombatActionResult<{
+    itemName: string;
+    remainingQty: number;
+    healedAmount: number;
+    newHp: number;
+    hpMax: number;
+    rollBreakdown: string | null;
+    summary: string;
+  }>
+> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Harus login terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const [charRes, itemRes] = await Promise.all([
+    admin
+      .from("characters")
+      .select("id, owner_id, campaign_id, name, hit_points_current, hit_points_max")
+      .eq("id", input.characterId)
+      .maybeSingle(),
+    admin
+      .from("character_inventory")
+      .select("id, character_id, name, category, quantity, description")
+      .eq("id", input.inventoryItemId)
+      .eq("character_id", input.characterId)
+      .maybeSingle(),
+  ]);
+
+  if (!charRes.data || !itemRes.data) {
+    return { ok: false, error: "Item atau karakter tidak ditemukan." };
+  }
+
+  const charRow = charRes.data;
+  const itemRow = itemRes.data;
+  let isDm = false;
+  if (charRow.campaign_id) {
+    const { data: mem } = await admin
+      .from("campaign_members")
+      .select("role")
+      .eq("campaign_id", charRow.campaign_id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+    isDm = mem?.role === "dm";
+  }
+
+  if (!isDm && charRow.owner_id !== user.id) {
+    return { ok: false, error: "Hanya pemilik karakter atau DM yang bisa memakai item ini." };
+  }
+
+  if (itemRow.quantity <= 0) {
+    return { ok: false, error: `Stok ${itemRow.name} sudah habis.` };
+  }
+
+  // If used inside active combat, check 🟠 Bonus Action (D&D 5e 2024 Drinking a Potion = Bonus Action!)
+  let combRow: EncounterCombatantRow | null = null;
+  if (input.encounterId && input.combatantId) {
+    const { data: c } = await admin
+      .from("encounter_combatants")
+      .select("*")
+      .eq("id", input.combatantId)
+      .eq("encounter_id", input.encounterId)
+      .maybeSingle();
+    if (c) {
+      if (!isDm && c.bonus_action_used) {
+        return {
+          ok: false,
+          error: "Bonus Action giliran ini sudah terpakai (minum Potion butuh 🟠 Bonus Action).",
+        };
+      }
+      combRow = c;
+    }
+  }
+
+  // Determine healing formula for Healing Potions
+  const lower = `${itemRow.name} ${itemRow.description ?? ""}`.toLowerCase();
+  let healExpr: string | null = null;
+  if (lower.includes("supreme")) {
+    healExpr = "10d4+20";
+  } else if (lower.includes("superior")) {
+    healExpr = "8d4+8";
+  } else if (lower.includes("greater")) {
+    healExpr = "4d4+4";
+  } else if (
+    lower.includes("healing") ||
+    lower.includes("penyembuh") ||
+    lower.includes("heal") ||
+    lower.includes("potion") ||
+    lower.includes("ramuan")
+  ) {
+    healExpr = "2d4+2";
+  }
+
+  let healedAmount = 0;
+  let rollBreakdown: string | null = null;
+  let newHp = charRow.hit_points_current;
+
+  if (healExpr) {
+    const rolled = roll(healExpr);
+    healedAmount = Math.max(1, rolled.total);
+    rollBreakdown = `${healExpr} = ${rolled.total}`;
+    newHp = Math.min(charRow.hit_points_max, charRow.hit_points_current + healedAmount);
+  }
+
+  // Deduct quantity (-1) or remove when 0
+  const remainingQty = Math.max(0, itemRow.quantity - 1);
+  if (remainingQty === 0) {
+    await admin.from("character_inventory").delete().eq("id", itemRow.id);
+  } else {
+    await admin
+      .from("character_inventory")
+      .update({ quantity: remainingQty })
+      .eq("id", itemRow.id);
+  }
+
+  if (healedAmount > 0) {
+    await admin
+      .from("characters")
+      .update({ hit_points_current: newHp })
+      .eq("id", charRow.id);
+  }
+
+  if (combRow) {
+    const combNextHp =
+      healedAmount > 0
+        ? Math.min(combRow.hp_max, combRow.hp_current + healedAmount)
+        : combRow.hp_current;
+    await admin
+      .from("encounter_combatants")
+      .update({
+        hp_current: combNextHp,
+        bonus_action_used: true,
+      })
+      .eq("id", combRow.id);
+
+    if (charRow.campaign_id) {
+      await broadcastCampaignEventServer(
+        charRow.campaign_id,
+        "combat",
+        "fields_updated",
+        {
+          combatantId: combRow.id,
+          encounterId: combRow.encounter_id,
+          patch: { hp_current: combNextHp, bonus_action_used: true },
+          toastSummary:
+            healedAmount > 0
+              ? `🧪 ${charRow.name} meminum ${itemRow.name} (${rollBreakdown}) → +${healedAmount} HP!`
+              : `🧪 ${charRow.name} menggunakan ${itemRow.name}!`,
+          ...(healedAmount > 0
+            ? {
+                floatingFx: {
+                  id: `pot-${Date.now()}`,
+                  combatantId: combRow.id,
+                  text: `+${healedAmount} HP`,
+                  kind: "heal",
+                },
+              }
+            : {}),
+        },
+      );
+    }
+  } else if (charRow.campaign_id) {
+    await broadcastCampaignEventServer(charRow.campaign_id, "character", "updated", {
+      characterId: charRow.id,
+      hpCurrent: newHp,
+      hpMax: charRow.hit_points_max,
+    });
+  }
+
+  const summary =
+    healedAmount > 0
+      ? `🧪 ${charRow.name} meminum ${itemRow.name} (${rollBreakdown}) → pulih +${healedAmount} HP (${newHp}/${charRow.hit_points_max})!`
+      : `🧪 ${charRow.name} menggunakan ${itemRow.name} (sisa ${remainingQty}×).`;
+
+  if (charRow.campaign_id) {
+    await admin.from("activity_log").insert({
+      campaign_id: charRow.campaign_id,
+      actor_id: user.id,
+      verb: "character.use_consumable",
+      entity_type: "character",
+      entity_id: charRow.id,
+      summary: summary.slice(0, 300),
+      visibility: "party",
+    });
+  }
+
+  return {
+    ok: true,
+    data: {
+      itemName: itemRow.name,
+      remainingQty,
+      healedAmount,
+      newHp,
+      hpMax: charRow.hit_points_max,
+      rollBreakdown,
+      summary,
     },
   };
 }

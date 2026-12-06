@@ -67,6 +67,13 @@ export interface PartyCombatSpell {
   higherLevel: string | null;
 }
 
+export interface PartyCombatConsumable {
+  id: string;
+  name: string;
+  quantity: number;
+  description: string | null;
+}
+
 export interface PartyCombatCharacter {
   id: string;
   owner_id: string;
@@ -85,6 +92,7 @@ export interface PartyCombatCharacter {
   spellSlots: Record<string, { max: number; used: number }>;
   ammoCounts: { arrows: number; bolts: number };
   weapons: PartyCombatWeapon[];
+  consumables: PartyCombatConsumable[];
   spells: PartyCombatSpell[];
   unarmedAttack: {
     weaponName: string;
@@ -269,7 +277,7 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
         ? admin
             .from("character_inventory")
             .select(
-              "id, character_id, name, category, quantity, equipped, damage_dice, damage_type, weapon_finesse, weapon_ranged, magic_bonus",
+              "id, character_id, name, category, quantity, equipped, damage_dice, damage_type, weapon_finesse, weapon_ranged, magic_bonus, description",
             )
             .in(
               "character_id",
@@ -288,6 +296,7 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
               weapon_finesse: boolean;
               weapon_ranged: boolean;
               magic_bonus: number;
+              description: string | null;
             }[],
           }),
       rawParty.length > 0
@@ -332,8 +341,12 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
   const abilMap = new Map(
     (abilRes.data ?? []).map((a) => [a.character_id, { str: a.str, dex: a.dex }]),
   );
-  const weaponsByChar = new Map<string, NonNullable<typeof weaponsRes.data>>();
-  for (const w of weaponsRes.data ?? []) {
+  const normalizedInvRows = (weaponsRes.data ?? []).map((w) => ({
+    ...w,
+    description: w.description ?? null,
+  }));
+  const weaponsByChar = new Map<string, typeof normalizedInvRows>();
+  for (const w of normalizedInvRows) {
     const arr = weaponsByChar.get(w.character_id) ?? [];
     arr.push(w);
     weaponsByChar.set(w.character_id, arr);
@@ -384,6 +397,15 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
       weapon: null,
     });
 
+    const charConsumables: PartyCombatConsumable[] = charInv
+      .filter((it) => it.category === "consumable" && it.quantity > 0)
+      .map((it) => ({
+        id: it.id,
+        name: it.name,
+        quantity: it.quantity,
+        description: it.description ?? null,
+      }));
+
     return {
       ...c,
       dexScore: scores.dex,
@@ -392,6 +414,7 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
         {},
       ammoCounts,
       weapons: charWeapons,
+      consumables: charConsumables,
       spells: (spellsByChar.get(c.id) ?? []).sort(
         (a, b) => a.level - b.level || a.name.localeCompare(b.name),
       ),

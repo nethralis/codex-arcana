@@ -27,10 +27,17 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { ActivityItem } from "@/lib/data/app-data";
-import type { ActiveCampaignHandout } from "@/lib/data/handouts-data";
+import type {
+  ActiveCampaignHandout,
+  HandoutPartyToken,
+  HandoutTokenScale,
+} from "@/lib/data/handouts-data";
 import type { SkillCheckRequestView } from "@/lib/data/skill-checks-data";
 import type { CampaignLiveExtras } from "@/lib/data/player-hud-data";
-import { dismissHandoutAction } from "@/app/(app)/handouts/actions";
+import {
+  dismissHandoutAction,
+  updateHandoutPartyTokensAction,
+} from "@/app/(app)/handouts/actions";
 import { cancelSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions";
 import {
   applyPartyRestAction,
@@ -40,7 +47,11 @@ import { resolvePlayerActionProposalAction } from "@/app/(app)/campaigns/live-ac
 import { respondPlayerAttackApprovalAction } from "@/app/(app)/combat/actions";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
-import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
+import {
+  fetchCampaignLiveDeduped,
+  type CampaignLivePartyMember,
+} from "@/lib/realtime/campaign-live-client";
+import { HandoutInteractiveViewer } from "@/components/handouts/live-handout-overlay";
 import {
   useDmLiveFeedStore,
   type LiveFeedEntry,
@@ -98,6 +109,8 @@ interface DmLiveSnapshot {
   activeEncounterName: string | null;
   skillCheckRequests: SkillCheckRequestView[];
   activeHandout: ActiveCampaignHandout | null;
+  activeHandouts: ActiveCampaignHandout[];
+  partyMembers: CampaignLivePartyMember[];
 }
 
 type DmHubTab = "controls" | "history";
@@ -127,9 +140,18 @@ export function DmActionHub({
   const requestOpenGallery = useDmGalleryStore((s) => s.requestOpenGallery);
   const [hubOpen, setHubOpen] = useState(false);
   useBodyScrollLock(hubOpen);
+  const [hubOffset, setHubOffset] = useState({ x: 0, y: 0 });
+  const hubDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
   const [activeTab, setActiveTab] = useState<DmHubTab>("controls");
   const [skillDialogOpen, setSkillDialogOpen] = useState(false);
-  const [handoutPreviewOpen, setHandoutPreviewOpen] = useState(false);
+  const [handoutPreviewId, setHandoutPreviewId] = useState<string | null>(null);
+  const [previewPinId, setPreviewPinId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [resolvingProposalId, setResolvingProposalId] = useState<string | null>(
     null,
@@ -191,12 +213,26 @@ export function DmActionHub({
     [liveState, campaignId, initialSkillChecks],
   );
 
-  const effectiveHandout = useMemo(
+  const effectiveHandouts = useMemo<ActiveCampaignHandout[]>(() => {
+    if (liveState?.campaignId === campaignId) {
+      return liveState.activeHandouts.filter((h) => h.is_active);
+    }
+    return initialHandout && initialHandout.is_active ? [initialHandout] : [];
+  }, [liveState, campaignId, initialHandout]);
+
+  const effectiveHandout = effectiveHandouts[0] ?? null;
+
+  const effectivePartyMembers = useMemo<CampaignLivePartyMember[]>(
+    () => (liveState?.campaignId === campaignId ? liveState.partyMembers : []),
+    [liveState, campaignId],
+  );
+
+  const previewHandout = useMemo(
     () =>
-      liveState?.campaignId === campaignId
-        ? liveState.activeHandout
-        : initialHandout,
-    [liveState, campaignId, initialHandout],
+      handoutPreviewId
+        ? effectiveHandouts.find((h) => h.id === handoutPreviewId) ?? null
+        : null,
+    [handoutPreviewId, effectiveHandouts],
   );
 
   const effectiveShopOpen =
@@ -241,6 +277,12 @@ export function DmActionHub({
       const json = await fetchCampaignLiveDeduped(campaignId, { force });
       if (seq !== fetchSeqRef.current || !json) return;
 
+      const nextHandouts = Array.isArray(json.activeHandouts)
+        ? json.activeHandouts.filter((h) => h.is_active)
+        : json.activeHandout && json.activeHandout.is_active
+          ? [json.activeHandout]
+          : [];
+
       setLiveState({
         campaignId,
         shopOpen: Boolean(json.shopOpen),
@@ -249,11 +291,19 @@ export function DmActionHub({
         skillCheckRequests: Array.isArray(json.skillCheckRequests)
           ? json.skillCheckRequests
           : [],
-        activeHandout: json.activeHandout ?? null,
+        activeHandout: nextHandouts[0] ?? null,
+        activeHandouts: nextHandouts,
+        partyMembers: Array.isArray(json.partyMembers) ? json.partyMembers : [],
       });
     },
     [campaignId],
   );
+
+  // Ensure DM sees full multi-handout list & party members whenever opening the Hub or Skill Dialog
+  useEffect(() => {
+    if (!hubOpen && !skillDialogOpen) return;
+    void fetchLive(false);
+  }, [hubOpen, skillDialogOpen, fetchLive]);
 
   useCampaignRealtime({
     campaignId,
@@ -489,6 +539,8 @@ export function DmActionHub({
               typeof meta.inventoryItemId === "string"
                 ? meta.inventoryItemId
                 : null,
+            spellId:
+              typeof meta.spellId === "string" ? meta.spellId : null,
             damageDice:
               typeof meta.damageDice === "string" ? meta.damageDice : null,
             damageType:
@@ -610,42 +662,105 @@ export function DmActionHub({
       // 6. Instant Shop / Handout state updates without HTTP round-trip
       if (eventType === "shop" && meta && typeof meta.shopOpen === "boolean") {
         const nextOpen = meta.shopOpen;
-        setLiveState((prev) => ({
-          campaignId,
-          shopOpen: nextOpen,
-          hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
-          activeEncounterName:
-            prev?.activeEncounterName ?? initialExtras.activeEncounterName,
-          skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
-          activeHandout: prev?.activeHandout ?? initialHandout,
-        }));
+        setLiveState((prev) => {
+          const baseHandouts =
+            prev?.activeHandouts ??
+            (initialHandout && initialHandout.is_active ? [initialHandout] : []);
+          return {
+            campaignId,
+            shopOpen: nextOpen,
+            hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+            activeEncounterName:
+              prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+            skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+            activeHandout: baseHandouts[0] ?? null,
+            activeHandouts: baseHandouts,
+            partyMembers: prev?.partyMembers ?? [],
+          };
+        });
         return;
       }
 
       if (eventType === "handout" && meta) {
+        if (typeof meta.handoutId === "string" && Array.isArray(meta.partyTokens)) {
+          const tid = meta.handoutId;
+          const nextTokens = meta.partyTokens as HandoutPartyToken[];
+          const nextScale = (meta.tokenScale as HandoutTokenScale) ?? "medium";
+          setLiveState((prev) => {
+            const baseHandouts =
+              prev?.activeHandouts ??
+              (initialHandout && initialHandout.is_active ? [initialHandout] : []);
+            const updated = baseHandouts.map((h) =>
+              h.id === tid
+                ? { ...h, partyTokens: nextTokens, tokenScale: nextScale }
+                : h,
+            );
+            return {
+              campaignId,
+              shopOpen: prev?.shopOpen ?? initialShopOpen,
+              hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+              activeEncounterName:
+                prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+              skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+              activeHandout: updated[0] ?? null,
+              activeHandouts: updated,
+              partyMembers: prev?.partyMembers ?? [],
+            };
+          });
+          return;
+        }
         if (meta.dismissed === true) {
-          setLiveState((prev) => ({
-            campaignId,
-            shopOpen: prev?.shopOpen ?? initialShopOpen,
-            hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
-            activeEncounterName:
-              prev?.activeEncounterName ?? initialExtras.activeEncounterName,
-            skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
-            activeHandout: null,
-          }));
+          const dismissedId =
+            typeof meta.handoutId === "string" ? meta.handoutId : null;
+          setLiveState((prev) => {
+            const baseHandouts =
+              prev?.activeHandouts ??
+              (initialHandout && initialHandout.is_active ? [initialHandout] : []);
+            const remaining = dismissedId
+              ? baseHandouts.filter((h) => h.id !== dismissedId)
+              : [];
+            return {
+              campaignId,
+              shopOpen: prev?.shopOpen ?? initialShopOpen,
+              hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+              activeEncounterName:
+                prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+              skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+              activeHandout: remaining[0] ?? null,
+              activeHandouts: remaining,
+              partyMembers: prev?.partyMembers ?? [],
+            };
+          });
           return;
         }
         if (meta.handout && typeof meta.handout === "object") {
           const h = meta.handout as ActiveCampaignHandout;
-          setLiveState((prev) => ({
-            campaignId,
-            shopOpen: prev?.shopOpen ?? initialShopOpen,
-            hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
-            activeEncounterName:
-              prev?.activeEncounterName ?? initialExtras.activeEncounterName,
-            skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
-            activeHandout: { ...h, pins: Array.isArray(h.pins) ? h.pins : [] },
-          }));
+          const normalized: ActiveCampaignHandout = {
+            ...h,
+            pins: Array.isArray(h.pins) ? h.pins : [],
+            partyTokens: Array.isArray(h.partyTokens) ? h.partyTokens : [],
+            tokenScale: h.tokenScale ?? "medium",
+          };
+          setLiveState((prev) => {
+            const baseHandouts =
+              prev?.activeHandouts ??
+              (initialHandout && initialHandout.is_active ? [initialHandout] : []);
+            const nextList = [
+              normalized,
+              ...baseHandouts.filter((x) => x.id !== normalized.id),
+            ].slice(0, 8);
+            return {
+              campaignId,
+              shopOpen: prev?.shopOpen ?? initialShopOpen,
+              hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+              activeEncounterName:
+                prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+              skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+              activeHandout: nextList[0] ?? null,
+              activeHandouts: nextList,
+              partyMembers: prev?.partyMembers ?? [],
+            };
+          });
           return;
         }
         // Private handout or fallback -> bypass cache and fetch immediately
@@ -667,15 +782,28 @@ export function DmActionHub({
         }>
       ).detail;
       if (!detail || detail.campaignId !== campaignId) return;
-      setLiveState((prev) => ({
-        campaignId,
-        shopOpen: prev?.shopOpen ?? initialShopOpen,
-        hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
-        activeEncounterName:
-          prev?.activeEncounterName ?? initialExtras.activeEncounterName,
-        skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
-        activeHandout: detail.handout ?? null,
-      }));
+      setLiveState((prev) => {
+        const baseHandouts =
+          prev?.activeHandouts ??
+          (initialHandout && initialHandout.is_active ? [initialHandout] : []);
+        const nextList = detail.handout
+          ? [
+              detail.handout,
+              ...baseHandouts.filter((x) => x.id !== detail.handout!.id),
+            ].slice(0, 8)
+          : [];
+        return {
+          campaignId,
+          shopOpen: prev?.shopOpen ?? initialShopOpen,
+          hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+          activeEncounterName:
+            prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+          skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+          activeHandout: nextList[0] ?? null,
+          activeHandouts: nextList,
+          partyMembers: prev?.partyMembers ?? [],
+        };
+      });
     }
     window.addEventListener("codex:handout-live", onLocalHandout);
     return () => {
@@ -687,28 +815,83 @@ export function DmActionHub({
     initialExtras.hasActiveCombat,
     initialExtras.activeEncounterName,
     initialSkillChecks,
+    initialHandout,
   ]);
 
-  function handleDismissHandout() {
+  function handleDismissHandout(handoutId?: string) {
     startTransition(async () => {
-      const res = await dismissHandoutAction(campaignId);
+      const res = await dismissHandoutAction(campaignId, handoutId);
       if (!res.ok) {
         toast.error(res.error ?? "Gagal menutup handout.");
         return;
       }
-      setHandoutPreviewOpen(false);
-      setLiveState((prev) => ({
+      if (!handoutId || handoutPreviewId === handoutId) {
+        setHandoutPreviewId(null);
+      }
+      setLiveState((prev) => {
+        const baseHandouts =
+          prev?.activeHandouts ??
+          (initialHandout && initialHandout.is_active ? [initialHandout] : []);
+        const remaining = handoutId
+          ? baseHandouts.filter((h) => h.id !== handoutId)
+          : [];
+        return {
+          campaignId,
+          shopOpen: prev?.shopOpen ?? initialShopOpen,
+          hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+          activeEncounterName:
+            prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+          skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+          activeHandout: remaining[0] ?? null,
+          activeHandouts: remaining,
+          partyMembers: prev?.partyMembers ?? [],
+        };
+      });
+      toast.success(
+        handoutId
+          ? "Handout dimatikan dari layar pemain."
+          : "Semua handout ditarik kembali dari layar pemain.",
+        { id: "dm-handout-status" },
+      );
+    });
+  }
+
+  function handleSaveHandoutTokens(
+    handoutId: string,
+    partyTokens: HandoutPartyToken[],
+    tokenScale: HandoutTokenScale,
+  ) {
+    // Optimistically update DM state immediately
+    setLiveState((prev) => {
+      const baseHandouts =
+        prev?.activeHandouts ??
+        (initialHandout && initialHandout.is_active ? [initialHandout] : []);
+      const updated = baseHandouts.map((h) =>
+        h.id === handoutId ? { ...h, partyTokens, tokenScale } : h,
+      );
+      return {
         campaignId,
         shopOpen: prev?.shopOpen ?? initialShopOpen,
         hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
         activeEncounterName:
           prev?.activeEncounterName ?? initialExtras.activeEncounterName,
         skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
-        activeHandout: null,
-      }));
-      toast.success("Handout ditarik kembali dari layar pemain.", {
-        id: "dm-handout-status",
+        activeHandout: updated[0] ?? null,
+        activeHandouts: updated,
+        partyMembers: prev?.partyMembers ?? [],
+      };
+    });
+
+    startTransition(async () => {
+      const res = await updateHandoutPartyTokensAction({
+        campaignId,
+        handoutId,
+        partyTokens,
+        tokenScale,
       });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal menyinkronkan token party.");
+      }
     });
   }
 
@@ -723,15 +906,22 @@ export function DmActionHub({
         toast.error(res.error ?? "Gagal mengubah status toko.");
         return;
       }
-      setLiveState((prev) => ({
-        campaignId,
-        shopOpen: nextOpen,
-        hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
-        activeEncounterName:
-          prev?.activeEncounterName ?? initialExtras.activeEncounterName,
-        skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
-        activeHandout: prev?.activeHandout ?? initialHandout,
-      }));
+      setLiveState((prev) => {
+        const baseHandouts =
+          prev?.activeHandouts ??
+          (initialHandout && initialHandout.is_active ? [initialHandout] : []);
+        return {
+          campaignId,
+          shopOpen: nextOpen,
+          hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+          activeEncounterName:
+            prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+          skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
+          activeHandout: baseHandouts[0] ?? null,
+          activeHandouts: baseHandouts,
+          partyMembers: prev?.partyMembers ?? [],
+        };
+      });
       toast.success(
         nextOpen
           ? "Toko Desa dibuka untuk seluruh pemain!"
@@ -861,6 +1051,7 @@ export function DmActionHub({
         targetName: req.targetName,
         weaponName: req.weaponName,
         inventoryItemId: req.inventoryItemId,
+        spellId: req.spellId ?? null,
       });
       if (!res.ok) {
         toast.error(res.error ?? "Gagal memproses izin serang.");
@@ -889,11 +1080,50 @@ export function DmActionHub({
     <>
       {/* Unified Anti-Collision Vertical Stack for DM (Top -> Bottom: Soft Refresh -> 👑 Aksi DM) */}
       <div className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
-        {/* Expanded DM Control Center Panel */}
+        {/* Expanded DM Control Center Panel (Draggable on Desktop!) */}
         {hubOpen && (
-          <div className="mb-1 flex max-h-[calc(100dvh-8.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-[calc(100vw-2rem)] max-w-[352px] flex-col overflow-hidden rounded-xl border border-gold/55 bg-obsidian/95 shadow-[0_20px_60px_rgba(0,0,0,0.88)] backdrop-blur-md">
-            {/* Header + Tabs */}
-            <div className="border-b border-border bg-gradient-to-r from-[#282012] via-obsidian to-[#151a24] px-3.5 pt-2.5 pb-2 space-y-2">
+          <div
+            style={
+              hubOffset.x !== 0 || hubOffset.y !== 0
+                ? { transform: `translate3d(${hubOffset.x}px, ${hubOffset.y}px, 0)` }
+                : undefined
+            }
+            className="mb-1 flex max-h-[calc(100dvh-8.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-[calc(100vw-2rem)] max-w-[352px] flex-col overflow-hidden rounded-xl border border-gold/55 bg-obsidian/95 shadow-[0_20px_60px_rgba(0,0,0,0.88)] backdrop-blur-md"
+          >
+            {/* Header + Tabs (Desktop drag handle on header bar) */}
+            <div
+              onPointerDown={(e) => {
+                if ((e.target as HTMLElement).closest("button")) return;
+                if (typeof window !== "undefined" && window.innerWidth < 640) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                hubDragRef.current = {
+                  pointerId: e.pointerId,
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  origX: hubOffset.x,
+                  origY: hubOffset.y,
+                };
+              }}
+              onPointerMove={(e) => {
+                const drag = hubDragRef.current;
+                if (!drag || drag.pointerId !== e.pointerId) return;
+                setHubOffset({
+                  x: Math.max(-720, Math.min(80, drag.origX + (e.clientX - drag.startX))),
+                  y: Math.max(-420, Math.min(80, drag.origY + (e.clientY - drag.startY))),
+                });
+              }}
+              onPointerUp={(e) => {
+                if (hubDragRef.current?.pointerId === e.pointerId) {
+                  hubDragRef.current = null;
+                }
+              }}
+              onPointerCancel={(e) => {
+                if (hubDragRef.current?.pointerId === e.pointerId) {
+                  hubDragRef.current = null;
+                }
+              }}
+              className="border-b border-border bg-gradient-to-r from-[#282012] via-obsidian to-[#151a24] px-3.5 pt-2.5 pb-2 space-y-2 sm:cursor-grab sm:active:cursor-grabbing select-none"
+            >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <Crown className="size-4 text-gold-bright shrink-0" />
@@ -1248,47 +1478,77 @@ export function DmActionHub({
                     </Badge>
                   </div>
 
-                  {hasActiveHandout && effectiveHandout ? (
-                    <div className="rounded-md border border-gold/35 bg-abyss/80 p-2 space-y-2">
-                      <div className="flex items-center gap-2.5">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={effectiveHandout.image_url}
-                          alt={effectiveHandout.title}
-                          className="size-11 shrink-0 rounded border border-gold/40 object-cover bg-obsidian"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-semibold text-gold-bright">
-                            {effectiveHandout.title}
-                          </p>
-                          <p className="truncate text-[10px] text-ink-muted">
-                            {effectiveHandout.target_user_ids &&
-                            effectiveHandout.target_user_ids.length > 0
-                              ? `Privat (${effectiveHandout.target_user_ids.length} Pemain)`
-                              : "Tampil ke Semua Pemain"}
-                          </p>
+                  {effectiveHandouts.length > 0 ? (
+                    <div className="space-y-2">
+                      {effectiveHandouts.length > 1 && (
+                        <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                          <span className="text-gold-bright font-semibold">
+                            {effectiveHandouts.length} Handout Aktif (Multi-Tab)
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => handleDismissHandout()}
+                            className="text-crimson-soft hover:underline font-semibold"
+                          >
+                            Matikan Semua
+                          </button>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          onClick={() => setHandoutPreviewOpen(true)}
-                          className="flex-1 border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15"
+                      )}
+                      {effectiveHandouts.map((h) => (
+                        <div
+                          key={h.id}
+                          className="rounded-md border border-gold/35 bg-abyss/80 p-2 space-y-2"
                         >
-                          <Eye className="size-3" /> Pratinjau
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          disabled={isPending}
-                          onClick={handleDismissHandout}
-                          className="flex-1 bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90"
-                        >
-                          <EyeOff className="size-3" /> Stop Tampilkan
-                        </Button>
-                      </div>
+                          <div className="flex items-center gap-2.5">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={h.image_url}
+                              alt={h.title}
+                              className="size-10 shrink-0 rounded border border-gold/40 object-cover bg-obsidian"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-semibold text-gold-bright">
+                                {h.title}
+                              </p>
+                              <p className="truncate text-[10px] text-ink-muted">
+                                {h.target_user_ids && h.target_user_ids.length > 0
+                                  ? `Privat (${h.target_user_ids.length} Pemain)`
+                                  : "Semua Pemain"}
+                                {(h.partyTokens?.length ?? 0) > 0
+                                  ? ` · ${h.partyTokens!.length} Token`
+                                  : ""}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => {
+                                setPreviewPinId(null);
+                                setHandoutPreviewId(h.id);
+                              }}
+                              className="flex-1 border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15"
+                            >
+                              <Eye className="size-3" />{" "}
+                              {h.kind === "map" || h.kind === "scene"
+                                ? "Atur Token / Lihat"
+                                : "Pratinjau"}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="xs"
+                              disabled={isPending}
+                              onClick={() => handleDismissHandout(h.id)}
+                              className="bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90 px-2.5"
+                            >
+                              ✕ Matikan
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   ) : (
                     <p className="text-[11px] text-ink-muted">
@@ -1548,43 +1808,56 @@ export function DmActionHub({
         </button>
       </div>
 
-      {/* Quick Send Skill Check Dialog from 👑 Aksi DM */}
+      {/* Quick Send Skill Check Dialog from 👑 Aksi DM (Draggable + Multi-Target) */}
       <DmSkillCheckDialog
         open={skillDialogOpen}
         onOpenChange={setSkillDialogOpen}
         campaignId={campaignId}
         rulesetId={rulesetId}
         targetMode="all"
+        partyMembers={effectivePartyMembers}
       />
 
-      {/* Active Handout Preview Modal for DM */}
-      {effectiveHandout && (
-        <Dialog open={handoutPreviewOpen} onOpenChange={setHandoutPreviewOpen}>
-          <DialogContent className="max-w-[94vw] sm:max-w-2xl max-h-[90dvh] overflow-y-auto border-gold/45 bg-obsidian text-parchment">
+      {/* Active Handout Interactive DM Modal (Drag Party Tokens + Size Kecil/Sedang/Besar + Zoom) */}
+      {previewHandout && (
+        <Dialog
+          open={Boolean(previewHandout)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setHandoutPreviewId(null);
+              setPreviewPinId(null);
+            }
+          }}
+        >
+          <DialogContent className="max-w-[95vw] sm:max-w-3xl max-h-[92dvh] overflow-y-auto overflow-x-hidden border-gold/45 bg-obsidian text-parchment">
             <DialogHeader>
               <DialogTitle className="font-display text-lg text-gold-bright">
-                Pratinjau Handout: {effectiveHandout.title}
+                Handout Aktif (DM): {previewHandout.title}
               </DialogTitle>
-              {effectiveHandout.subtitle && (
+              {previewHandout.subtitle && (
                 <DialogDescription className="text-xs text-ink-secondary">
-                  {effectiveHandout.subtitle}
+                  {previewHandout.subtitle}
                 </DialogDescription>
               )}
             </DialogHeader>
-            <div className="overflow-hidden rounded-md border border-gold/30 bg-abyss">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={effectiveHandout.image_url}
-                alt={effectiveHandout.title}
-                className="mx-auto max-h-[60dvh] w-auto object-contain"
-              />
-            </div>
+            <HandoutInteractiveViewer
+              key={previewHandout.id}
+              handout={previewHandout}
+              selectedPinId={previewPinId}
+              onSelectPin={setPreviewPinId}
+              canEditPartyTokens
+              partyMembers={effectivePartyMembers}
+              isSavingTokens={isPending}
+              onSavePartyTokens={(tokens, scale) =>
+                handleSaveHandoutTokens(previewHandout.id, tokens, scale)
+              }
+            />
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
                 size="xs"
                 variant="outline"
-                onClick={() => setHandoutPreviewOpen(false)}
+                onClick={() => setHandoutPreviewId(null)}
                 className="border-border bg-surface text-parchment"
               >
                 Tutup
@@ -1593,10 +1866,10 @@ export function DmActionHub({
                 type="button"
                 size="xs"
                 disabled={isPending}
-                onClick={handleDismissHandout}
+                onClick={() => handleDismissHandout(previewHandout.id)}
                 className="bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90"
               >
-                <EyeOff className="size-3.5" /> Stop Tampilkan
+                <EyeOff className="size-3.5" /> ✕ Matikan Handout Ini
               </Button>
             </div>
           </DialogContent>

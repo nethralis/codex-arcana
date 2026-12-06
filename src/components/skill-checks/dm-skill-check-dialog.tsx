@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
   CheckCircle2,
   Clock,
   Dices,
+  GripHorizontal,
   Loader2,
   Lock,
   Send,
@@ -15,6 +16,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
 import {
   ABILITIES,
   ABILITY_NAMES,
@@ -60,6 +62,7 @@ interface DmSkillCheckDialogProps {
   rulesetId?: string;
   targetMode: "single" | "all";
   targetMember?: DmSkillCheckTarget | null;
+  partyMembers?: DmSkillCheckTarget[];
 }
 
 export function DmSkillCheckDialog({
@@ -69,6 +72,7 @@ export function DmSkillCheckDialog({
   rulesetId = "dnd5e-2024",
   targetMode,
   targetMember,
+  partyMembers: initialPartyMembers,
 }: DmSkillCheckDialogProps) {
   const [isPending, startTransition] = useTransition();
 
@@ -80,6 +84,74 @@ export function DmSkillCheckDialog({
   const [dcText, setDcText] = useState<string>("13");
   const [hideDc, setHideDc] = useState<boolean>(true);
   const [rollMode, setRollMode] = useState<RollMode>("normal");
+
+  // Multi-player target selection ("Semua Pemain" vs specific checked players)
+  const [fetchedMembers, setFetchedMembers] = useState<DmSkillCheckTarget[]>([]);
+  const [targetScope, setTargetScope] = useState<"all" | "selected">("all");
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+
+  // Draggable modal offset on desktop/laptop so DM can read Panduan Cerita behind it
+  const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragStartRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  const partyList =
+    initialPartyMembers && initialPartyMembers.length > 0
+      ? initialPartyMembers
+      : fetchedMembers;
+
+  useEffect(() => {
+    if (!open || targetMode === "single" || (initialPartyMembers && initialPartyMembers.length > 0)) {
+      return;
+    }
+    let cancelled = false;
+    void fetchCampaignLiveDeduped(campaignId).then((json) => {
+      if (cancelled || !json?.partyMembers) return;
+      setFetchedMembers(json.partyMembers);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, targetMode, initialPartyMembers, campaignId]);
+
+  function handleDragHeaderDown(e: React.PointerEvent<HTMLDivElement>) {
+    if ((e.target as HTMLElement).closest("button")) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStartRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: dragOffset.x,
+      origY: dragOffset.y,
+    };
+  }
+
+  function handleDragHeaderMove(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragStartRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    setDragOffset({
+      x: Math.max(-420, Math.min(420, drag.origX + (e.clientX - drag.startX))),
+      y: Math.max(-260, Math.min(260, drag.origY + (e.clientY - drag.startY))),
+    });
+  }
+
+  function handleDragHeaderUp(e: React.PointerEvent<HTMLDivElement>) {
+    if (dragStartRef.current?.pointerId === e.pointerId) {
+      dragStartRef.current = null;
+    }
+  }
+
+  function togglePlayerSelection(uid: string) {
+    setTargetScope("selected");
+    setSelectedUserIds((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid],
+    );
+  }
 
   const isInitiativeSelected =
     checkType === "ability" && skillKey === "initiative";
@@ -119,11 +191,29 @@ export function DmSkillCheckDialog({
       return;
     }
 
+    if (
+      targetMode !== "single" &&
+      targetScope === "selected" &&
+      selectedUserIds.length === 0
+    ) {
+      toast.error("Centang minimal 1 pemain atau pilih Semua Pemain.");
+      return;
+    }
+
     startTransition(async () => {
+      const effectiveMode =
+        targetMode === "single"
+          ? "single"
+          : targetScope === "selected" && selectedUserIds.length > 0
+            ? "selected"
+            : "all";
+
       const res = await createSkillCheckRequestAction({
         campaignId,
-        targetMode,
+        targetMode: effectiveMode,
         targetUserId: targetMode === "single" ? targetMember?.userId : undefined,
+        targetUserIds:
+          effectiveMode === "selected" ? selectedUserIds : undefined,
         characterId:
           targetMode === "single" ? (targetMember?.characterId ?? null) : null,
         checkType,
@@ -140,7 +230,7 @@ export function DmSkillCheckDialog({
 
       const checkName = isInitiativeSelected ? "Initiative (DEX)" : "cek skill";
       toast.success(
-        targetMode === "all"
+        effectiveMode !== "single"
           ? `Permintaan ${checkName} dikirim ke ${res.data.count} pemain secara live!`
           : `Permintaan ${checkName} dikirim ke ${targetMember?.characterName ?? targetMember?.displayName ?? "pemain"}!`,
       );
@@ -149,18 +239,45 @@ export function DmSkillCheckDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border-gold/40 bg-obsidian text-parchment sm:max-w-md">
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setDragOffset({ x: 0, y: 0 });
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent
+        style={
+          dragOffset.x !== 0 || dragOffset.y !== 0
+            ? {
+                transform: `translate(calc(-50% + ${dragOffset.x}px), calc(-50% + ${dragOffset.y}px))`,
+              }
+            : undefined
+        }
+        className="max-h-[88dvh] overflow-y-auto overflow-x-hidden border-gold/40 bg-obsidian text-parchment sm:max-w-md"
+      >
+        <div
+          onPointerDown={handleDragHeaderDown}
+          onPointerMove={handleDragHeaderMove}
+          onPointerUp={handleDragHeaderUp}
+          onPointerCancel={handleDragHeaderUp}
+          title="Seret untuk memindahkan posisi pop-up agar tidak menutupi cerita"
+          className="hidden sm:flex -mt-2 -mx-2 mb-1 cursor-grab active:cursor-grabbing items-center justify-center gap-1.5 rounded-t border-b border-border/60 bg-abyss/70 py-1 text-[10px] text-ink-muted select-none hover:text-gold-bright"
+        >
+          <GripHorizontal className="size-3.5" />
+          <span>Seret untuk geser pop-up</span>
+        </div>
+
         <DialogHeader>
           <DialogTitle className="font-display text-xl text-gold-bright flex items-center gap-2">
             <ShieldCheck className="size-5" />
             {targetMode === "all"
-              ? "Beri Izin Cek Skill — Semua Party"
+              ? "Beri Izin Cek Skill"
               : "Beri Izin Cek Skill"}
           </DialogTitle>
           <DialogDescription className="text-xs text-ink-secondary">
             {targetMode === "all" ? (
-              "Kirim permintaan lempar dadu real-time ke seluruh pemain di campaign ini."
+              "Pilih Semua Pemain atau centang 1–2 pemain tertentu — notif roll muncul live di layar mereka."
             ) : (
               <>
                 Target:{" "}
@@ -176,6 +293,71 @@ export function DmSkillCheckDialog({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Target Player Picker (Semua Pemain vs Centang Pemain Spesifik) */}
+          {targetMode !== "single" && partyList.length > 0 && (
+            <div className="space-y-1.5 rounded-md border border-border bg-abyss/80 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs inline-flex items-center gap-1.5">
+                  <Users className="size-3.5 text-gold" /> Target Pemain
+                </Label>
+                <div className="inline-flex rounded border border-border bg-obsidian p-0.5 text-[10.5px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTargetScope("all");
+                      setSelectedUserIds([]);
+                    }}
+                    className={cn(
+                      "rounded-xs px-2 py-0.5 font-semibold transition-colors",
+                      targetScope === "all"
+                        ? "bg-gold text-abyss"
+                        : "text-ink-muted hover:text-parchment",
+                    )}
+                  >
+                    Semua ({partyList.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTargetScope("selected")}
+                    className={cn(
+                      "rounded-xs px-2 py-0.5 font-semibold transition-colors",
+                      targetScope === "selected"
+                        ? "bg-gold text-abyss"
+                        : "text-ink-muted hover:text-parchment",
+                    )}
+                  >
+                    Pilih ({selectedUserIds.length})
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {partyList.map((m) => {
+                  const checked =
+                    targetScope === "all" || selectedUserIds.includes(m.userId);
+                  return (
+                    <button
+                      key={m.userId}
+                      type="button"
+                      onClick={() => togglePlayerSelection(m.userId)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                        targetScope === "selected" && checked
+                          ? "border-gold bg-gold/20 text-gold-bright font-semibold"
+                          : targetScope === "all"
+                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                            : "border-border bg-obsidian text-ink-muted hover:text-parchment",
+                      )}
+                    >
+                      <span>{checked ? "☑" : "☐"}</span>
+                      <span className="max-w-[130px] truncate">
+                        {m.characterName ?? m.displayName}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {/* Check Type Switcher */}
           <div className="space-y-1.5">
             <Label className="text-xs">Jenis Pengecekan</Label>

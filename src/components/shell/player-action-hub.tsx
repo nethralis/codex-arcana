@@ -34,7 +34,11 @@ import type {
 import type { VillageShopCatalog } from "@/game/adventures/shops";
 import { formatCheckWithModifier } from "@/game/skills/check-engine";
 import { resolveSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions";
-import { resolveAttackAction } from "@/app/(app)/combat/actions";
+import {
+  castCombatSpellAction,
+  castShieldReactionAction,
+  resolveAttackAction,
+} from "@/app/(app)/combat/actions";
 import { abilityModifier } from "@/game/rules/core";
 import { roll, type RollMode } from "@/game/dice";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
@@ -481,11 +485,15 @@ export function PlayerActionHub({
             meta.rollMode === "advantage" || meta.rollMode === "disadvantage"
               ? meta.rollMode
               : "normal";
+          const spellId =
+            typeof meta.spellId === "string" && meta.spellId
+              ? meta.spellId
+              : null;
           if (encId && attackerId && targetId) {
             addApprovedPrompt({
               requestId: reqId,
               campaignId,
-              kind: "attack",
+              kind: spellId ? "spell" : "attack",
               encounterId: encId,
               attackerId,
               targetId,
@@ -499,6 +507,7 @@ export function PlayerActionHub({
                 typeof meta.inventoryItemId === "string"
                   ? meta.inventoryItemId
                   : null,
+              spellId,
               rollMode,
               createdAt: new Date().toISOString(),
             });
@@ -997,6 +1006,71 @@ export function PlayerActionHub({
             }
           },
         });
+        await fetchLive({ force: true });
+      } else if (
+        prompt.spellId === "__shield_reaction__" &&
+        prompt.encounterId &&
+        prompt.attackerId
+      ) {
+        const res = await castShieldReactionAction({
+          encounterId: prompt.encounterId,
+          combatantId: prompt.attackerId,
+        });
+        if (!res.ok || !res.data) {
+          toast.error(res.error ?? "Gagal merapal Shield.");
+          return;
+        }
+        removeApprovedPrompt(prompt.requestId);
+        toast.success(res.data.summary);
+        await fetchLive({ force: true });
+      } else if (
+        prompt.spellId &&
+        prompt.encounterId &&
+        prompt.attackerId
+      ) {
+        const res = await castCombatSpellAction({
+          campaignId,
+          encounterId: prompt.encounterId,
+          casterCombatantId: prompt.attackerId,
+          spellId: prompt.spellId,
+          targetCombatantId: prompt.targetId,
+          rollMode: prompt.rollMode,
+        });
+        if (!res.ok || !res.data) {
+          toast.error(res.error ?? "Gagal merapal mantra.");
+          return;
+        }
+        removeApprovedPrompt(prompt.requestId);
+        const d = res.data;
+        if (d.category === "attack" && d.attackResolution) {
+          const r = d.attackResolution;
+          useDiceOverlayStore.getState().triggerRoll({
+            title: `${d.spellName} → ${d.targetName ?? "Target"}`,
+            subtitle: `${d.casterName} · Diizinkan DM`,
+            naturalD20: r.naturalD20,
+            d20Rolls: r.d20Rolls,
+            mode: r.mode,
+            modifier: r.attackBonus,
+            total: r.attackTotal,
+            breakdown: r.isHit
+              ? `Damage: ${r.damageTotal} (${r.damageBreakdown ?? r.damageFormula})`
+              : `vs AC ${r.targetAc}`,
+            outcomeLabel: r.isCrit
+              ? `CRITICAL HIT! -${r.damageTotal} HP`
+              : r.isHit
+                ? `KENA! -${r.damageTotal} HP`
+                : "MELESET!",
+            outcomeTone: r.isCrit
+              ? "crit"
+              : r.isHit
+                ? "success"
+                : r.isFumble
+                  ? "fumble"
+                  : "fail",
+          });
+        } else {
+          toast.success(d.summary);
+        }
         await fetchLive({ force: true });
       } else {
         // Approved Spell / Cantrip proposal -> player triggers their own d20 spell roll!

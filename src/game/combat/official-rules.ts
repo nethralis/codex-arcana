@@ -387,7 +387,7 @@ export function detectOpportunityAttackers(params: {
   toY: number;
   combatants: readonly OpportunityAttackCandidate[];
 }): OpportunityAttackTrigger[] {
-  if (params.moverKind !== "pc") return [];
+  if (params.moverKind !== "pc" && params.moverKind !== "monster") return [];
   const isDisengaged = (params.moverConditions ?? []).some((c) =>
     /disengag/i.test(c),
   );
@@ -400,7 +400,9 @@ export function detectOpportunityAttackers(params: {
   const triggers: OpportunityAttackTrigger[] = [];
   for (const c of params.combatants) {
     if (c.id === params.moverId) continue;
-    if (c.kind !== "monster") continue;
+    const isHostile =
+      params.moverKind === "monster" ? c.kind === "pc" : c.kind === "monster";
+    if (!isHostile) continue;
     if (c.hp_current <= 0) continue;
     if (c.is_hidden) continue;
     if (c.reaction_used) continue;

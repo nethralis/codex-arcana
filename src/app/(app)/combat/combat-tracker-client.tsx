@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { codexConfirm } from "@/stores/confirm-dialog-store";
+
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -65,6 +67,7 @@ import {
   resolveAttackAction,
   restoreCombatTurnSnapshotAction,
   rollCombatDeathSaveAction,
+  rollConcentrationCheckAction,
   rollMonsterSpellSaveAction,
   setCombatAttackApprovalModeAction,
   stepEncounterTurnAction,
@@ -78,6 +81,7 @@ import {
 } from "./actions";
 import { applyHpDelta, DND_CONDITIONS } from "@/game/character/calculations";
 import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
+import { sendCampaignClientBroadcast } from "@/lib/realtime/campaign-realtime-bus";
 import {
   ATTACK_CONDITION_OPTIONS,
   estimateEncounterDifficulty,
@@ -93,7 +97,10 @@ import {
   classifyCombatSpell,
   evaluateSpellCastEligibility,
 } from "@/game/combat/spell-mechanics";
-import { classifyFloatingCombatFeedback } from "@/game/combat/floating-feedback";
+import {
+  classifyFloatingCombatFeedback,
+  type FloatingCombatFeedbackSpec,
+} from "@/game/combat/floating-feedback";
 import { useCombatVfxStore } from "@/stores/combat-vfx-store";
 import { getConditionSummary } from "@/game/rules/glossary";
 import {
@@ -227,6 +234,37 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const [removedCombatantIds, setRemovedCombatantIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [pendingConcentrationChecks, setPendingConcentrationChecks] = useState<
+    Record<
+      string,
+      {
+        combatantId: string;
+        combatantName: string;
+        dc: number;
+        encounterId: string;
+      }
+    >
+  >({});
+  const pendingFallbackVfxRef = useRef<
+    Map<string, ReturnType<typeof setTimeout>>
+  >(new Map());
+
+  useEffect(() => {
+    const timers = pendingFallbackVfxRef.current;
+    return () => {
+      for (const t of timers.values()) clearTimeout(t);
+      timers.clear();
+    };
+  }, []);
+
+  // Clear stale optimistic/broadcast patches whenever fresh authoritative server data arrives (e.g. manual 🔄 Sync or wake auto-resync)
+  const [prevServerEncounters, setPrevServerEncounters] = useState(data.encounters);
+  if (prevServerEncounters !== data.encounters) {
+    setPrevServerEncounters(data.encounters);
+    setLiveCombatantPatches({});
+    setLiveEncounterPatches({});
+    setRemovedCombatantIds(new Set());
+  }
 
   // Live Supabase Realtime sync: patch token_moved / hp_updated / turn / fields / attack directly in React state (0ms),
   // and only schedule 1 globally-debounced router.refresh() (>=2500ms / 4000ms cooldown) for structural updates!
@@ -237,6 +275,51 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     debounceMs: 80,
     refreshRouter: false,
     onUpdate: (eventType, source, meta) => {
+      if (
+        source === "soft_refresh" ||
+        source === "visibility_resume" ||
+        source === "focus_resume" ||
+        source === "online_resume"
+      ) {
+        router.refresh();
+        return;
+      }
+
+      if (eventType === "combat" && source === "floating_fx" && meta) {
+        const targetId =
+          typeof meta.targetId === "string" ? meta.targetId : null;
+        const specs = Array.isArray(meta.specs)
+          ? (meta.specs as FloatingCombatFeedbackSpec[])
+          : [];
+        if (targetId && specs.length > 0) {
+          const prevFallback = pendingFallbackVfxRef.current.get(targetId);
+          if (prevFallback) {
+            clearTimeout(prevFallback);
+            pendingFallbackVfxRef.current.delete(targetId);
+          }
+          useCombatVfxStore.getState().emitVfx(targetId, specs);
+        }
+        return;
+      }
+
+      if (eventType === "combat" && source === "initiative_rerolled" && meta) {
+        const initMap =
+          meta.initiatives && typeof meta.initiatives === "object"
+            ? (meta.initiatives as Record<string, unknown>)
+            : null;
+        if (initMap) {
+          setLiveCombatantPatches((prev) => {
+            const next = { ...prev };
+            for (const [cid, val] of Object.entries(initMap)) {
+              if (typeof val === "number") {
+                next[cid] = { ...next[cid], initiative: val };
+              }
+            }
+            return next;
+          });
+          return;
+        }
+      }
       if (eventType === "combat" && source === "token_moved" && meta) {
         const cid = typeof meta.combatantId === "string" ? meta.combatantId : null;
         const x =
@@ -510,6 +593,35 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
               },
             };
           });
+          const concDc =
+            typeof meta.concentrationCheckDc === "number" &&
+            meta.concentrationCheckDc > 0
+              ? meta.concentrationCheckDc
+              : null;
+          if (concDc && (nextHp === null || nextHp > 0)) {
+            const cObj = data.encounters
+              .flatMap((e) => e.combatants)
+              .find((c) => c.id === cid);
+            setPendingConcentrationChecks((prev) => ({
+              ...prev,
+              [cid]: {
+                combatantId: cid,
+                combatantName: cObj?.name ?? "Karakter",
+                dc: Math.max(prev[cid]?.dc ?? 0, concDc),
+                encounterId:
+                  typeof meta.encounterId === "string"
+                    ? meta.encounterId
+                    : (cObj?.encounter_id ?? ""),
+              },
+            }));
+          } else if (meta.isConcentrating === false || (nextHp !== null && nextHp <= 0)) {
+            setPendingConcentrationChecks((prev) => {
+              if (!prev[cid]) return prev;
+              const next = { ...prev };
+              delete next[cid];
+              return next;
+            });
+          }
           return;
         }
       }
@@ -869,7 +981,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 appliedCondition: newlyAppliedCond,
               });
               if (vfxSpecs.length > 0) {
-                useCombatVfxStore.getState().emitVfx(targetId, vfxSpecs);
+                // Defer slightly so synchronized client-to-client `floating_fx` fired right when
+                // the attacker closes their dice modal plays simultaneously on every screen!
+                const prevTimer = pendingFallbackVfxRef.current.get(targetId);
+                if (prevTimer) clearTimeout(prevTimer);
+                const fallbackTimer = setTimeout(() => {
+                  pendingFallbackVfxRef.current.delete(targetId);
+                  useCombatVfxStore.getState().emitVfx(targetId, vfxSpecs);
+                }, 2200);
+                pendingFallbackVfxRef.current.set(targetId, fallbackTimer);
               }
               next[targetId] = {
                 ...next[targetId],
@@ -897,6 +1017,39 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             }
             return next;
           });
+          if (targetId) {
+            const concDc =
+              typeof meta.concentrationCheckDc === "number" &&
+              meta.concentrationCheckDc > 0
+                ? meta.concentrationCheckDc
+                : null;
+            const targetHpVal =
+              typeof meta.hpCurrent === "number" ? meta.hpCurrent : null;
+            if (concDc && (targetHpVal === null || targetHpVal > 0)) {
+              const cObj = data.encounters
+                .flatMap((e) => e.combatants)
+                .find((c) => c.id === targetId);
+              setPendingConcentrationChecks((prev) => ({
+                ...prev,
+                [targetId]: {
+                  combatantId: targetId,
+                  combatantName: cObj?.name ?? "Karakter",
+                  dc: Math.max(prev[targetId]?.dc ?? 0, concDc),
+                  encounterId: encId ?? cObj?.encounter_id ?? "",
+                },
+              }));
+            } else if (
+              meta.isConcentrating === false ||
+              (targetHpVal !== null && targetHpVal <= 0)
+            ) {
+              setPendingConcentrationChecks((prev) => {
+                if (!prev[targetId]) return prev;
+                const next = { ...prev };
+                delete next[targetId];
+                return next;
+              });
+            }
+          }
           return;
         }
       }
@@ -1719,9 +1872,26 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           `MASSIVE DAMAGE! ${comb.name} langsung gugur seketika (Death Saves 3/3)!`,
         );
       } else if (res.data.concentrationCheckDc) {
+        const dcVal = res.data.concentrationCheckDc;
+        setPendingConcentrationChecks((prev) => ({
+          ...prev,
+          [comb.id]: {
+            combatantId: comb.id,
+            combatantName: comb.name,
+            dc: Math.max(prev[comb.id]?.dc ?? 0, dcVal),
+            encounterId: comb.encounter_id,
+          },
+        }));
         toast.warning(
-          `${comb.name} wajib melakukan Constitution Saving Throw DC ${res.data.concentrationCheckDc} untuk menjaga Konsentrasi!`,
+          `${comb.name} wajib melakukan Constitution Saving Throw DC ${dcVal} untuk menjaga Konsentrasi!`,
         );
+      } else if (!res.data.isConcentrating || res.data.hpCurrent <= 0) {
+        setPendingConcentrationChecks((prev) => {
+          if (!prev[comb.id]) return prev;
+          const next = { ...prev };
+          delete next[comb.id];
+          return next;
+        });
       }
     });
   }
@@ -1871,8 +2041,17 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     startTransition(async () => {
       const res = await rerollMonsterInitiativesAction(activeEncounter.id);
       if (res.ok) {
+        if (res.data?.initiatives) {
+          const initMap = res.data.initiatives;
+          setLiveCombatantPatches((prev) => {
+            const next = { ...prev };
+            for (const [cid, val] of Object.entries(initMap)) {
+              next[cid] = { ...next[cid], initiative: val };
+            }
+            return next;
+          });
+        }
         toast.success("Initiative seluruh monster dilempar ulang");
-        scheduleGlobalRouterRefresh(() => router.refresh());
       }
     });
   }
@@ -1899,11 +2078,19 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     });
   }
 
-  function handleResetEncounter() {
+  async function handleResetEncounter() {
     if (!activeEncounter) return;
-    const confirmed = window.confirm(
-      `Reset encounter "${activeEncounter.name}" ke kondisi awal?\n\n• Kembali ke Fase Formasi (Ronde 1)\n• HP semua monster dipulihkan penuh\n• Initiative, aksi, & seluruh kondisi dibersihkan`,
-    );
+    const confirmed = await codexConfirm({
+      title: `Reset Encounter "${activeEncounter.name}"?`,
+      message: "Encounter akan dikembalikan ke kondisi awal:",
+      bullets: [
+        "Kembali ke Fase Formasi (Ronde 1)",
+        "HP seluruh monster dipulihkan penuh",
+        "Initiative, aksi, & seluruh kondisi dibersihkan",
+      ],
+      confirmLabel: "Reset Encounter",
+      variant: "warning",
+    });
     if (!confirmed) return;
     const encId = activeEncounter.id;
     startTransition(async () => {
@@ -2119,7 +2306,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         });
       }
 
-      // Trigger dramatic center-screen d20 roll overlay with exact server result
+      // Trigger dramatic center-screen d20 roll overlay; broadcast synchronized VFX + shake to everyone right when it closes!
       const r = res.data.resolution;
       const localAtkVfx = classifyFloatingCombatFeedback({
         kind: "attack",
@@ -2129,9 +2316,6 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         targetHpAfter: res.data.targetHpAfter,
         appliedCondition: res.data.appliedCondition,
       });
-      if (localAtkVfx.length > 0) {
-        useCombatVfxStore.getState().emitVfx(opts.targetId, localAtkVfx);
-      }
       const weaponSuffix = res.data.weaponName ? ` · ${res.data.weaponName}` : "";
       useDiceOverlayStore.getState().triggerRoll({
         title: `Serangan${weaponSuffix}`,
@@ -2161,6 +2345,17 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           r.outcome === "critical_hit" || r.outcome === "hit"
             ? `Damage: ${r.damageTotal} (${r.damageBreakdown})`
             : `vs AC ${r.targetAc}`,
+        onDismiss: () => {
+          if (localAtkVfx.length > 0) {
+            useCombatVfxStore.getState().emitVfx(opts.targetId, localAtkVfx);
+            sendCampaignClientBroadcast(
+              data.activeCampaignId,
+              "combat",
+              "floating_fx",
+              { targetId: opts.targetId, specs: localAtkVfx },
+            );
+          }
+        },
       });
 
       if (res.data.resolution.outcome === "critical_hit") {
@@ -2189,8 +2384,18 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           `MASSIVE DAMAGE! ${res.data.targetName} langsung gugur seketika (Instant Death)!`,
         );
       } else if (res.data.concentrationCheckDc) {
+        const dcVal = res.data.concentrationCheckDc;
+        setPendingConcentrationChecks((prev) => ({
+          ...prev,
+          [targetId]: {
+            combatantId: targetId,
+            combatantName: res.data!.targetName,
+            dc: Math.max(prev[targetId]?.dc ?? 0, dcVal),
+            encounterId: opts.encounterId,
+          },
+        }));
         toast.warning(
-          `${res.data.targetName} wajib melakukan Constitution Save DC ${res.data.concentrationCheckDc} untuk Konsentrasi!`,
+          `${res.data.targetName} wajib melakukan Constitution Save DC ${dcVal} untuk Konsentrasi!`,
         );
       }
     });
@@ -2348,6 +2553,63 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             }
           : {}),
       }));
+    });
+  }
+
+  function handleRollConcentrationCheck(combatantId: string, dc: number) {
+    if (!activeEncounter) return;
+    startTransition(async () => {
+      const res = await rollConcentrationCheckAction({
+        encounterId: activeEncounter.id,
+        combatantId,
+        dc,
+      });
+      if (!res.ok || !res.data) {
+        const errMsg = res.error ?? "Gagal melempar Cek Konsentrasi.";
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore.getState().showInStageToast(errMsg, "error");
+        } else {
+          toast.error(errMsg);
+        }
+        return;
+      }
+      const d = res.data;
+      setPendingConcentrationChecks((prev) => {
+        if (!prev[combatantId]) return prev;
+        const next = { ...prev };
+        delete next[combatantId];
+        return next;
+      });
+      if (!d.passed) {
+        setLiveCombatantPatches((prev) => ({
+          ...prev,
+          [combatantId]: {
+            ...prev[combatantId],
+            is_concentrating: false,
+          },
+        }));
+      }
+      useDiceOverlayStore.getState().triggerRoll({
+        title: "Cek Konsentrasi",
+        subtitle: `${d.combatantName} · CON Save vs DC ${d.dc}`,
+        naturalD20: d.naturalD20,
+        modifier: d.modifier,
+        total: d.total,
+        outcomeLabel: d.passed ? "KONSENTRASI BERTAHAN!" : "KONSENTRASI PUTUS!",
+        outcomeTone: d.passed ? "success" : "fail",
+        extraLine: d.passed
+          ? "Mantra konsentrasi tetap aktif"
+          : "Status Konsentrasi otomatis dilepas",
+      });
+      if (useLandscapePortalStore.getState().isFullscreen) {
+        useLandscapePortalStore
+          .getState()
+          .showInStageToast(d.summary, d.passed ? "success" : "error");
+      } else if (d.passed) {
+        toast.success(d.summary, { id: "combat-conc-check" });
+      } else {
+        toast.error(d.summary, { id: "combat-conc-check" });
+      }
     });
   }
 
@@ -2577,10 +2839,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         return next;
       });
 
+      const spellSyncVfxTargetId = d.targetId;
+      let spellSyncVfx: FloatingCombatFeedbackSpec[] = [];
       if (d.targetId && d.targetHpAfter !== null) {
         const prevTarget = activeEncounter.combatants.find((c) => c.id === d.targetId);
         if (d.category === "attack" && d.attackResolution) {
-          const vfx = classifyFloatingCombatFeedback({
+          spellSyncVfx = classifyFloatingCombatFeedback({
             kind: "attack",
             isHit: d.attackResolution.isHit,
             isCrit: d.attackResolution.isCrit,
@@ -2588,16 +2852,28 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             prevHp: prevTarget?.hp_current ?? null,
             targetHpAfter: d.targetHpAfter,
           });
-          if (vfx.length > 0) useCombatVfxStore.getState().emitVfx(d.targetId, vfx);
         } else if (d.category === "heal" && prevTarget) {
-          const vfx = classifyFloatingCombatFeedback({
+          spellSyncVfx = classifyFloatingCombatFeedback({
             kind: "hp_change",
             prevHp: prevTarget.hp_current,
             nextHp: d.targetHpAfter,
           });
-          if (vfx.length > 0) useCombatVfxStore.getState().emitVfx(d.targetId, vfx);
         }
       }
+
+      const emitSpellVfxSynchronized = () => {
+        if (spellSyncVfxTargetId && spellSyncVfx.length > 0) {
+          useCombatVfxStore
+            .getState()
+            .emitVfx(spellSyncVfxTargetId, spellSyncVfx);
+          sendCampaignClientBroadcast(
+            data.activeCampaignId,
+            "combat",
+            "floating_fx",
+            { targetId: spellSyncVfxTargetId, specs: spellSyncVfx },
+          );
+        }
+      };
 
       // Show center-screen 3D Dice Overlay for Attack / Heal / Save spells!
       if (d.category === "attack" && d.attackResolution) {
@@ -2625,6 +2901,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
               : r.isFumble
                 ? "fumble"
                 : "fail",
+          onDismiss: emitSpellVfxSynchronized,
         });
       } else if (d.category === "heal" && d.healTotal !== null) {
         useDiceOverlayStore.getState().triggerRoll({
@@ -2636,6 +2913,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           breakdown: d.healBreakdown ?? `+${d.healTotal} HP`,
           outcomeLabel: `PULIH +${d.healTotal} HP!`,
           outcomeTone: "success",
+          onDismiss: emitSpellVfxSynchronized,
         });
       } else if (d.category === "save") {
         if (data.isDm) {
@@ -3141,12 +3419,14 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
                           disabled={isPending}
-                          onClick={() => {
-                            if (
-                              !window.confirm(
-                                `Hapus permanen encounter "${activeEncounter.name}"?`,
-                              )
-                            ) {
+                          onClick={async () => {
+                            const ok = await codexConfirm({
+                              title: `Hapus Encounter "${activeEncounter.name}"?`,
+                              message: "Encounter beserta seluruh peserta di dalamnya akan dihapus permanen.",
+                              confirmLabel: "Hapus Permanen",
+                              variant: "danger",
+                            });
+                            if (!ok) {
                               return;
                             }
                             startTransition(async () => {
@@ -3317,7 +3597,14 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                             : "border-amber-400/50 bg-amber-500/10 text-amber-200",
                         )}
                       >
-                        🎲 {partyInitReadyCount}/{partyInitTotalCount} Pemain Siap
+                        <GlossaryTerm
+                          term="initiative"
+                          title="Progres Initiative Party (Fase Formasi)"
+                          description={`Menunjukkan ${partyInitReadyCount} dari ${partyInitTotalCount} pemain party sudah melempar Initiative untuk menentukan urutan giliran Ronde 1. Nilai otomatis ter-update real-time saat pemain melempar dadu.`}
+                          rule="1d20 + DEX Mod · Urutan tertinggi jalan duluan"
+                        >
+                          🎲 Init: {partyInitReadyCount}/{partyInitTotalCount} Siap
+                        </GlossaryTerm>
                       </Badge>
 
                       {/* 4. Mulai Pertarungan (Requires Deploy Party; auto-switches to ⚔️ Fase Pertarungan!) */}
@@ -3691,6 +3978,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 onRequestPartyInitiative={handleRequestPartyInitiative}
                 onBasicAction={handleBasicAction}
                 onRollDeathSave={handleRollDeathSave}
+                pendingConcentrationChecks={pendingConcentrationChecks}
+                onRollConcentrationCheck={handleRollConcentrationCheck}
                 onEndTurn={() => handleStepTurn("next")}
                 onSoftRefresh={() => router.refresh()}
                 canUndoTurn={turnHistory.past.length > 0}

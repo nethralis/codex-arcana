@@ -20,6 +20,8 @@ export interface CenterDiceRollPayload {
   outcomeLabel?: string;
   outcomeTone?: CenterDiceOutcomeTone;
   extraLine?: string;
+  /** Optional callback fired ONCE right when the dice overlay closes (tap anywhere or 1s auto-close). */
+  onDismiss?: () => void;
 }
 
 export interface ActiveCenterDiceRoll extends CenterDiceRollPayload {

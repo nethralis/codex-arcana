@@ -1,5 +1,7 @@
 "use client";
 
+import { codexConfirm } from "@/stores/confirm-dialog-store";
+
 import { useMemo, useState } from "react";
 import {
   Check,
@@ -633,12 +635,14 @@ export function StoryAssetGalleryDialog({
                             type="button"
                             size="xs"
                             variant="ghost"
-                            onClick={() => {
-                              if (
-                                !window.confirm(
-                                  `Hapus NPC "${npc.name}" dari cerita ini?`,
-                                )
-                              ) {
+                            onClick={async () => {
+                              const ok = await codexConfirm({
+                                title: `Hapus NPC "${npc.name}"?`,
+                                message: "NPC ini akan dihapus dari galeri cerita campaign.",
+                                confirmLabel: "Hapus",
+                                variant: "danger",
+                              });
+                              if (!ok) {
                                 return;
                               }
                               onMutateStory(
@@ -898,12 +902,14 @@ export function StoryAssetGalleryDialog({
                             type="button"
                             size="xs"
                             variant="ghost"
-                            onClick={() => {
-                              if (
-                                !window.confirm(
-                                  `Hapus item "${entry.name}" dari cerita ini?`,
-                                )
-                              ) {
+                            onClick={async () => {
+                              const ok = await codexConfirm({
+                                title: `Hapus Item "${entry.name}"?`,
+                                message: "Item ini akan dihapus dari galeri cerita campaign.",
+                                confirmLabel: "Hapus",
+                                variant: "danger",
+                              });
+                              if (!ok) {
                                 return;
                               }
                               onMutateStory(
@@ -1211,12 +1217,14 @@ export function StoryAssetGalleryDialog({
                                 type="button"
                                 size="xs"
                                 variant="ghost"
-                                onClick={() => {
-                                  if (
-                                    !window.confirm(
-                                      `Hapus satwa/companion "${entry.name}" dari cerita ini?`,
-                                    )
-                                  ) {
+                                onClick={async () => {
+                                  const ok = await codexConfirm({
+                                    title: `Hapus Companion "${entry.name}"?`,
+                                    message: "Satwa/companion ini akan dihapus dari galeri cerita.",
+                                    confirmLabel: "Hapus",
+                                    variant: "danger",
+                                  });
+                                  if (!ok) {
                                     return;
                                   }
                                   onMutateStory(
@@ -1687,12 +1695,14 @@ export function StoryAssetGalleryDialog({
                             type="button"
                             size="xs"
                             variant="ghost"
-                            onClick={() => {
-                              if (
-                                !window.confirm(
-                                  `Hapus adegan "${sc.title}" dari galeri cerita ini?`,
-                                )
-                              ) {
+                            onClick={async () => {
+                              const ok = await codexConfirm({
+                                title: `Hapus Adegan "${sc.title}"?`,
+                                message: "Adegan ini akan dihapus dari galeri cerita campaign.",
+                                confirmLabel: "Hapus",
+                                variant: "danger",
+                              });
+                              if (!ok) {
                                 return;
                               }
                               onMutateStory(

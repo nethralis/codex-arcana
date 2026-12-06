@@ -49,7 +49,9 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { FantasySelect } from "@/components/ui/fantasy-select";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
-import { formatRangeFeetTooltip } from "@/game/rules/grid-units";
+import { formatRangeFeetTooltip, getSpellRangeSquares } from "@/game/rules/grid-units";
+import { formatSpellQuickSummary } from "@/game/combat/spell-mechanics";
+import { SpellActionBadge } from "@/components/spells/spell-action-badge";
 import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
 import {
   Dialog,
@@ -746,7 +748,7 @@ export function SpellbookTab({
             )}
           </div>
 
-          <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
+          <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {filteredCompendium.map((sp) => {
               const known = learnedIds.has(sp.id);
               const elig = evaluateSpellLearnEligibility({
@@ -758,18 +760,50 @@ export function SpellbookTab({
                 isDm: isCampaignDm,
                 allowHomebrew: showAllHomebrewSpells,
               });
+              const rangeSpec = getSpellRangeSquares(sp.range_text);
+              const rangeSqLabel =
+                rangeSpec.maxSq === 0 ? "Self" : `${rangeSpec.maxSq} sq`;
+              const quickSum = formatSpellQuickSummary(
+                {
+                  name: sp.name,
+                  slug: sp.slug,
+                  level: sp.level,
+                  castingTime: sp.casting_time,
+                  rangeText: sp.range_text,
+                  description: sp.description,
+                },
+                { casterLevel: character.level, rangeSqLabel },
+              );
               const disabledBtn = known || !elig.allowed || isPending;
               return (
                 <div
                   key={sp.id}
                   className={cn(
-                    "flex items-center justify-between gap-2 rounded border border-border bg-abyss/70 px-3 py-2 text-xs",
+                    "flex items-start justify-between gap-2 rounded border border-border bg-abyss/70 px-3 py-2 text-xs",
                     !known && !elig.allowed && "opacity-55",
                   )}
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="font-semibold text-parchment">{sp.name}</p>
+                      <SpellDetailTooltip
+                        spell={{
+                          slug: sp.slug,
+                          name: sp.name,
+                          level: sp.level,
+                          school: sp.school,
+                          castingTime: sp.casting_time,
+                          rangeText: sp.range_text,
+                          duration: sp.duration,
+                          concentration: sp.concentration,
+                          ritual: sp.ritual,
+                          description: sp.description,
+                          higherLevel: sp.higher_level,
+                        }}
+                        locale={locale}
+                        className="font-semibold text-parchment hover:text-gold-bright"
+                      >
+                        {sp.name}
+                      </SpellDetailTooltip>
                       <Badge
                         variant="outline"
                         className={cn(
@@ -781,10 +815,24 @@ export function SpellbookTab({
                       >
                         {sp.level === 0 ? "Cantrip · Gratis" : `Lv ${sp.level} · Slot`}
                       </Badge>
+                      <SpellActionBadge
+                        castingTime={sp.casting_time}
+                        spellName={sp.name}
+                      />
+                      <span className="inline-flex items-center rounded-full border border-border/80 bg-obsidian px-1.5 py-0.5 font-mono text-[9.5px] leading-none text-gold-bright">
+                        <GlossaryTerm term="sq" className="no-underline">
+                          📏 {rangeSqLabel}
+                        </GlossaryTerm>
+                      </span>
                     </div>
-                    <p className="text-[11px] text-ink-muted">
-                      {sp.school} · {sp.classes.join(", ")}
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setDetailSpell(sp)}
+                      className="block w-full text-left text-[11px] text-ink-secondary hover:text-parchment line-clamp-1"
+                    >
+                      {quickSum.effectLabel} ·{" "}
+                      <span className="text-ink-muted">{sp.school}</span>
+                    </button>
                   </div>
                   <Button
                     type="button"

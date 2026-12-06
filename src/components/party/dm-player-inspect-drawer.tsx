@@ -1,5 +1,7 @@
 "use client";
 
+import { codexConfirm } from "@/stores/confirm-dialog-store";
+
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import {
@@ -237,9 +239,15 @@ export function DmPlayerInspectDrawer({
     });
   }
 
-  function handleRemoveItem(itemId: string, name: string) {
+  async function handleRemoveItem(itemId: string, name: string) {
     if (!detail) return;
-    if (!window.confirm(`Hapus "${name}" dari tas ${detail.name}?`)) return;
+    const ok = await codexConfirm({
+      title: `Hapus "${name}"?`,
+      message: `Item ini akan dihapus dari tas milik ${detail.name}.`,
+      confirmLabel: "Hapus Item",
+      variant: "danger",
+    });
+    if (!ok) return;
     startTransition(async () => {
       const res = await dmManagePartyInventoryAction({
         campaignId,
@@ -284,9 +292,15 @@ export function DmPlayerInspectDrawer({
     });
   }
 
-  function handleRemoveCompanion(featureId: string, name: string) {
+  async function handleRemoveCompanion(featureId: string, name: string) {
     if (!detail) return;
-    if (!window.confirm(`Hapus companion "${name}" dari ${detail.name}?`)) return;
+    const ok = await codexConfirm({
+      title: `Hapus Companion "${name}"?`,
+      message: `Companion ini akan dilepas dari daftar milik ${detail.name}.`,
+      confirmLabel: "Hapus",
+      variant: "danger",
+    });
+    if (!ok) return;
     startTransition(async () => {
       const res = await dmManagePartyCompanionAction({
         campaignId,

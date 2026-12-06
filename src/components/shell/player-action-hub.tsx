@@ -40,6 +40,9 @@ import { roll, type RollMode } from "@/game/dice";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
 import { fetchCampaignLiveDeduped } from "@/lib/realtime/campaign-live-client";
+import { sendCampaignClientBroadcast } from "@/lib/realtime/campaign-realtime-bus";
+import { classifyFloatingCombatFeedback } from "@/game/combat/floating-feedback";
+import { useCombatVfxStore } from "@/stores/combat-vfx-store";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { usePlayerHubStore } from "@/stores/player-hub-store";
 import { useUiStore } from "@/stores/ui-store";
@@ -947,6 +950,15 @@ export function PlayerActionHub({
         }
         removeApprovedPrompt(prompt.requestId);
         const r = res.data.resolution;
+        const targetId = prompt.targetId;
+        const atkVfx = classifyFloatingCombatFeedback({
+          kind: "attack",
+          isHit: r.outcome === "hit" || r.outcome === "critical_hit",
+          isCrit: r.outcome === "critical_hit",
+          damageTotal: r.damageTotal,
+          targetHpAfter: res.data.targetHpAfter,
+          appliedCondition: res.data.appliedCondition,
+        });
         useDiceOverlayStore.getState().triggerRoll({
           title: `Serangan · ${res.data.weaponName ?? prompt.actionLabel}`,
           subtitle: `${res.data.attackerName} → ${res.data.targetName} (AC ${r.targetAc})`,
@@ -975,6 +987,15 @@ export function PlayerActionHub({
             r.isHit && r.damageBreakdown
               ? `Damage: ${r.damageTotal} (${r.damageBreakdown})`
               : undefined,
+          onDismiss: () => {
+            if (atkVfx.length > 0 && targetId) {
+              useCombatVfxStore.getState().emitVfx(targetId, atkVfx);
+              sendCampaignClientBroadcast(campaignId, "combat", "floating_fx", {
+                targetId,
+                specs: atkVfx,
+              });
+            }
+          },
         });
         await fetchLive({ force: true });
       } else {

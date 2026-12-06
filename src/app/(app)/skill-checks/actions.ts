@@ -453,37 +453,36 @@ export async function resolveSkillCheckRequestAction(input: {
   });
 
   // Phase 2 Initiative Sync: if this check was a party Initiative roll, automatically
-  // update the character's initiative in the active/prep encounter & broadcast live!
+  // update the character's initiative in all active/prep encounters & broadcast live!
   if (
     reqRow.skill_key.toLowerCase() === "initiative" &&
     effectiveCharId
   ) {
-    const { data: enc } = await admin
+    const { data: encRows } = await admin
       .from("encounters")
       .select("id")
       .eq("campaign_id", reqRow.campaign_id)
       .in("status", ["prep", "active"])
       .order("updated_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+      .limit(5);
 
-    if (enc?.id) {
-      const { data: updatedComb } = await admin
+    const encIds = (encRows ?? []).map((e) => e.id);
+    if (encIds.length > 0) {
+      const { data: updatedCombs } = await admin
         .from("encounter_combatants")
         .update({ initiative: rolled.total })
-        .eq("encounter_id", enc.id)
+        .in("encounter_id", encIds)
         .eq("character_id", effectiveCharId)
-        .select("id")
-        .maybeSingle();
+        .select("id, encounter_id");
 
-      if (updatedComb?.id) {
+      for (const updatedComb of updatedCombs ?? []) {
         await broadcastCampaignEventServer(
           reqRow.campaign_id,
           "combat",
           "fields_updated",
           {
             combatantId: updatedComb.id,
-            encounterId: enc.id,
+            encounterId: updatedComb.encounter_id,
             patch: { initiative: rolled.total },
           },
         );

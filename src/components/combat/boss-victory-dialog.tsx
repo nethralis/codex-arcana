@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
   AlertTriangle,
   Check,
@@ -103,9 +103,27 @@ export function BossVictoryDialog({
     inventoryItems: OverweightInventoryItem[];
   } | null>(null);
   const [droppingId, setDroppingId] = useState<string | null>(null);
-  const isLandscapeFullscreen = Boolean(
-    useLandscapePortalStore((s) => s.container),
-  );
+  const [lockWarningText, setLockWarningText] = useState<string | null>(null);
+  const lockWarnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const landscapeContainer = useLandscapePortalStore((s) => s.container);
+  const isFullscreenStore = useLandscapePortalStore((s) => s.isFullscreen);
+  const showInStageToast = useLandscapePortalStore((s) => s.showInStageToast);
+  const [isShortLandscape, setIsShortLandscape] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(orientation: landscape) and (max-height: 540px)");
+    const sync = () => setIsShortLandscape(mq.matches);
+    sync();
+    mq.addEventListener?.("change", sync);
+    return () => {
+      mq.removeEventListener?.("change", sync);
+      if (lockWarnTimerRef.current) clearTimeout(lockWarnTimerRef.current);
+    };
+  }, []);
+
+  const isLandscapeFullscreen =
+    Boolean(landscapeContainer) || isFullscreenStore || isShortLandscape;
 
   if (!victory) return null;
 
@@ -131,6 +149,19 @@ export function BossVictoryDialog({
     (item) => !claimedIds.includes(item.lootId),
   ).length;
   const isCloseLocked = !isDm && remainingClaimableCount > 0;
+
+  function showCloseLockedWarning() {
+    const msg = `🔒 Ambil semua loot (${remainingClaimableCount} tersisa) dulu sebelum menutup!`;
+    setLockWarningText(msg);
+    if (lockWarnTimerRef.current) clearTimeout(lockWarnTimerRef.current);
+    lockWarnTimerRef.current = setTimeout(() => setLockWarningText(null), 3200);
+    if (isFullscreenStore) {
+      showInStageToast(msg, "error");
+    } else {
+      toast.warning(msg, { id: "boss-victory-lock" });
+    }
+    setTab("loot");
+  }
 
   function toggleStatAccordion(charId: string) {
     setExpandedStatCharIds((prev) =>
@@ -253,20 +284,20 @@ export function BossVictoryDialog({
         open={open}
         onOpenChange={(nextOpen) => {
           if (!nextOpen && isCloseLocked) {
-            toast.warning(
-              `🔒 Ambil semua loot (${remainingClaimableCount} tersisa) sebelum menutup!`,
-              { id: "boss-victory-lock" },
-            );
-            setTab("loot");
+            showCloseLockedWarning();
             return;
           }
+          setLockWarningText(null);
           setOpen(nextOpen);
         }}
       >
         <DialogContent
           showCloseButton={false}
           onPointerDownOutside={(e) => {
-            if (isCloseLocked) e.preventDefault();
+            if (isCloseLocked) {
+              e.preventDefault();
+              showCloseLockedWarning();
+            }
           }}
           onInteractOutside={(e) => {
             if (isCloseLocked) e.preventDefault();
@@ -274,64 +305,96 @@ export function BossVictoryDialog({
           onEscapeKeyDown={(e) => {
             if (isCloseLocked) {
               e.preventDefault();
-              toast.warning(
-                `🔒 Ambil semua loot (${remainingClaimableCount} tersisa) sebelum menutup!`,
-                { id: "boss-victory-lock" },
-              );
-              setTab("loot");
+              showCloseLockedWarning();
             }
           }}
           className={cn(
             "!flex !flex-col !overflow-hidden border-2 border-gold/65 bg-obsidian !p-0 !gap-0 text-parchment shadow-[0_24px_80px_rgba(0,0,0,0.94)]",
             isLandscapeFullscreen
-              ? "!w-[92%] !max-w-2xl !h-[88%] !max-h-[88%]"
+              ? "!w-[min(440px,92%)] !max-w-[440px] !h-[min(270px,86dvh)] !max-h-[88%]"
               : "w-[95vw] max-w-2xl h-[78dvh] max-h-[620px]",
           )}
         >
-          {/* Fixed Header + Tabs (never shifts height or width when switching tabs!) */}
+          {/* Fixed Super-Thin Header + Tabs (never shifts height or width when switching tabs!) */}
           <DialogHeader
             className={cn(
               "relative shrink-0 border-b border-gold/30 bg-gradient-to-r from-[#2c1f0e] via-obsidian to-[#221218] text-left",
-              isLandscapeFullscreen ? "px-3 py-2 space-y-1.5" : "px-4 py-3 space-y-2.5",
+              isLandscapeFullscreen ? "px-2.5 py-1.5 space-y-1" : "px-4 py-3 space-y-2.5",
             )}
           >
-            {/* Custom Top-Right Close Button (Locked until all eligible loot claimed!) */}
-            <button
-              type="button"
-              disabled={isCloseLocked}
-              title={
-                isCloseLocked
-                  ? `Ambil semua loot (${remainingClaimableCount} tersisa) sebelum menutup`
-                  : "Tutup"
-              }
-              aria-label={isCloseLocked ? "Terkunci sampai semua loot diklaim" : "Tutup"}
-              onClick={() => {
-                if (isCloseLocked) return;
-                setOpen(false);
-              }}
-              className={cn(
-                "absolute top-2.5 right-2.5 z-10 flex size-7 items-center justify-center rounded-md border transition-colors",
-                isCloseLocked
-                  ? "border-amber-400/40 bg-amber-500/15 text-amber-300 opacity-75 cursor-not-allowed"
-                  : "border-border bg-abyss/80 text-parchment hover:border-gold hover:bg-gold hover:text-abyss",
-              )}
-            >
-              {isCloseLocked ? (
-                <Lock className="size-3.5" />
-              ) : (
-                <X className="size-4" />
-              )}
-            </button>
+            {/* Top-Right Controls: Optional DM Force-Close + Close Button (🔒 ✕ when loot locked!) */}
             <div
               className={cn(
-                "flex items-center pr-7",
-                isLandscapeFullscreen ? "gap-2" : "gap-3",
+                "absolute z-10 flex items-center gap-1",
+                isLandscapeFullscreen ? "top-1.5 right-2" : "top-2.5 right-2.5",
+              )}
+            >
+              {isDm && (
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={handleDmForceCloseAll}
+                  title="Tutup paksa pop-up di layar semua pemain (gunakan jika tas pemain penuh)"
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md border border-amber-400/45 bg-amber-500/15 font-semibold text-amber-200 transition-colors hover:bg-amber-500/30 disabled:opacity-50",
+                    isLandscapeFullscreen ? "h-6 px-1.5 text-[9px]" : "h-7 px-2 text-[10px]",
+                  )}
+                >
+                  <AlertTriangle className="size-3" />
+                  <span>Paksa Tutup</span>
+                </button>
+              )}
+              <button
+                type="button"
+                title={
+                  isCloseLocked
+                    ? `Ambil semua loot (${remainingClaimableCount} tersisa) dulu sebelum menutup`
+                    : "Tutup"
+                }
+                aria-label={isCloseLocked ? "Terkunci sampai semua loot diklaim" : "Tutup"}
+                onClick={() => {
+                  if (isCloseLocked) {
+                    showCloseLockedWarning();
+                    return;
+                  }
+                  setLockWarningText(null);
+                  setOpen(false);
+                }}
+                className={cn(
+                  "flex items-center justify-center gap-0.5 rounded-md border transition-colors",
+                  isLandscapeFullscreen
+                    ? isCloseLocked
+                      ? "h-6 px-1.5"
+                      : "size-6"
+                    : isCloseLocked
+                      ? "h-7 px-2"
+                      : "size-7",
+                  isCloseLocked
+                    ? "border-amber-400/55 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
+                    : "border-border bg-abyss/80 text-parchment hover:border-gold hover:bg-gold hover:text-abyss",
+                )}
+              >
+                {isCloseLocked ? (
+                  <>
+                    <Lock className="size-3" />
+                    <X className="size-3" />
+                  </>
+                ) : (
+                  <X className={isLandscapeFullscreen ? "size-3.5" : "size-4"} />
+                )}
+              </button>
+            </div>
+            <div
+              className={cn(
+                "flex items-center",
+                isDm ? "pr-28" : isCloseLocked ? "pr-12" : "pr-8",
+                isLandscapeFullscreen ? "gap-1.5" : "gap-3",
               )}
             >
               <div
                 className={cn(
                   "relative shrink-0 overflow-hidden rounded-md border border-gold/70 bg-abyss shadow",
-                  isLandscapeFullscreen ? "size-9" : "size-12",
+                  isLandscapeFullscreen ? "size-7" : "size-12",
                 )}
               >
                 {victory.bossPortraitUrl ? (
@@ -348,42 +411,64 @@ export function BossVictoryDialog({
                   />
                 ) : (
                   <div className="flex size-full items-center justify-center text-gold">
-                    <Trophy className={isLandscapeFullscreen ? "size-4" : "size-6"} />
+                    <Trophy className={isLandscapeFullscreen ? "size-3.5" : "size-6"} />
                   </div>
                 )}
               </div>
 
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge className="bg-gold text-abyss font-bold text-[9.5px] uppercase tracking-wider px-1.5 py-0">
+                <div className="flex flex-wrap items-center gap-1">
+                  <Badge
+                    className={cn(
+                      "bg-gold text-abyss font-bold uppercase tracking-wider px-1.5 py-0",
+                      isLandscapeFullscreen ? "text-[8.5px]" : "text-[9.5px]",
+                    )}
+                  >
                     <Swords className="mr-0.5 size-2.5" /> Boss Dikalahkan!
                   </Badge>
                   <DialogTitle
                     className={cn(
                       "font-display font-bold text-gold-bright truncate",
-                      isLandscapeFullscreen ? "text-sm" : "text-lg",
+                      isLandscapeFullscreen ? "text-xs" : "text-lg",
                     )}
                   >
                     {victory.bossName}
                   </DialogTitle>
                   <Badge
                     variant="outline"
-                    className="border-gold/40 bg-abyss font-mono text-[9.5px] text-gold-bright px-1.5 py-0"
+                    className="border-gold/40 bg-abyss font-mono text-[9px] text-gold-bright px-1 py-0"
                   >
                     {victory.bossCrLabel}
                   </Badge>
                   <Badge
                     variant="outline"
-                    className="border-border bg-abyss font-mono text-[9.5px] text-ink-secondary px-1.5 py-0"
+                    className="border-border bg-abyss font-mono text-[9px] text-ink-secondary px-1 py-0"
                   >
-                    {victory.roundsCount} Ronde
+                    {victory.roundsCount}R
                   </Badge>
                 </div>
-                <DialogDescription className="text-[11px] text-ink-secondary truncate mt-0.5">
-                  {victory.encounterName}
-                </DialogDescription>
+                {!isLandscapeFullscreen && (
+                  <DialogDescription className="text-[11px] text-ink-secondary truncate mt-0.5">
+                    {victory.encounterName}
+                  </DialogDescription>
+                )}
+                {isLandscapeFullscreen && (
+                  <DialogDescription className="sr-only">
+                    {victory.encounterName}
+                  </DialogDescription>
+                )}
               </div>
             </div>
+
+            {/* Transient Warning Pill — ONLY shown when player tries to close while loot remains */}
+            {lockWarningText && isCloseLocked && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded border border-amber-400/60 bg-amber-500/20 px-2 py-1 text-[10px] font-semibold text-amber-100"
+              >
+                <span className="truncate">{lockWarningText}</span>
+              </div>
+            )}
 
             {/* 2 Compact Tabs: Ringkasan & Statistik | Loot & Klaim */}
             <div className="grid grid-cols-2 gap-1 rounded-md bg-abyss/90 p-0.5 text-xs">
@@ -391,8 +476,8 @@ export function BossVictoryDialog({
                 type="button"
                 onClick={() => setTab("summary")}
                 className={cn(
-                  "flex items-center justify-center gap-1.5 rounded font-semibold transition-colors",
-                  isLandscapeFullscreen ? "py-1 text-[10.5px]" : "py-1.5 text-xs",
+                  "flex items-center justify-center gap-1 rounded font-semibold transition-colors",
+                  isLandscapeFullscreen ? "py-0.5 text-[10px]" : "py-1.5 text-xs",
                   tab === "summary"
                     ? "bg-gold text-abyss"
                     : "text-ink-secondary hover:text-parchment",
@@ -404,8 +489,8 @@ export function BossVictoryDialog({
                 type="button"
                 onClick={() => setTab("loot")}
                 className={cn(
-                  "flex items-center justify-center gap-1.5 rounded font-semibold transition-colors",
-                  isLandscapeFullscreen ? "py-1 text-[10.5px]" : "py-1.5 text-xs",
+                  "flex items-center justify-center gap-1 rounded font-semibold transition-colors",
+                  isLandscapeFullscreen ? "py-0.5 text-[10px]" : "py-1.5 text-xs",
                   tab === "loot"
                     ? "bg-gold text-abyss"
                     : "text-ink-secondary hover:text-parchment",
@@ -906,71 +991,6 @@ export function BossVictoryDialog({
                   </>
                 )}
               </div>
-            )}
-          </div>
-
-          {/* Pinned Footer: Mandatory Loot Claim Lock Status (Players) / Emergency Force-Close (DM) */}
-          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-gold/25 bg-abyss/95 px-3 py-2 text-[11px]">
-            {isDm ? (
-              <>
-                <span className="text-ink-secondary">
-                  Pemain wajib klaim semua loot sebelum menutup pop-up ini.
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    disabled={isPending}
-                    onClick={handleDmForceCloseAll}
-                    title="Tutup paksa pop-up di layar semua pemain (gunakan jika tas pemain penuh)"
-                    className="h-7 text-[10px] text-amber-300 hover:bg-amber-500/15 hover:text-amber-200"
-                  >
-                    <AlertTriangle className="size-3" /> Paksa Tutup Semua (DM)
-                  </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => setOpen(false)}
-                    className="h-7 border-gold/40 bg-obsidian text-parchment hover:bg-surface"
-                  >
-                    Tutup
-                  </Button>
-                </div>
-              </>
-            ) : isCloseLocked ? (
-              <>
-                <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
-                  <Lock className="size-3.5 shrink-0" />
-                  Ambil semua loot ({remainingClaimableCount} tersisa) sebelum menutup
-                </span>
-                {tab !== "loot" && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    onClick={() => setTab("loot")}
-                    className="h-7 bg-gold text-abyss font-bold hover:bg-gold-bright shrink-0"
-                  >
-                    <Gift className="size-3" /> Ke Tab Loot &amp; Klaim
-                  </Button>
-                )}
-              </>
-            ) : (
-              <>
-                <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
-                  <Check className="size-3.5 shrink-0" />
-                  Semua loot berhasil diambil!
-                </span>
-                <Button
-                  type="button"
-                  size="xs"
-                  onClick={() => setOpen(false)}
-                  className="h-7 bg-gold text-abyss font-bold hover:bg-gold-bright shrink-0"
-                >
-                  Tutup
-                </Button>
-              </>
             )}
           </div>
         </DialogContent>

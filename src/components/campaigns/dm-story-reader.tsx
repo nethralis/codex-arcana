@@ -1,5 +1,7 @@
 "use client";
 
+import { codexConfirm } from "@/stores/confirm-dialog-store";
+
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -649,14 +651,15 @@ export function DmStoryReader({
     setEditingScenePinId(null);
   }
 
-  function handleStartBlankCustomStory() {
-    if (
-      hasSavedStory &&
-      !window.confirm(
-        "Buat naskah cerita custom kosong di campaign ini? (Data cerita sebelumnya akan diganti jika disimpan.)",
-      )
-    ) {
-      return;
+  async function handleStartBlankCustomStory() {
+    if (hasSavedStory) {
+      const ok = await codexConfirm({
+        title: "Buat Naskah Cerita Kosong?",
+        message: "Data cerita sebelumnya akan diganti ketika naskah baru ini disimpan.",
+        confirmLabel: "Buat Baru",
+        variant: "warning",
+      });
+      if (!ok) return;
     }
     const blank = createBlankCustomStory(campaignName, campaignSetting);
     setStory(blank);
@@ -794,12 +797,18 @@ export function DmStoryReader({
     setSceneIndex(targetIdx);
   }
 
-  function handleDeleteChapter() {
+  async function handleDeleteChapter() {
     if (story.scenes.length <= 1) {
       toast.error("Minimal harus ada 1 babak dalam cerita.");
       return;
     }
-    if (!window.confirm(`Hapus "${currentScene.actTitle.id}"?`)) return;
+    const ok = await codexConfirm({
+      title: `Hapus Babak "${currentScene.actTitle.id}"?`,
+      message: "Babak beserta visual adegannya akan dihapus dari naskah cerita.",
+      confirmLabel: "Hapus Babak",
+      variant: "danger",
+    });
+    if (!ok) return;
     mutateStory((prev) => {
       const nextScenes = prev.scenes.filter((s) => s.id !== currentScene.id);
       const nextVisuals = { ...prev.visuals };
@@ -1545,14 +1554,15 @@ export function DmStoryReader({
     });
   }
 
-  function handleLoadPackIntoCampaign(pack: AdventurePack) {
-    if (
-      story.basePackId === pack.id &&
-      !window.confirm(
-        `Muat ulang paket "${pack.title}" ke "${campaignName}"? Naskah cerita kustom saat ini akan direset ke template paket ini.`,
-      )
-    ) {
-      return;
+  async function handleLoadPackIntoCampaign(pack: AdventurePack) {
+    if (story.basePackId === pack.id) {
+      const ok = await codexConfirm({
+        title: `Muat Ulang Paket "${pack.title}"?`,
+        message: `Naskah cerita kustom di "${campaignName}" akan direset kembali ke template paket ini.`,
+        confirmLabel: "Muat Ulang",
+        variant: "warning",
+      });
+      if (!ok) return;
     }
 
     startLoadPack(async () => {

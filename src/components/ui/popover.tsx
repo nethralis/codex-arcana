@@ -134,10 +134,12 @@ function PopoverContent({
   className,
   align = "center",
   sideOffset = 4,
+  collisionPadding = 16,
   children,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
   const ctx = React.useContext(LandscapePopoverContext)
+  const isFullscreen = useLandscapePortalStore((s) => s.isFullscreen)
 
   React.useEffect(() => {
     if (!ctx.active || !ctx.open) return
@@ -166,9 +168,9 @@ function PopoverContent({
           data-slot="popover-content"
           onClick={(e) => e.stopPropagation()}
           className={cn(
-            "relative z-10 rounded-lg border border-gold/45 bg-popover p-2.5 text-xs text-popover-foreground shadow-2xl outline-hidden overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+            "relative z-10 rounded-lg border border-gold/45 bg-popover !p-2 text-[11px] text-popover-foreground shadow-2xl outline-hidden overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
             className,
-            "!w-[min(20rem,76%)] !max-w-[80%] !max-h-[82%]",
+            "!w-[min(19rem,74%)] !max-w-[78%] !max-h-[65dvh]",
           )}
         >
           {children}
@@ -184,8 +186,10 @@ function PopoverContent({
         data-slot="popover-content"
         align={align}
         sideOffset={sideOffset}
+        collisionPadding={collisionPadding}
         className={cn(
-          "z-50 w-72 origin-(--radix-popover-content-transform-origin) overscroll-contain touch-pan-y rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
+          "z-50 w-72 max-h-[65dvh] overflow-y-auto origin-(--radix-popover-content-transform-origin) overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
+          isFullscreen && "!p-2.5 text-[11px] !max-w-[min(19rem,84vw)] !max-h-[65dvh]",
           className,
         )}
         {...props}

@@ -41,6 +41,7 @@ import { useUiStore } from "@/stores/ui-store";
 import { useI18n } from "@/lib/i18n/use-i18n";
 import { DiceRollerPanel } from "@/components/dice/dice-roller-panel";
 import { CenterDiceOverlay } from "@/components/dice/center-dice-overlay";
+import { CodexConfirmDialog } from "@/components/ui/codex-confirm-dialog";
 import { GlobalCampaignDialogs } from "@/components/campaigns/campaign-dialogs";
 import { SkillCheckLiveBanner } from "@/components/skill-checks/skill-check-live-banner";
 import { LiveHandoutOverlay } from "@/components/handouts/live-handout-overlay";
@@ -919,6 +920,7 @@ export function AppShell({
         </div>
       )}
       <CenterDiceOverlay />
+      <CodexConfirmDialog />
       {data.activeCampaign && (
         <>
           <ItemGiftPopup

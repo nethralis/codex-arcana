@@ -21,8 +21,12 @@ export type CampaignRealtimeTable =
   | "dice_rolls"
   | "activity_log";
 
-/** Background idle threshold (30s): perform 1x lightweight catch-up sync on tab return. */
+/** Background idle threshold (30s) kept for compatibility; auto-resync uses safe debounced cooldown. */
 export const BACKGROUND_RESYNC_THRESHOLD_MS = 30_000;
+/** Minimum gap between silent visibility/focus catch-up syncs to avoid redundant refreshes. */
+export const RESUME_RESYNC_COOLDOWN_MS = 2500;
+/** Debounce delay after visibility/focus resume before firing catch-up sync. */
+export const RESUME_RESYNC_DEBOUNCE_MS = 350;
 
 interface BusSubscriber {
   tables: Set<CampaignRealtimeTable>;
@@ -152,7 +156,29 @@ function getOrCreateBus(campaignId: string): CampaignBusEntry {
     }
   });
 
-  // 1x lightweight catch-up sync when returning to tab if events were missed OR hidden > 30s
+  // Safe debounced auto-resync when waking phone / switching back to tab or focusing window
+  let lastResumeSyncAt = 0;
+  let resumeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const scheduleResumeResync = (reason: "visibility_resume" | "focus_resume") => {
+    if (!isTabVisible()) return;
+    const now = Date.now();
+    if (!entry.missedWhileHidden && now - lastResumeSyncAt < RESUME_RESYNC_COOLDOWN_MS) {
+      return;
+    }
+    if (resumeDebounceTimer) clearTimeout(resumeDebounceTimer);
+    resumeDebounceTimer = setTimeout(() => {
+      resumeDebounceTimer = null;
+      if (!isTabVisible()) return;
+      lastResumeSyncAt = Date.now();
+      entry.missedWhileHidden = false;
+      invalidateCampaignLiveCache(entry.campaignId);
+      for (const sub of entry.subscribers) {
+        sub.onEvent("campaign", reason);
+      }
+    }, RESUME_RESYNC_DEBOUNCE_MS);
+  };
+
   const handleVisibilityChange = () => {
     if (!isTabVisible()) {
       if (entry.hiddenSinceMs === null) {
@@ -161,22 +187,13 @@ function getOrCreateBus(campaignId: string): CampaignBusEntry {
       return;
     }
 
-    const hiddenDurationMs =
-      entry.hiddenSinceMs !== null ? Date.now() - entry.hiddenSinceMs : 0;
     entry.hiddenSinceMs = null;
+    scheduleResumeResync("visibility_resume");
+  };
 
-    if (
-      !entry.missedWhileHidden &&
-      hiddenDurationMs < BACKGROUND_RESYNC_THRESHOLD_MS
-    ) {
-      return;
-    }
-
-    entry.missedWhileHidden = false;
-    invalidateCampaignLiveCache(entry.campaignId);
-    for (const sub of entry.subscribers) {
-      sub.onEvent("campaign", "visibility_resume");
-    }
+  const handleWindowFocus = () => {
+    if (!isTabVisible()) return;
+    scheduleResumeResync("focus_resume");
   };
 
   const handleOnline = () => {
@@ -184,6 +201,7 @@ function getOrCreateBus(campaignId: string): CampaignBusEntry {
       entry.missedWhileHidden = true;
       return;
     }
+    lastResumeSyncAt = Date.now();
     invalidateCampaignLiveCache(entry.campaignId);
     for (const sub of entry.subscribers) {
       sub.onEvent("campaign", "online_resume");
@@ -192,9 +210,12 @@ function getOrCreateBus(campaignId: string): CampaignBusEntry {
 
   if (typeof window !== "undefined") {
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleWindowFocus);
     window.addEventListener("online", handleOnline);
     entry.cleanupWindowListeners = () => {
+      if (resumeDebounceTimer) clearTimeout(resumeDebounceTimer);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleWindowFocus);
       window.removeEventListener("online", handleOnline);
     };
   }
@@ -244,4 +265,31 @@ export function subscribeCampaignBus(
       }
     },
   };
+}
+
+/**
+ * Client-to-client 0%-server-load Broadcast via the already-subscribed
+ * `codex-broadcast:${campaignId}` channel (used for synchronized VFX cues
+ * right when an attacker closes their dice roll modal).
+ */
+export function sendCampaignClientBroadcast(
+  campaignId: string | null | undefined,
+  type: CampaignRealtimeEventType,
+  action: string,
+  meta?: Record<string, unknown>,
+): void {
+  if (!campaignId) return;
+  const entry = busRegistry.get(campaignId);
+  if (!entry) return;
+  void entry.channel.send({
+    type: "broadcast",
+    event: "campaign_update",
+    payload: {
+      type,
+      action,
+      campaignId,
+      ts: Date.now(),
+      ...(meta ? { meta } : {}),
+    },
+  });
 }

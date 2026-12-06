@@ -1,10 +1,11 @@
 "use client";
 
 import { create } from "zustand";
-import type {
-  FloatingCombatFeedbackSpec,
-  TokenFlashTone,
-  TokenShakeIntensity,
+import {
+  triggerCombatHaptic,
+  type FloatingCombatFeedbackSpec,
+  type TokenFlashTone,
+  type TokenShakeIntensity,
 } from "@/game/combat/floating-feedback";
 
 export interface ActiveFloatingText extends FloatingCombatFeedbackSpec {
@@ -46,6 +47,9 @@ export const useCombatVfxStore = create<CombatVfxState>((set) => ({
       return true;
     });
     if (filtered.length === 0) return;
+
+    // Trigger tactile phone vibration (60ms hit, 35ms heal/condition, [100,40,140] crit/K.O.; safe on iOS)
+    triggerCombatHaptic(filtered);
 
     // Pick strongest shake & flash across all specs in this burst
     let bestShake: TokenShakeIntensity = "none";

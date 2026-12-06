@@ -1,5 +1,7 @@
 "use client";
 
+import { codexConfirm } from "@/stores/confirm-dialog-store";
+
 import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -121,12 +123,18 @@ export function CampaignsClient({
     });
   }
 
-  function handleDelete(camp: CampaignWithRole) {
-    if (
-      !window.confirm(
-        `Hapus permanen campaign "${camp.name}" beserta seluruh cerita, peta, NPC, dan sesinya? Tindakan ini tidak bisa dibatalkan.`,
-      )
-    ) {
+  async function handleDelete(camp: CampaignWithRole) {
+    const ok = await codexConfirm({
+      title: `Hapus Permanen "${camp.name}"?`,
+      message: "Tindakan ini tidak bisa dibatalkan.",
+      bullets: [
+        "Seluruh naskah cerita, peta, NPC, dan catatan sesi akan terhapus",
+        "Anggota party tidak lagi dapat mengakses campaign ini",
+      ],
+      confirmLabel: "Hapus Permanen",
+      variant: "danger",
+    });
+    if (!ok) {
       return;
     }
     setBusyCampaignId(camp.id);

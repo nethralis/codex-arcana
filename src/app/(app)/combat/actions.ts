@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { roll } from "@/game/dice";
-import { abilityModifier } from "@/game/rules/core";
+import { abilityModifier, proficiencyBonus } from "@/game/rules/core";
 import { spellAttackBonus, spellSaveDc } from "@/game/character/calculations";
 import {
   advanceCombatTurn,
@@ -65,6 +65,7 @@ async function broadcastEncounterUpdate(
   encounterId: string,
   action: string,
   alsoCharacter = false,
+  meta?: Record<string, unknown>,
 ) {
   const admin = createAdminSupabaseClient();
   const { data } = await admin
@@ -73,7 +74,7 @@ async function broadcastEncounterUpdate(
     .eq("id", encounterId)
     .maybeSingle();
   if (!data?.campaign_id) return;
-  await broadcastCampaignEventServer(data.campaign_id, "combat", action);
+  await broadcastCampaignEventServer(data.campaign_id, "combat", action, meta);
   if (alsoCharacter) {
     await broadcastCampaignEventServer(data.campaign_id, "character", action);
   }
@@ -1284,7 +1285,7 @@ export async function updateEncounterStatusAction(
 
 export async function rerollMonsterInitiativesAction(
   encounterId: string,
-): Promise<CombatActionResult> {
+): Promise<CombatActionResult<{ initiatives: Record<string, number> }>> {
   const supabase = await createServerSupabaseClient();
   const { data: rows } = await supabase
     .from("encounter_combatants")
@@ -1292,16 +1293,21 @@ export async function rerollMonsterInitiativesAction(
     .eq("encounter_id", encounterId)
     .neq("kind", "pc");
 
+  const initiatives: Record<string, number> = {};
   for (const row of rows ?? []) {
     const rolled = roll("1d20").total + row.dex_tiebreaker;
+    initiatives[row.id] = rolled;
     await supabase
       .from("encounter_combatants")
       .update({ initiative: rolled })
       .eq("id", row.id);
   }
 
-  await broadcastEncounterUpdate(encounterId, "initiative_rerolled");
-  return { ok: true };
+  await broadcastEncounterUpdate(encounterId, "initiative_rerolled", false, {
+    encounterId,
+    initiatives,
+  });
+  return { ok: true, data: { initiatives } };
 }
 
 export async function stepEncounterTurnAction(
@@ -1553,6 +1559,7 @@ export async function applyCombatantHpAction(
     isConcentrating: computed.isConcentrating,
     deathSaveSuccesses: computed.deathSaveSuccesses,
     deathSaveFailures: computed.deathSaveFailures,
+    concentrationCheckDc: computed.concentrationCheckDc,
   });
   if (row.kind === "pc" && row.character_id) {
     await broadcastCampaignEventServer(row.campaign_id, "character", "hp_updated", {
@@ -2229,6 +2236,7 @@ export async function resolveAttackAction(
       deathSaveFailures: targetDeathFailures,
       conditions: targetConditions,
       appliedCondition,
+      concentrationCheckDc,
       ammoUsed: ammoUsedInfo,
     },
   );
@@ -3456,6 +3464,154 @@ export async function rollCombatDeathSaveAction(input: {
       hpCurrent: nextHp,
       stabilized: resolved.stabilized,
       dead: resolved.dead,
+      summary,
+    },
+  };
+}
+
+/**
+ * Authoritative D&D 5e Concentration Saving Throw (`CON Save vs DC = max(10, floor(damage / 2))`):
+ * Rolls `1d20 + CON Save Mod` on the server; if the roll fails (`total < dc`),
+ * automatically clears `is_concentrating = false` and broadcasts live to all participants.
+ */
+export async function rollConcentrationCheckAction(input: {
+  encounterId: string;
+  combatantId: string;
+  dc: number;
+}): Promise<
+  CombatActionResult<{
+    naturalD20: number;
+    modifier: number;
+    total: number;
+    dc: number;
+    passed: boolean;
+    combatantName: string;
+    summary: string;
+  }>
+> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const [encRes, combRes] = await Promise.all([
+    admin
+      .from("encounters")
+      .select("id, campaign_id")
+      .eq("id", input.encounterId)
+      .maybeSingle(),
+    admin
+      .from("encounter_combatants")
+      .select("*")
+      .eq("id", input.combatantId)
+      .eq("encounter_id", input.encounterId)
+      .maybeSingle(),
+  ]);
+
+  if (!encRes.data) return { ok: false, error: "Encounter tidak ditemukan." };
+  const comb = combRes.data;
+  if (!comb) return { ok: false, error: "Peserta combat tidak ditemukan." };
+
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", encRes.data.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!membership) return { ok: false, error: "Bukan anggota campaign ini." };
+  const isDm = membership.role === "dm";
+
+  let conSaveMod = 0;
+  if (comb.character_id) {
+    const [charRes, abilRes] = await Promise.all([
+      admin
+        .from("characters")
+        .select("id, owner_id, level, saving_throw_proficiencies")
+        .eq("id", comb.character_id)
+        .maybeSingle(),
+      admin
+        .from("character_abilities")
+        .select("con")
+        .eq("character_id", comb.character_id)
+        .maybeSingle(),
+    ]);
+
+    if (!isDm && charRes.data?.owner_id !== user.id) {
+      return {
+        ok: false,
+        error: "Kamu hanya dapat melempar Cek Konsentrasi untuk karaktermu.",
+      };
+    }
+
+    const conScore = abilRes.data?.con ?? 10;
+    const baseMod = abilityModifier(conScore);
+    const saveProfs = Array.isArray(charRes.data?.saving_throw_proficiencies)
+      ? (charRes.data!.saving_throw_proficiencies as string[]).map((s) =>
+          s.toLowerCase(),
+        )
+      : [];
+    const profBonus = saveProfs.includes("con")
+      ? proficiencyBonus(charRes.data?.level ?? 1)
+      : 0;
+    conSaveMod = baseMod + profBonus;
+  } else if (!isDm) {
+    return {
+      ok: false,
+      error: "Hanya DM yang dapat melempar Cek Konsentrasi untuk monster/NPC.",
+    };
+  }
+
+  const clampedDc = Math.max(10, Math.min(40, Math.trunc(input.dc) || 10));
+  const naturalD20 = roll("1d20").total;
+  const total = naturalD20 + conSaveMod;
+  const passed = total >= clampedDc;
+
+  if (!passed) {
+    await admin
+      .from("encounter_combatants")
+      .update({ is_concentrating: false })
+      .eq("id", comb.id);
+  }
+
+  const modLabel = conSaveMod >= 0 ? `+${conSaveMod}` : `${conSaveMod}`;
+  const summary = passed
+    ? `🧠 Cek Konsentrasi ${comb.name}: d20(${naturalD20}) ${modLabel} = ${total} vs DC ${clampedDc} — BERTAHAN!`
+    : `💔 Cek Konsentrasi ${comb.name}: d20(${naturalD20}) ${modLabel} = ${total} vs DC ${clampedDc} — KONSENTRASI PUTUS!`;
+
+  await admin.from("activity_log").insert({
+    campaign_id: encRes.data.campaign_id,
+    actor_id: user.id,
+    verb: "combat.concentration_check",
+    entity_type: "encounter_combatant",
+    entity_id: comb.id,
+    summary: summary.slice(0, 300),
+    visibility: "party",
+  });
+
+  await broadcastCampaignEventServer(
+    encRes.data.campaign_id,
+    "combat",
+    "fields_updated",
+    {
+      combatantId: comb.id,
+      encounterId: encRes.data.id,
+      patch: passed ? {} : { is_concentrating: false },
+      toastSummary: summary,
+    },
+  );
+
+  return {
+    ok: true,
+    data: {
+      naturalD20,
+      modifier: conSaveMod,
+      total,
+      dc: clampedDc,
+      passed,
+      combatantName: comb.name,
       summary,
     },
   };

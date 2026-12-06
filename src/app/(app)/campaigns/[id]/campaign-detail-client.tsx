@@ -1,5 +1,7 @@
 "use client";
 
+import { codexConfirm } from "@/stores/confirm-dialog-store";
+
 import {
   useCallback,
   useEffect,
@@ -387,12 +389,18 @@ export function CampaignDetailClient({
     });
   }
 
-  function handleRemoveMember(targetUserId: string, name: string) {
+  async function handleRemoveMember(targetUserId: string, name: string) {
     if (targetUserId === data.userId) {
       setLeaveConfirmOpen(true);
       return;
     }
-    if (!window.confirm(`Keluarkan ${name} dari ${campaign.name}?`)) return;
+    const ok = await codexConfirm({
+      title: `Keluarkan ${name}?`,
+      message: `Anggota ini akan dikeluarkan dari campaign "${campaign.name}".`,
+      confirmLabel: "Keluarkan",
+      variant: "danger",
+    });
+    if (!ok) return;
     startTransition(async () => {
       const res = await removeCampaignMemberAction(campaign.id, targetUserId);
       if (res.ok) {
@@ -542,12 +550,18 @@ export function CampaignDetailClient({
     });
   }
 
-  function handleDeleteCampaign() {
-    if (
-      !window.confirm(
-        `Hapus permanen campaign "${campaign.name}" beserta seluruh sesi, catatan, dan linimasanya?`,
-      )
-    ) {
+  async function handleDeleteCampaign() {
+    const ok = await codexConfirm({
+      title: `Hapus Permanen "${campaign.name}"?`,
+      message: "Tindakan ini tidak dapat dibatalkan.",
+      bullets: [
+        "Seluruh sesi, catatan, dan linimasa campaign akan dihapus",
+        "Seluruh anggota campaign akan dilepas dari campaign ini",
+      ],
+      confirmLabel: "Hapus Permanen",
+      variant: "danger",
+    });
+    if (!ok) {
       return;
     }
     startTransition(async () => {
@@ -1161,8 +1175,14 @@ export function CampaignDetailClient({
                           type="button"
                           size="icon-xs"
                           variant="ghost"
-                          onClick={() => {
-                            if (!window.confirm("Hapus catatan sesi ini?")) return;
+                          onClick={async () => {
+                            const ok = await codexConfirm({
+                              title: "Hapus Catatan Sesi?",
+                              message: "Catatan sesi ini akan dihapus permanen dari linimasa campaign.",
+                              confirmLabel: "Hapus",
+                              variant: "danger",
+                            });
+                            if (!ok) return;
                             startTransition(async () => {
                               await deleteSessionAction(campaign.id, sess.id);
                               scheduleGlobalRouterRefresh(() => router.refresh());

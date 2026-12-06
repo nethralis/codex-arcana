@@ -1,5 +1,7 @@
 "use client";
 
+import { codexConfirm } from "@/stores/confirm-dialog-store";
+
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -153,8 +155,14 @@ export function JournalClient({
                       type="button"
                       size="icon-xs"
                       variant="ghost"
-                      onClick={() => {
-                        if (!window.confirm("Hapus catatan sesi ini?")) return;
+                      onClick={async () => {
+                        const ok = await codexConfirm({
+                          title: "Hapus Catatan Sesi?",
+                          message: "Catatan sesi ini akan dihapus permanen dari jurnal campaign.",
+                          confirmLabel: "Hapus",
+                          variant: "danger",
+                        });
+                        if (!ok) return;
                         startTransition(async () => {
                           await deleteSessionAction(activeCampaign.id, s.id);
                           router.refresh();

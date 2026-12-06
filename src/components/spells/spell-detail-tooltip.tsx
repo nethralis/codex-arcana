@@ -114,9 +114,10 @@ export function SpellDetailTooltip({
       <PopoverContent
         align="start"
         sideOffset={6}
+        collisionPadding={16}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
-        className="w-72 sm:w-80 border-gold/45 bg-obsidian p-3.5 text-parchment shadow-2xl space-y-2.5 z-[60]"
+        className="w-64 sm:w-80 max-h-[65dvh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-gold/45 bg-obsidian p-2.5 sm:p-3.5 text-parchment shadow-2xl space-y-2 z-[60]"
       >
         <div className="space-y-1">
           <div className="flex items-start justify-between gap-2">

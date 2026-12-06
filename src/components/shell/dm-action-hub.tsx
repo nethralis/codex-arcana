@@ -1,5 +1,7 @@
 "use client";
 
+import { codexConfirm } from "@/stores/confirm-dialog-store";
+
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -739,12 +741,19 @@ export function DmActionHub({
     });
   }
 
-  function handlePartyRest(restType: "short" | "long") {
+  async function handlePartyRest(restType: "short" | "long") {
     const label = restType === "long" ? "Long Rest" : "Short Rest";
     if (effectiveHasCombat) {
-      const ok = window.confirm(
-        `⚠️ Pertarungan masih aktif (${effectiveEncounterName ?? "Combat"})!\n\nMenurut aturan resmi D&D 5e, ${label} tidak dapat dilakukan di tengah pertarungan aktif. Tetap lanjutkan memulihkan party?`,
-      );
+      const ok = await codexConfirm({
+        title: `Pertarungan Masih Aktif (${effectiveEncounterName ?? "Combat"})`,
+        message: `Menurut aturan resmi D&D 5e, ${label} tidak dapat dilakukan di tengah pertarungan aktif.`,
+        bullets: [
+          `Tetap lanjutkan memulihkan seluruh party dengan ${label}?`,
+          "Gunakan hanya jika DM memang mengizinkan pengecualian.",
+        ],
+        confirmLabel: `Tetap ${label}`,
+        variant: "warning",
+      });
       if (!ok) return;
     }
     startTransition(async () => {

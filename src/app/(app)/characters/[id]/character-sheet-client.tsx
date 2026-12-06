@@ -1,5 +1,7 @@
 "use client";
 
+import { codexConfirm } from "@/stores/confirm-dialog-store";
+
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -634,8 +636,14 @@ export function CharacterSheetClient({
     });
   }
 
-  function handleDeleteCharacter() {
-    if (!window.confirm(`Hapus permanen ${character.name}?`)) return;
+  async function handleDeleteCharacter() {
+    const ok = await codexConfirm({
+      title: `Hapus Permanen ${character.name}?`,
+      message: "Seluruh statistik, inventaris, dan mantra karakter ini akan dihapus permanen.",
+      confirmLabel: "Hapus Karakter",
+      variant: "danger",
+    });
+    if (!ok) return;
     startTransition(async () => {
       const res = await deleteCharacterAction(character.id);
       if (res.ok) {

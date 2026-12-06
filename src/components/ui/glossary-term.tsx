@@ -107,10 +107,11 @@ export function GlossaryTerm({
       <PopoverContent
         align={align}
         sideOffset={6}
+        collisionPadding={16}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
         onClick={(e) => e.stopPropagation()}
-        className="w-64 sm:w-72 border-gold/45 bg-obsidian p-3 text-parchment shadow-2xl space-y-1.5 z-50 text-left"
+        className="w-64 sm:w-72 max-h-[65dvh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-gold/45 bg-obsidian p-2.5 sm:p-3 text-parchment shadow-2xl space-y-1.5 z-50 text-left"
       >
         {resolvedTitle && (
           <p className="font-display text-xs font-bold text-gold-bright tracking-wide">

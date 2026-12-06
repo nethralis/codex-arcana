@@ -67,6 +67,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
+import { SpellActionBadge } from "@/components/spells/spell-action-badge";
+import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
+import { formatSpellQuickSummary } from "@/game/combat/spell-mechanics";
+import { getSpellRangeSquares } from "@/game/rules/grid-units";
 import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
 import { AppearanceStudio } from "@/components/characters/appearance-studio";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
@@ -1796,32 +1800,94 @@ export function CharacterWizard({
                     <RotateCcw className="size-3" /> Reset Mantra Rekomendasi
                   </Button>
                 </div>
-                <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid max-h-80 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
                   {classSpells.map((sp) => {
                     const picked = selectedSpellIds.includes(sp.id);
+                    const rangeSpec = getSpellRangeSquares(sp.range_text);
+                    const rangeSqLabel =
+                      rangeSpec.maxSq === 0
+                        ? "Self"
+                        : `${rangeSpec.maxSq} sq`;
+                    const summary = formatSpellQuickSummary(
+                      {
+                        name: sp.name,
+                        slug: sp.slug,
+                        level: sp.level,
+                        castingTime: sp.casting_time,
+                        rangeText: sp.range_text,
+                        description: sp.description,
+                      },
+                      { casterLevel: level, rangeSqLabel },
+                    );
                     return (
-                      <button
+                      <div
                         key={sp.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => toggleStartingSpell(sp.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            toggleStartingSpell(sp.id);
+                          }
+                        }}
                         className={cn(
-                          "flex min-w-0 items-center justify-between gap-2 rounded border px-3 py-2 text-left text-xs",
+                          "flex min-w-0 flex-col justify-between gap-1.5 rounded-md border px-3 py-2 text-left text-xs cursor-pointer transition-colors",
                           picked
-                            ? "border-gold bg-gold/15 text-parchment"
-                            : "border-border bg-surface/40 text-ink-secondary hover:text-parchment",
+                            ? "border-gold bg-gold/15 text-parchment shadow-sm"
+                            : "border-border bg-surface/40 text-ink-secondary hover:border-gold/45 hover:text-parchment",
                         )}
                       >
-                        <div className="min-w-0">
-                          <p className="truncate font-medium">{sp.name}</p>
-                          <p className="text-[10px] text-ink-muted">
-                            {sp.level === 0
-                              ? t.builder.cantripLabel
-                              : `${t.builder.levelLabel} ${sp.level}`}{" "}
-                            · {t.spells.schools[sp.school] ?? sp.school}
-                          </p>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <SpellDetailTooltip
+                                spell={{
+                                  slug: sp.slug,
+                                  name: sp.name,
+                                  level: sp.level,
+                                  school: sp.school,
+                                  castingTime: sp.casting_time,
+                                  rangeText: sp.range_text,
+                                  duration: sp.duration,
+                                  concentration: sp.concentration,
+                                  ritual: sp.ritual,
+                                  description: sp.description,
+                                  higherLevel: sp.higher_level,
+                                }}
+                                locale={locale}
+                                className="font-semibold text-parchment hover:text-gold-bright"
+                              >
+                                {sp.name}
+                              </SpellDetailTooltip>
+                              <span className="text-[10px] text-ink-muted">
+                                ·{" "}
+                                {sp.level === 0
+                                  ? t.builder.cantripLabel
+                                  : `Lv ${sp.level}`}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <SpellActionBadge
+                                castingTime={sp.casting_time}
+                                spellName={sp.name}
+                              />
+                              <span
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center rounded-full border border-border/80 bg-abyss/80 px-1.5 py-0.5 font-mono text-[9.5px] leading-none text-gold-bright"
+                              >
+                                <GlossaryTerm term="sq" className="no-underline">
+                                  📏 {rangeSqLabel}
+                                </GlossaryTerm>
+                              </span>
+                            </div>
+                          </div>
+                          {picked && <Check className="size-4 text-gold shrink-0 mt-0.5" />}
                         </div>
-                        {picked && <Check className="size-4 text-gold shrink-0" />}
-                      </button>
+                        <p className="line-clamp-1 text-[10.5px] text-ink-secondary">
+                          {summary.effectLabel}
+                        </p>
+                      </div>
                     );
                   })}
                 </div>

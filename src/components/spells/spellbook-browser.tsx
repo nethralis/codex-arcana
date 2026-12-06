@@ -31,7 +31,9 @@ import {
 } from "@/lib/i18n/srd-id";
 import { ActionTooltip, InfoTip } from "@/components/ui/help-tooltip";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
-import { formatRangeFeetTooltip } from "@/game/rules/grid-units";
+import { SpellActionBadge } from "@/components/spells/spell-action-badge";
+import { formatSpellQuickSummary } from "@/game/combat/spell-mechanics";
+import { formatRangeFeetTooltip, getSpellRangeSquares } from "@/game/rules/grid-units";
 import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
 import { cn } from "@/lib/utils";
 
@@ -418,15 +420,55 @@ export function SpellbookBrowser({
                     </div>
                   </div>
 
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <SpellActionBadge
+                      castingTime={sp.casting_time}
+                      spellName={sp.name}
+                    />
+                    {(() => {
+                      const rangeSpec = getSpellRangeSquares(sp.range_text);
+                      const rangeSq =
+                        rangeSpec.maxSq === 0 ? "Self" : `${rangeSpec.maxSq} sq`;
+                      const qSum = formatSpellQuickSummary(
+                        {
+                          name: sp.name,
+                          slug: sp.slug,
+                          level: sp.level,
+                          castingTime: sp.casting_time,
+                          rangeText: sp.range_text,
+                          description: sp.description,
+                        },
+                        { rangeSqLabel: rangeSq },
+                      );
+                      return (
+                        <>
+                          <span className="inline-flex items-center rounded-full border border-border/80 bg-abyss px-1.5 py-0.5 font-mono text-[10px] leading-none text-gold-bright">
+                            <GlossaryTerm term="sq" className="no-underline">
+                              <span title={formatRangeFeetTooltip(sp.range_text, locale)}>
+                                📏 {rangeSq}
+                              </span>
+                            </GlossaryTerm>
+                          </span>
+                          <span className="text-[11px] font-medium text-gold/90 truncate">
+                            {qSum.effectLabel}
+                          </span>
+                        </>
+                      );
+                    })()}
+                  </div>
+
                   <p className="text-xs text-ink-muted">
-                    {schoolLabel} · {translateCastingTime(sp.casting_time, locale)} ·{" "}
-                    {translateRangeText(sp.range_text, locale)} ·{" "}
+                    {schoolLabel} · {translateRangeText(sp.range_text, locale)} ·{" "}
                     {sp.concentration ? t.spells.concentrationPrefix : ""}
                     {translateDuration(sp.duration, locale)}
                   </p>
-                  <p className="line-clamp-2 text-xs text-ink-secondary">
+                  <button
+                    type="button"
+                    onClick={() => setDetailSpell(sp)}
+                    className="line-clamp-2 text-left text-xs text-ink-secondary hover:text-parchment transition-colors"
+                  >
                     {translateSpellDesc(sp.slug, sp.description, locale)}
-                  </p>
+                  </button>
                 </div>
 
                 <div className="flex items-center justify-between border-t border-border pt-2.5 text-xs">

@@ -234,3 +234,58 @@ export function classifyFloatingCombatFeedback(
   }
   return specs;
 }
+
+/**
+ * Maps Floating Combat VFX specs to phone Haptic Vibration patterns:
+ * - Crit / K.O. (dramatic or heavy shake): `[100, 40, 140]`
+ * - Normal Hit / Damage: `60`
+ * - Heal / Revive / Condition: `35`
+ * - Miss / none: `null`
+ */
+export function resolveCombatHapticPattern(
+  specs: readonly FloatingCombatFeedbackSpec[],
+): number | number[] | null {
+  if (!specs || specs.length === 0) return null;
+
+  const hasDramatic = specs.some(
+    (s) =>
+      s.dramatic ||
+      s.shake === "heavy" ||
+      s.tone === "crit" ||
+      s.tone === "downed",
+  );
+  if (hasDramatic) return [100, 40, 140];
+
+  const hasHit = specs.some((s) => s.tone === "damage");
+  if (hasHit) return 60;
+
+  const hasHealOrCondition = specs.some(
+    (s) =>
+      s.tone === "heal" ||
+      s.tone === "revive" ||
+      s.tone === "condition_purple" ||
+      s.tone === "condition_yellow" ||
+      s.tone === "condition_orange",
+  );
+  if (hasHealOrCondition) return 35;
+
+  return null;
+}
+
+/** Safe wrapper around `navigator.vibrate?.(...)` — silently no-ops on iOS Safari / desktop. */
+export function triggerCombatHaptic(
+  specs: readonly FloatingCombatFeedbackSpec[],
+): void {
+  const pattern = resolveCombatHapticPattern(specs);
+  if (pattern === null) return;
+  try {
+    if (
+      typeof navigator !== "undefined" &&
+      typeof navigator.vibrate === "function"
+    ) {
+      navigator.vibrate(pattern);
+    }
+  } catch {
+    // Unsupported or blocked before user gesture — safe no-op
+  }
+}

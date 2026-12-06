@@ -137,6 +137,17 @@ interface BattleMapPanelProps {
   canRedoTurn?: boolean;
   onUndoTurn?: () => void;
   onRedoTurn?: () => void;
+  /** Pending Concentration Saving Throw prompts triggered automatically on damage */
+  pendingConcentrationChecks?: Record<
+    string,
+    {
+      combatantId: string;
+      combatantName: string;
+      dc: number;
+      encounterId: string;
+    }
+  >;
+  onRollConcentrationCheck?: (combatantId: string, dc: number) => void;
   /** Optional active weapon/spell range overlay from parent Attack/Spell dialog (0% server load) */
   activeRangeOverlay?: {
     originCombatantId: string;
@@ -292,6 +303,8 @@ export function BattleMapPanel({
   canRedoTurn,
   onUndoTurn,
   onRedoTurn,
+  pendingConcentrationChecks,
+  onRollConcentrationCheck,
   activeRangeOverlay = null,
 }: BattleMapPanelProps) {
   // Grid 16×9 is always enabled automatically on Battle Map
@@ -346,13 +359,22 @@ export function BattleMapPanel({
   const setFullscreenStore = useLandscapePortalStore((s) => s.setFullscreen);
   const showInStageToast = useLandscapePortalStore((s) => s.showInStageToast);
 
-  // Sync global Fullscreen flag & route Radix Popovers/Dialogs inside CSS-rotated container while active!
+  // Sync global Fullscreen flag, lock underlying body scroll, & route Radix Popovers/Dialogs inside CSS-rotated container!
   useEffect(() => {
     setFullscreenStore(expanded);
     if (expanded && cssRotated && fullscreenRootRef.current) {
       setLandscapeContainer(fullscreenRootRef.current);
     } else {
       setLandscapeContainer(null);
+    }
+    if (expanded && typeof document !== "undefined") {
+      const prevOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+      return () => {
+        document.body.style.overflow = prevOverflow;
+        setFullscreenStore(false);
+        setLandscapeContainer(null);
+      };
     }
     return () => {
       setFullscreenStore(false);
@@ -876,6 +898,13 @@ export function BattleMapPanel({
   }, [effectiveRangeOverlay, visibleCombatants]);
 
   function enterAttackTargeting(actor: EncounterCombatantRow) {
+    if (!isDm && actor.hp_current <= 0) {
+      notifyMap(
+        "💀 Karaktermu sedang K.O. (0 HP) — lempar Death Save saat giliranmu!",
+        "error",
+      );
+      return;
+    }
     if (targetingMode?.kind === "attack" && targetingMode.actorId === actor.id) {
       setTargetingMode(null);
       return;
@@ -906,6 +935,13 @@ export function BattleMapPanel({
   }
 
   function enterSpellTargeting(actor: EncounterCombatantRow) {
+    if (!isDm && actor.hp_current <= 0) {
+      notifyMap(
+        "💀 Karaktermu sedang K.O. (0 HP) — lempar Death Save saat giliranmu!",
+        "error",
+      );
+      return;
+    }
     if (targetingMode?.kind === "spell" && targetingMode.actorId === actor.id) {
       setTargetingMode(null);
       return;
@@ -1160,6 +1196,18 @@ export function BattleMapPanel({
       return;
     }
 
+    // Lock drag immediately when player's character is K.O. (0 HP) during active combat
+    if (!isDm && encounter.status === "active" && comb.hp_current <= 0) {
+      notifyMap(
+        "💀 Karaktermu sedang K.O. (0 HP) — tidak bisa bergerak! Lempar Death Save saat giliranmu.",
+        "error",
+      );
+      window.setTimeout(() => {
+        suppressStageClickRef.current = false;
+      }, 120);
+      return;
+    }
+
     // Lock drag immediately when remaining movement is 0 sq during active combat (non-DM)
     if (!isDm && encounter.status === "active") {
       const isDashing = (comb.conditions ?? []).includes("Dashing");
@@ -1390,8 +1438,8 @@ export function BattleMapPanel({
         "rounded-lg border border-gold/35 bg-abyss/90 shadow-xl overflow-hidden",
         expanded
           ? cssRotated
-            ? "fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rotate-90 w-[100dvh] h-[100dvw] z-[45] flex flex-col rounded-none border-0 bg-obsidian overscroll-contain"
-            : "fixed inset-0 z-[45] flex flex-col rounded-none border-0 bg-obsidian overscroll-contain"
+            ? "fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rotate-90 w-[100dvh] h-[100dvw] z-[45] flex flex-col rounded-none border-0 bg-abyss overflow-hidden overscroll-contain"
+            : "fixed inset-0 h-dvh w-dvw z-[45] flex flex-col rounded-none border-0 bg-abyss overflow-hidden overscroll-contain"
           : "relative isolate z-0",
       )}
     >
@@ -1647,8 +1695,11 @@ export function BattleMapPanel({
       {expanded && inStageToast && (
         <div
           role="status"
+          style={{
+            top: "calc(max(12px, env(safe-area-inset-top)) + 34px)",
+          }}
           className={cn(
-            "pointer-events-none absolute top-11 left-1/2 -translate-x-1/2 z-[60] max-w-[78%] truncate whitespace-nowrap rounded-full border px-3 py-1 text-[11px] font-semibold shadow-xl backdrop-blur-md transition-opacity duration-200",
+            "pointer-events-none absolute left-1/2 -translate-x-1/2 z-[60] max-w-[76%] truncate whitespace-nowrap rounded-full border px-3 py-1 text-[10.5px] font-semibold shadow-xl backdrop-blur-md transition-opacity duration-200",
             inStageToast.tone === "error"
               ? "border-crimson-soft bg-crimson-rpg/92 text-parchment"
               : inStageToast.tone === "success"
@@ -1662,7 +1713,13 @@ export function BattleMapPanel({
 
       {/* Fullscreen Compact Top-Left Floating Pill: Translucent Ronde + Turn-Order Mini-Portraits */}
       {expanded && visibleCombatants.length > 0 && (
-        <div className="pointer-events-auto absolute top-2 left-2 z-30 flex max-w-[60%] items-center gap-1 overflow-hidden rounded-full border border-gold/40 bg-obsidian/78 px-2 py-0.5 backdrop-blur-md shadow-lg">
+        <div
+          style={{
+            top: "max(12px, env(safe-area-inset-top))",
+            left: "max(18px, env(safe-area-inset-left))",
+          }}
+          className="pointer-events-auto absolute z-30 flex max-w-[54%] items-center gap-1 overflow-hidden rounded-full border border-gold/40 bg-obsidian/78 px-2 py-0.5 backdrop-blur-md shadow-lg"
+        >
           <Badge className="shrink-0 bg-gold/25 border border-gold/50 text-gold-bright font-mono text-[9.5px] px-1.5 py-0">
             R{encounter.round_number}
           </Badge>
@@ -1701,7 +1758,13 @@ export function BattleMapPanel({
 
       {/* Fullscreen Compact Top-Right Floating Mini-Icons: Undo, Redo, 🏷️ Label, RefreshCw, ✕ Exit */}
       {expanded && (
-        <div className="pointer-events-auto absolute top-2 right-2 z-30 flex items-center gap-1">
+        <div
+          style={{
+            top: "max(12px, env(safe-area-inset-top))",
+            right: "max(18px, env(safe-area-inset-right))",
+          }}
+          className="pointer-events-auto absolute z-30 flex items-center gap-1"
+        >
           {(isDm || Boolean(myActiveTurnCombatant) || encounter.status === "prep") && (
             <div className="inline-flex items-center gap-0.5 rounded-full border border-gold/45 bg-obsidian/85 p-0.5 backdrop-blur-md shadow-lg">
               <button
@@ -2110,6 +2173,17 @@ export function BattleMapPanel({
                         targetingMeta.validTargetIds.has(comb.id) &&
                         !isTargetInRange,
                     );
+                    const isPcDying =
+                      comb.kind === "pc" &&
+                      isDead &&
+                      !(comb.conditions ?? []).includes("Stabilized") &&
+                      comb.death_save_successes < 3 &&
+                      comb.death_save_failures < 3;
+                    const isPcStabilized =
+                      comb.kind === "pc" &&
+                      isDead &&
+                      ((comb.conditions ?? []).includes("Stabilized") ||
+                        comb.death_save_successes >= 3);
                     return (
                   <div
                     key={tokenFx ? `fx-${tokenFx.seq}` : "fx-idle"}
@@ -2117,24 +2191,38 @@ export function BattleMapPanel({
                       "relative rounded-full border-2 overflow-hidden flex items-center justify-center bg-obsidian shadow-[0_4px_16px_rgba(0,0,0,0.8)]",
                       sizeClass,
                       shakeClass,
-                      isTargetInRange
-                        ? "border-emerald-300 ring-2 sm:ring-4 ring-emerald-400/90 shadow-[0_0_20px_rgba(52,211,153,0.95)] animate-pulse cursor-crosshair"
-                        : isTargetOutOfRange
-                          ? "border-crimson-soft/60 opacity-60"
-                          : isTurn
-                            ? "border-gold-bright ring-2 sm:ring-4 ring-gold/85 animate-pulse sm:animate-none shadow-[0_0_20px_rgba(198,167,107,0.95)]"
-                            : isSelected
-                              ? "border-gold ring-2 ring-gold/60"
-                              : comb.kind === "pc"
-                                ? "border-emerald-400/90"
-                                : visual.isBoss
-                                  ? "border-amber-400 ring-2 ring-crimson-soft/75"
-                                  : comb.kind === "monster"
-                                    ? "border-crimson-soft/90"
-                                    : "border-sky-400/85",
-                      isDead && "grayscale opacity-65",
+                      isPcDying
+                        ? "border-crimson-soft ring-2 sm:ring-4 ring-crimson-rpg/90 shadow-[0_0_22px_rgba(220,38,38,0.95)] animate-pulse"
+                        : isPcStabilized
+                          ? "border-emerald-400/80 ring-2 ring-emerald-500/60"
+                          : isTargetInRange
+                            ? "border-emerald-300 ring-2 sm:ring-4 ring-emerald-400/90 shadow-[0_0_20px_rgba(52,211,153,0.95)] animate-pulse cursor-crosshair"
+                            : isTargetOutOfRange
+                              ? "border-crimson-soft/60 opacity-60"
+                              : isTurn
+                                ? "border-gold-bright ring-2 sm:ring-4 ring-gold/85 animate-pulse sm:animate-none shadow-[0_0_20px_rgba(198,167,107,0.95)]"
+                                : isSelected
+                                  ? "border-gold ring-2 ring-gold/60"
+                                  : comb.kind === "pc"
+                                    ? "border-emerald-400/90"
+                                    : visual.isBoss
+                                      ? "border-amber-400 ring-2 ring-crimson-soft/75"
+                                      : comb.kind === "monster"
+                                        ? "border-crimson-soft/90"
+                                        : "border-sky-400/85",
+                      isDead && !isPcDying && "grayscale opacity-65",
+                      isPcDying && "grayscale-[45%]",
                     )}
                   >
+                  {isPcDying && (
+                    <span
+                      aria-label="Sekarat (0 HP)"
+                      title={`K.O. · Death Saves: ${comb.death_save_successes}✓ / ${comb.death_save_failures}✗`}
+                      className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-crimson-rpg/35 text-sm sm:text-base drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]"
+                    >
+                      💀
+                    </span>
+                  )}
                   {isTargetInRange && (
                     <span
                       aria-hidden="true"
@@ -2600,18 +2688,37 @@ export function BattleMapPanel({
                     </div>
                   ) : isMyOwnActiveToken && myActiveTurnCombatant ? (
                     <div className="pt-0.5 border-t border-border/60">
-                      <Button
-                        type="button"
-                        size="xs"
-                        disabled={isPending}
-                        onClick={() => {
-                          onQuickAttack?.(myActiveTurnCombatant);
-                          setSelectedTokenId(null);
-                        }}
-                        className="w-full bg-gold text-abyss font-bold hover:bg-gold-bright text-[11px] h-7"
-                      >
-                        ⚔️ Serang Musuh
-                      </Button>
+                      {myActiveTurnCombatant.hp_current <= 0 &&
+                      !(myActiveTurnCombatant.conditions ?? []).includes("Stabilized") &&
+                      myActiveTurnCombatant.death_save_successes < 3 &&
+                      myActiveTurnCombatant.death_save_failures < 3 &&
+                      onRollDeathSave ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={isPending}
+                          onClick={() => {
+                            onRollDeathSave(myActiveTurnCombatant);
+                            setSelectedTokenId(null);
+                          }}
+                          className="w-full bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 text-[11px] h-7 animate-pulse"
+                        >
+                          🎲 Lempar Death Save ({myActiveTurnCombatant.death_save_successes}✓/{myActiveTurnCombatant.death_save_failures}✗)
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={isPending}
+                          onClick={() => {
+                            enterAttackTargeting(myActiveTurnCombatant);
+                            setSelectedTokenId(null);
+                          }}
+                          className="w-full bg-gold text-abyss font-bold hover:bg-gold-bright text-[11px] h-7"
+                        >
+                          ⚔️ Serang Musuh
+                        </Button>
+                      )}
                     </div>
                   ) : null}
                 </div>
@@ -2619,6 +2726,77 @@ export function BattleMapPanel({
             })()}
         </div>
       </div>
+
+      {/* Portrait Mode Automatic K.O. Death Save & 1-Click Concentration Check Strip */}
+      {!expanded &&
+        (() => {
+          const portraitConcCheck = (() => {
+            if (!pendingConcentrationChecks) return null;
+            for (const entry of Object.values(pendingConcentrationChecks)) {
+              const c = visibleCombatants.find((x) => x.id === entry.combatantId);
+              if (!c || !c.is_concentrating || c.hp_current <= 0) continue;
+              if (
+                isDm ||
+                (c.character_id !== null && ownedCharSet.has(c.character_id))
+              ) {
+                return entry;
+              }
+            }
+            return null;
+          })();
+          const portraitControlled = isDm ? activeTurnCombatant : myActiveTurnCombatant;
+          const portraitNeedsDeathSave =
+            Boolean(portraitControlled) &&
+            portraitControlled!.hp_current <= 0 &&
+            portraitControlled!.kind === "pc" &&
+            !(portraitControlled!.conditions ?? []).includes("Stabilized") &&
+            portraitControlled!.death_save_successes < 3 &&
+            portraitControlled!.death_save_failures < 3;
+
+          if (!portraitConcCheck && !portraitNeedsDeathSave) return null;
+
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gold/30 bg-obsidian/95 px-3 py-2 text-xs">
+              {portraitNeedsDeathSave && portraitControlled && onRollDeathSave && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-crimson-soft">
+                    💀 {portraitControlled.name} K.O. (0 HP) — Lempar Death Save!
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={isPending}
+                    onClick={() => onRollDeathSave(portraitControlled)}
+                    className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 animate-pulse"
+                  >
+                    🎲 Lempar Death Save ({portraitControlled.death_save_successes}✓/{portraitControlled.death_save_failures}✗)
+                  </Button>
+                </div>
+              )}
+              {portraitConcCheck && onRollConcentrationCheck && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-sky-200">
+                    🧠 {portraitConcCheck.combatantName} menerima damage saat Konsentrasi!
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={isPending}
+                    onClick={() =>
+                      onRollConcentrationCheck(
+                        portraitConcCheck.combatantId,
+                        portraitConcCheck.dc,
+                      )
+                    }
+                    className="border border-sky-300/70 bg-sky-700 text-parchment font-bold hover:bg-sky-600 animate-pulse"
+                  >
+                    🎲 Cek Konsentrasi (DC {portraitConcCheck.dc})
+                  </Button>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
       {/* Portrait Embedded Targeting Bar (when Mode Bidik is active outside Fullscreen!) */}
       {!expanded && targetingMode && targetingMeta && (
@@ -2851,8 +3029,23 @@ export function BattleMapPanel({
             Boolean(controlled) &&
             controlled!.hp_current <= 0 &&
             controlled!.kind === "pc" &&
+            !(controlled!.conditions ?? []).includes("Stabilized") &&
             controlled!.death_save_successes < 3 &&
             controlled!.death_save_failures < 3;
+          const activeConcentrationCheck = (() => {
+            if (!pendingConcentrationChecks) return null;
+            for (const entry of Object.values(pendingConcentrationChecks)) {
+              const c = visibleCombatants.find((x) => x.id === entry.combatantId);
+              if (!c || !c.is_concentrating || c.hp_current <= 0) continue;
+              if (
+                isDm ||
+                (c.character_id !== null && ownedCharSet.has(c.character_id))
+              ) {
+                return entry;
+              }
+            }
+            return null;
+          })();
           const helpCandidates = controlled
             ? getHelpEligibleAllies(
                 controlled,
@@ -2862,7 +3055,14 @@ export function BattleMapPanel({
             : { allies: [], hasAdjacentEnemy: false };
 
           return (
-            <div className="pointer-events-none absolute inset-x-2 bottom-1.5 z-30 flex items-end justify-between gap-1.5">
+            <div
+              style={{
+                left: "max(18px, env(safe-area-inset-left))",
+                right: "max(18px, env(safe-area-inset-right))",
+                bottom: "max(12px, env(safe-area-inset-bottom))",
+              }}
+              className="pointer-events-none absolute z-30 flex items-end justify-between gap-1.5"
+            >
               {/* Bottom-Left Compact Floating Pill: Active Turn + Remaining sq Movement + 🟢 Aksi & 🟡 Bonus */}
               <div className="pointer-events-auto flex min-w-0 max-w-[40%] shrink-0 items-center gap-1 overflow-x-auto rounded-full border border-gold/45 bg-obsidian/82 px-2 py-0.5 text-[10px] backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {activeTurnCombatant ? (
@@ -2912,8 +3112,26 @@ export function BattleMapPanel({
                 )}
               </div>
 
-              {/* Bottom-Right Stack: Compact Toggle Targeting Bar / Separate "✅ Akhiri Giliran" Pill ABOVE Single-Row Swipeable Dock */}
+              {/* Bottom-Right Stack: 1-Click Concentration Check Pill + Compact Toggle Targeting Bar / Separate "✅ Akhiri Giliran" Pill ABOVE Single-Row Swipeable Dock */}
               <div className="flex min-w-0 flex-1 flex-col items-end gap-1">
+                {/* 1-Click Automatic Concentration Check Pill (when concentrating PC/combatant takes damage) */}
+                {activeConcentrationCheck && onRollConcentrationCheck && (
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() =>
+                      onRollConcentrationCheck(
+                        activeConcentrationCheck.combatantId,
+                        activeConcentrationCheck.dc,
+                      )
+                    }
+                    className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-sky-300/80 bg-gradient-to-r from-sky-900/95 via-indigo-900/95 to-sky-900/95 px-2.5 h-6 text-[10px] font-bold text-sky-100 shadow-[0_0_16px_rgba(56,189,248,0.65)] hover:border-gold-bright animate-pulse shrink-0 whitespace-nowrap"
+                  >
+                    🎲 Cek Konsentrasi (DC {activeConcentrationCheck.dc})
+                    {isDm ? ` · ${formatCompactTokenName(activeConcentrationCheck.combatantName, 10)}` : ""}
+                  </button>
+                )}
+
                 {/* Compact Fullscreen Targeting Bar (appears right above dock when Mode Serang / Mantra is toggled ON!) */}
                 {targetingMode && targetingMeta ? (
                   <div className="pointer-events-auto w-full max-w-[min(430px,100%)] rounded-xl border border-emerald-400/60 bg-obsidian/92 px-2 py-1.5 backdrop-blur-md shadow-2xl space-y-1">
@@ -3127,9 +3345,9 @@ export function BattleMapPanel({
                         size="xs"
                         disabled={isPending}
                         onClick={() => onRollDeathSave(controlled)}
-                        className="shrink-0 bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 h-6 text-[10px]"
+                        className="shrink-0 bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 h-6 px-2.5 text-[10px] ring-1 ring-crimson-soft/80 shadow-[0_0_14px_rgba(220,38,38,0.75)] animate-pulse whitespace-nowrap"
                       >
-                        💀 Death Save (1d20)
+                        🎲 Lempar Death Save ({controlled.death_save_successes}✓/{controlled.death_save_failures}✗)
                       </Button>
                     ) : (
                       <>

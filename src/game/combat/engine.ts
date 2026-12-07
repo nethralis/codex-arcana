@@ -4,6 +4,10 @@ import {
   type AbilityScores,
   type WeaponAttackInput,
 } from "../character/calculations";
+import {
+  getDefaultWeaponProficienciesForClass,
+  isWeaponProficientForClass,
+} from "../character/class-profiles";
 import { abilityModifier, proficiencyBonus } from "../rules/core";
 import { isRulesetId, type RulesetId } from "../rulesets";
 import {
@@ -379,8 +383,18 @@ export function computeAuthoritativePlayerAttack(input: {
   damageDice: string;
 } {
   if (input.weapon && input.weapon.damageDice.trim().length > 0) {
+    const proficient =
+      input.weapon.proficient !== undefined
+        ? input.weapon.proficient
+        : input.classSlug
+          ? isWeaponProficientForClass(
+              { name: input.weapon.name, category: "weapon" },
+              getDefaultWeaponProficienciesForClass(input.classSlug),
+              input.classSlug,
+            )
+          : true;
     const computed = calculateWeaponAttack(
-      input.weapon,
+      { ...input.weapon, proficient },
       input.abilities,
       input.level,
     );
@@ -457,6 +471,7 @@ const ATTACKER_DISADVANTAGE_CONDITIONS = new Set([
 const TARGET_ADVANTAGE_CONDITIONS = new Set([
   "stunned",
   "paralyzed",
+  "unconscious",
   "restrained",
   "blinded",
   "guiding bolt",
@@ -518,6 +533,10 @@ export function computeConditionAttackModifiers(input: {
       consumeHelped = true;
       reasons.push("Dibantu (Advantage)");
     }
+    if (key.startsWith("reckless") && input.isMelee) {
+      hasAdv = true;
+      reasons.push("Reckless Attack (Advantage)");
+    }
   }
 
   for (const raw of input.targetConditions ?? []) {
@@ -529,13 +548,17 @@ export function computeConditionAttackModifiers(input: {
         consumeGuidingBolt = true;
       }
     }
+    if (key.startsWith("reckless")) {
+      hasAdv = true;
+      reasons.push("Target Reckless (Advantage)");
+    }
     if (key === "dodging") {
       hasDis = true;
       reasons.push("Target Dodging (Disadvantage)");
     }
-    if (key === "paralyzed" && input.isMelee) {
+    if ((key === "paralyzed" || key === "unconscious") && input.isMelee) {
       autoCritOnHit = true;
-      reasons.push("Melee vs Paralyzed (Auto Crit!)");
+      reasons.push(`Melee vs ${raw} (Auto Crit!)`);
     }
   }
 

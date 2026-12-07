@@ -548,6 +548,7 @@ export const DM_FOCUS_NAV_GROUPS: NavGroupSpec[] = [
     title: { id: "Referensi & Alat", en: "Reference & Tools" },
     collapsible: true,
     items: [
+      "compendium",
       "characters",
       "spells",
       "monsters",
@@ -564,7 +565,7 @@ export const DM_FOCUS_NAV_GROUPS: NavGroupSpec[] = [
 /**
  * Clean Player Focus Mode Sidebar:
  * Shown when user is actively playing inside a campaign with role = "player".
- * Hides DM-only tools (Monsters, Homebrew, World Builder, Printables).
+ * Hides DM-only tools (Monsters Bestiary). Includes Compendium (with Monster tab locked server-side).
  */
 export const PLAYER_FOCUS_NAV_GROUPS: NavGroupSpec[] = [
   {
@@ -577,9 +578,9 @@ export const PLAYER_FOCUS_NAV_GROUPS: NavGroupSpec[] = [
   },
   {
     id: "tools",
-    title: { id: "Spellbook & Dadu", en: "Spellbook & Dice" },
+    title: { id: "Referensi & Dadu", en: "Reference & Dice" },
     collapsible: false,
-    items: ["spells", "dice"]
+    items: ["spells", "compendium", "dice"]
       .map((k) => NAV_BY_KEY.get(k))
       .filter((i): i is NavItem => Boolean(i)),
   },

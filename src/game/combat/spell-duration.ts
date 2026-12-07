@@ -27,6 +27,20 @@ export interface ParsedSpellDurationRule {
 
 const FX_TAG_REGEX = /\n?\[FX:([\s\S]*?)\]\s*$/;
 const FE_TAG_REGEX = /\n?\[FE:(\d+)\]/g;
+const CF_TAG_REGEX = /\n?\[CF:(\{[\s\S]*?\})\]/g;
+const SHW_TAG_REGEX = /\n?\[SHW:(\{[\s\S]*?\})\]/g;
+
+export interface ShieldRefundWindow {
+  attackTotal: number;
+  targetAc: number;
+  damageTotal: number;
+  hpBefore: number;
+  hpTempBefore: number;
+  wasConcentrating: boolean;
+  deathSuccessesBefore: number;
+  deathFailuresBefore: number;
+  exp: number;
+}
 
 /**
  * Parses an SRD spell duration string into a combat duration rule:
@@ -81,7 +95,111 @@ export function stripCombatantSystemNotes(
   notes: string | null | undefined,
 ): string {
   if (!notes) return "";
-  return notes.replace(FX_TAG_REGEX, "").replace(FE_TAG_REGEX, "").trim();
+  return notes
+    .replace(FX_TAG_REGEX, "")
+    .replace(FE_TAG_REGEX, "")
+    .replace(CF_TAG_REGEX, "")
+    .replace(SHW_TAG_REGEX, "")
+    .trim();
+}
+
+export function readShieldRefundWindow(
+  notes: string | null | undefined,
+): ShieldRefundWindow | null {
+  if (!notes) return null;
+  const m = notes.match(/\[SHW:(\{[\s\S]*?\})\]/);
+  if (!m?.[1]) return null;
+  try {
+    const p = JSON.parse(m[1]) as Partial<ShieldRefundWindow>;
+    if (
+      typeof p.attackTotal === "number" &&
+      typeof p.targetAc === "number" &&
+      typeof p.damageTotal === "number" &&
+      typeof p.hpBefore === "number" &&
+      typeof p.exp === "number" &&
+      p.exp > Date.now()
+    ) {
+      return {
+        attackTotal: p.attackTotal,
+        targetAc: p.targetAc,
+        damageTotal: p.damageTotal,
+        hpBefore: p.hpBefore,
+        hpTempBefore: typeof p.hpTempBefore === "number" ? p.hpTempBefore : 0,
+        wasConcentrating: Boolean(p.wasConcentrating),
+        deathSuccessesBefore:
+          typeof p.deathSuccessesBefore === "number" ? p.deathSuccessesBefore : 0,
+        deathFailuresBefore:
+          typeof p.deathFailuresBefore === "number" ? p.deathFailuresBefore : 0,
+        exp: p.exp,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function writeShieldRefundWindow(
+  notes: string | null | undefined,
+  window: ShieldRefundWindow | null,
+): string | null {
+  const existingFx = readActiveSpellEffects(notes);
+  const feUsed = readFavoredEnemyUsed(notes);
+  const cfUses = readClassFeatureUses(notes);
+  const cleanUser = stripCombatantSystemNotes(notes);
+  const parts: string[] = [];
+  if (cleanUser) parts.push(cleanUser);
+  if (feUsed > 0) parts.push(`[FE:${feUsed}]`);
+  if (Object.keys(cfUses).length > 0) parts.push(`[CF:${JSON.stringify(cfUses)}]`);
+  if (window && window.exp > Date.now()) {
+    parts.push(`[SHW:${JSON.stringify(window)}]`);
+  }
+  if (existingFx.length > 0) parts.push(`[FX:${JSON.stringify(existingFx)}]`);
+  return parts.length > 0 ? parts.join("\n") : null;
+}
+
+/** Reads per-encounter Class Combat Feature usage map stored inside `encounter_combatants.notes` (`[CF:{...}]`). */
+export function readClassFeatureUses(
+  notes: string | null | undefined,
+): Record<string, number> {
+  if (!notes) return {};
+  const match = notes.match(/\[CF:(\{[\s\S]*?\})\]/);
+  if (!match?.[1]) return {};
+  try {
+    const parsed = JSON.parse(match[1]);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+        out[k] = Math.trunc(v);
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Writes per-encounter Class Combat Feature usage map while preserving DM notes, `[FE:N]`, and `[FX:...]`. */
+export function writeClassFeatureUses(
+  notes: string | null | undefined,
+  uses: Record<string, number>,
+): string | null {
+  const existingFx = readActiveSpellEffects(notes);
+  const feUsed = readFavoredEnemyUsed(notes);
+  const cleanUser = stripCombatantSystemNotes(notes);
+  const filteredUses: Record<string, number> = {};
+  for (const [k, v] of Object.entries(uses)) {
+    if (Number.isFinite(v) && v > 0) filteredUses[k] = Math.trunc(v);
+  }
+  const parts: string[] = [];
+  if (cleanUser) parts.push(cleanUser);
+  if (feUsed > 0) parts.push(`[FE:${feUsed}]`);
+  if (Object.keys(filteredUses).length > 0) {
+    parts.push(`[CF:${JSON.stringify(filteredUses)}]`);
+  }
+  if (existingFx.length > 0) parts.push(`[FX:${JSON.stringify(existingFx)}]`);
+  return parts.length > 0 ? parts.join("\n") : null;
 }
 
 /** Reads Ranger Favored Enemy free Hunter's Mark casts already spent on this combatant. */
@@ -93,16 +211,20 @@ export function readFavoredEnemyUsed(
   return match?.[1] ? Math.max(0, Number.parseInt(match[1], 10) || 0) : 0;
 }
 
-/** Writes Ranger Favored Enemy free cast count into combatant notes while preserving DM notes & `[FX:...]`. */
+/** Writes Ranger Favored Enemy free cast count into combatant notes while preserving DM notes, `[CF:...]`, & `[FX:...]`. */
 export function writeFavoredEnemyUsed(
   notes: string | null | undefined,
   usedCount: number,
 ): string | null {
   const existingFx = readActiveSpellEffects(notes);
+  const cfUses = readClassFeatureUses(notes);
   const cleanUser = stripCombatantSystemNotes(notes);
   const parts: string[] = [];
   if (cleanUser) parts.push(cleanUser);
   if (usedCount > 0) parts.push(`[FE:${Math.max(0, Math.trunc(usedCount))}]`);
+  if (Object.keys(cfUses).length > 0) {
+    parts.push(`[CF:${JSON.stringify(cfUses)}]`);
+  }
   if (existingFx.length > 0) parts.push(`[FX:${JSON.stringify(existingFx)}]`);
   return parts.length > 0 ? parts.join("\n") : null;
 }
@@ -141,9 +263,17 @@ export function writeActiveSpellEffects(
 ): string | null {
   const cleanUserNotes = stripCombatantSystemNotes(notes);
   const feUsed = readFavoredEnemyUsed(notes);
+  const cfUses = readClassFeatureUses(notes);
+  const shw = readShieldRefundWindow(notes);
   const parts: string[] = [];
   if (cleanUserNotes.length > 0) parts.push(cleanUserNotes);
   if (feUsed > 0) parts.push(`[FE:${feUsed}]`);
+  if (Object.keys(cfUses).length > 0) {
+    parts.push(`[CF:${JSON.stringify(cfUses)}]`);
+  }
+  if (shw && shw.exp > Date.now()) {
+    parts.push(`[SHW:${JSON.stringify(shw)}]`);
+  }
   if (effects.length > 0) parts.push(`[FX:${JSON.stringify(effects)}]`);
   return parts.length > 0 ? parts.join("\n") : null;
 }

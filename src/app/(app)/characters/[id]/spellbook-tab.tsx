@@ -140,8 +140,7 @@ export function SpellbookTab({
     () => characterSpells.filter((cs) => cs.spell.level > 0).length,
     [characterSpells],
   );
-  const isLockedByCombat =
-    hasActiveCombat && !isCampaignDm && !showAllHomebrewSpells;
+  const isLockedByCombat = hasActiveCombat && !isCampaignDm;
 
   const learnedIds = useMemo(
     () => new Set(characterSpells.map((cs) => cs.spell_id)),
@@ -756,7 +755,7 @@ export function SpellbookTab({
               </div>
             </div>
 
-            {hasClassSpellsInCompendium && (
+            {hasClassSpellsInCompendium && isCampaignDm && (
               <div className="flex items-center justify-between gap-2 rounded border border-border/80 bg-abyss/70 px-3 py-1.5 text-xs">
                 <span className="text-ink-secondary">
                   Filter Class:{" "}

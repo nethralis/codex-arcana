@@ -7,6 +7,60 @@
 
 export const PVP_DUEL_TAG = "[PVP_DUEL]";
 
+const DM_APPROVAL_TAG_RE = /^\s*\[DM_APPROVAL:(0|1)\]\s*$/gm;
+const OA_WINDOW_TAG_RE = /^\s*\[OA:(\{.*\})\]\s*$/gm;
+const APPROVAL_GRANT_TAG_RE = /^\s*\[APPR:(\[.*\])\]\s*$/gm;
+const BOSS_LOOT_TAG_RE = /^\s*\[LOOT:(\{.*\})\]\s*$/gm;
+
+export interface EncounterOaWindow {
+  moverId: string;
+  reactorIds: string[];
+  exp: number;
+}
+
+export interface EncounterApprovalGrant {
+  attackerId: string;
+  targetId: string;
+  exp: number;
+}
+
+export interface StoredBossLootItem {
+  id: string;
+  name: string;
+  category:
+    | "weapon"
+    | "armor"
+    | "shield"
+    | "gear"
+    | "tool"
+    | "consumable"
+    | "magic"
+    | "treasure"
+    | "custom";
+  rarity:
+    | "common"
+    | "uncommon"
+    | "rare"
+    | "very_rare"
+    | "legendary"
+    | "artifact";
+  quantity: number;
+  weight: number;
+  damageDice?: string | null;
+  damageType?: string | null;
+  armorClassBase?: number | null;
+  magicBonus?: number;
+  description?: string;
+  mvpOnly?: boolean;
+}
+
+export interface StoredBossLootPool {
+  victoryId: string;
+  mvpCharacterId: string | null;
+  items: StoredBossLootItem[];
+  claimedIds: string[];
+}
+
 export function isPvpDuelEncounter(
   encounter: { description?: string | null; name?: string | null } | null | undefined,
 ): boolean {
@@ -26,7 +80,154 @@ export function stripEncounterSystemTags(
   description: string | null | undefined,
 ): string {
   if (!description) return "";
-  return description.replace(/\[PVP_DUEL\]\s*/g, "").trim();
+  return description
+    .replace(/\[PVP_DUEL\]\s*/g, "")
+    .replace(DM_APPROVAL_TAG_RE, "")
+    .replace(OA_WINDOW_TAG_RE, "")
+    .replace(APPROVAL_GRANT_TAG_RE, "")
+    .replace(BOSS_LOOT_TAG_RE, "")
+    .trim();
+}
+
+/** Reads persisted DM Attack Approval policy from `encounters.description` (default: `true`). */
+export function readEncounterApprovalPolicy(
+  description: string | null | undefined,
+): boolean {
+  if (!description) return true;
+  const m = description.match(/\[DM_APPROVAL:(0|1)\]/);
+  if (!m) return true;
+  return m[1] === "1";
+}
+
+export function readEncounterOaWindow(
+  description: string | null | undefined,
+): EncounterOaWindow | null {
+  if (!description) return null;
+  const m = description.match(/^\s*\[OA:(\{.*\})\]\s*$/m);
+  if (!m?.[1]) return null;
+  try {
+    const parsed = JSON.parse(m[1]) as Partial<EncounterOaWindow>;
+    if (
+      typeof parsed.moverId === "string" &&
+      Array.isArray(parsed.reactorIds) &&
+      typeof parsed.exp === "number"
+    ) {
+      return {
+        moverId: parsed.moverId,
+        reactorIds: parsed.reactorIds.filter((x): x is string => typeof x === "string"),
+        exp: parsed.exp,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function readEncounterApprovalGrants(
+  description: string | null | undefined,
+): EncounterApprovalGrant[] {
+  if (!description) return [];
+  const m = description.match(/^\s*\[APPR:(\[.*\])\]\s*$/m);
+  if (!m?.[1]) return [];
+  try {
+    const parsed = JSON.parse(m[1]);
+    if (!Array.isArray(parsed)) return [];
+    const now = Date.now();
+    return parsed.filter(
+      (g): g is EncounterApprovalGrant =>
+        Boolean(g) &&
+        typeof g === "object" &&
+        typeof (g as EncounterApprovalGrant).attackerId === "string" &&
+        typeof (g as EncounterApprovalGrant).targetId === "string" &&
+        typeof (g as EncounterApprovalGrant).exp === "number" &&
+        (g as EncounterApprovalGrant).exp > now,
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function readEncounterBossLootPool(
+  description: string | null | undefined,
+): StoredBossLootPool | null {
+  if (!description) return null;
+  const m = description.match(/^\s*\[LOOT:(\{.*\})\]\s*$/m);
+  if (!m?.[1]) return null;
+  try {
+    const parsed = JSON.parse(m[1]) as Partial<StoredBossLootPool>;
+    if (
+      typeof parsed.victoryId === "string" &&
+      Array.isArray(parsed.items) &&
+      Array.isArray(parsed.claimedIds)
+    ) {
+      return {
+        victoryId: parsed.victoryId,
+        mvpCharacterId:
+          typeof parsed.mvpCharacterId === "string" ? parsed.mvpCharacterId : null,
+        items: parsed.items as StoredBossLootItem[],
+        claimedIds: parsed.claimedIds.filter((x): x is string => typeof x === "string"),
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Rebuilds `encounters.description` preserving user text + `[PVP_DUEL]` + all encounter system tags.
+ */
+export function writeEncounterSystemMeta(
+  description: string | null | undefined,
+  updates: {
+    requireApproval?: boolean;
+    oaWindow?: EncounterOaWindow | null;
+    approvalGrants?: EncounterApprovalGrant[];
+    bossLootPool?: StoredBossLootPool | null;
+  },
+): string | null {
+  const isDuel = (description ?? "").includes(PVP_DUEL_TAG);
+  const cleanUser = stripEncounterSystemTags(description);
+  const nextApproval =
+    updates.requireApproval !== undefined
+      ? updates.requireApproval
+      : description && /\[DM_APPROVAL:(0|1)\]/.test(description)
+        ? readEncounterApprovalPolicy(description)
+        : undefined;
+  const nextOa =
+    updates.oaWindow !== undefined
+      ? updates.oaWindow
+      : readEncounterOaWindow(description);
+  const nextGrants =
+    updates.approvalGrants !== undefined
+      ? updates.approvalGrants
+      : readEncounterApprovalGrants(description);
+  const nextLoot =
+    updates.bossLootPool !== undefined
+      ? updates.bossLootPool
+      : readEncounterBossLootPool(description);
+
+  const parts: string[] = [];
+  if (isDuel) {
+    parts.push(cleanUser ? `${PVP_DUEL_TAG} ${cleanUser}` : PVP_DUEL_TAG);
+  } else if (cleanUser) {
+    parts.push(cleanUser);
+  }
+  if (nextApproval !== undefined) {
+    parts.push(`[DM_APPROVAL:${nextApproval ? "1" : "0"}]`);
+  }
+  if (nextOa && nextOa.exp > Date.now()) {
+    parts.push(`[OA:${JSON.stringify(nextOa)}]`);
+  }
+  const activeGrants = nextGrants.filter((g) => g.exp > Date.now()).slice(-10);
+  if (activeGrants.length > 0) {
+    parts.push(`[APPR:${JSON.stringify(activeGrants)}]`);
+  }
+  if (nextLoot) {
+    parts.push(`[LOOT:${JSON.stringify(nextLoot)}]`);
+  }
+  return parts.length > 0 ? parts.join("\n") : null;
 }
 
 export interface DuelParticipantLike {

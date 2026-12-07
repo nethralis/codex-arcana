@@ -72,6 +72,10 @@ import {
   type SkillProficiencyLevel,
   type SpellcasterProgression,
 } from "@/game/character/calculations";
+import {
+  getDefaultWeaponProficienciesForClass,
+  isWeaponProficientForClass,
+} from "@/game/character/class-profiles";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { useUiStore } from "@/stores/ui-store";
@@ -396,6 +400,11 @@ export function CharacterSheetClient({
             finesse: item.weapon_finesse,
             ranged: item.weapon_ranged,
             magicBonus: item.magic_bonus,
+            proficient: isWeaponProficientForClass(
+              { name: item.name, category: "weapon" },
+              getDefaultWeaponProficienciesForClass(character.class_slug),
+              character.class_slug,
+            ),
           },
           liveAbilities,
           character.level,

@@ -105,17 +105,48 @@ export function useCampaignRealtime({
       }
     }
 
+    const pendingQueue: Array<{
+      eventType: CampaignRealtimeEventType;
+      source: string;
+      meta?: Record<string, unknown>;
+    }> = [];
+
+    const flushPendingQueue = () => {
+      timerRef.current = null;
+      if (pendingQueue.length === 0) return;
+      const batch = pendingQueue.splice(0, pendingQueue.length);
+      for (const item of batch) {
+        onUpdateRef.current?.(item.eventType, item.source, item.meta);
+      }
+    };
+
     const triggerUpdate = (
       eventType: CampaignRealtimeEventType,
       source: string,
       meta?: Record<string, unknown>,
     ) => {
-      // Lightweight client callback (debounced per subscriber, shares deduped cache)
+      // Lightweight client callback: NEVER drop distinct broadcast events or rich meta payloads
+      // when 2+ server broadcasts arrive inside the debounce window!
       if (onUpdateRef.current) {
-        if (timerRef.current) clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => {
-          onUpdateRef.current?.(eventType, source, meta);
-        }, debounceMs);
+        const hasMeta = Boolean(meta && Object.keys(meta).length > 0);
+        if (!hasMeta) {
+          // Coalesce duplicate metadata-less events (e.g. rapid postgres_changes bursts)
+          const alreadyQueued = pendingQueue.some(
+            (q) =>
+              q.eventType === eventType &&
+              q.source === source &&
+              (!q.meta || Object.keys(q.meta).length === 0),
+          );
+          if (!alreadyQueued) {
+            pendingQueue.push({ eventType, source, meta });
+          }
+        } else {
+          pendingQueue.push({ eventType, source, meta });
+        }
+
+        if (!timerRef.current) {
+          timerRef.current = setTimeout(flushPendingQueue, debounceMs);
+        }
       }
 
       // Full-route SSR refresh ALWAYS goes through global >=1500ms debounce + cooldown + visibility pause
@@ -139,7 +170,11 @@ export function useCampaignRealtime({
     });
 
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      pendingQueue.length = 0;
       sub.unsubscribe();
     };
   }, [

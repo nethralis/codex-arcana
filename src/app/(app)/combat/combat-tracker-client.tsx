@@ -93,6 +93,7 @@ import { DuelVictoryDialog } from "@/components/combat/duel-victory-dialog";
 import { PartyGameOverDialog } from "@/components/combat/party-game-over-dialog";
 import {
   isPvpDuelEncounter,
+  readEncounterApprovalPolicy,
   stripEncounterSystemTags,
   type DuelVictoryPayload,
 } from "@/game/combat/duel-rules";
@@ -583,9 +584,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         ) {
           setPendingSpellSave({
             encounterId: meta.encounterId,
+            casterId: typeof meta.casterId === "string" ? meta.casterId : null,
             casterName:
               typeof meta.casterName === "string" ? meta.casterName : "Pemain",
             spellName: meta.spellName,
+            duration: typeof meta.duration === "string" ? meta.duration : null,
+            concentration: Boolean(meta.concentration),
             spellSaveDc: meta.spellSaveDc,
             saveAbility:
               meta.saveAbility === "str" ||
@@ -1547,8 +1551,11 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const [spellRollMode, setSpellRollMode] = useState<RollMode>("normal");
   const [pendingSpellSave, setPendingSpellSave] = useState<{
     encounterId: string;
+    casterId?: string | null;
     casterName: string;
     spellName: string;
+    duration?: string | null;
+    concentration?: boolean;
     spellSaveDc: number;
     saveAbility: "str" | "dex" | "con" | "int" | "wis" | "cha";
     baseDamage: number;
@@ -1625,6 +1632,20 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const setRequireDmApproval = useCombatAttackApprovalStore(
     (s) => s.setRequireDmApproval,
   );
+
+  // Sync persisted DM Attack Approval policy from DB (`encounters.description`) on mount/refresh/encounter switch!
+  const activeEncIdForPolicy = activeEncounter?.id ?? null;
+  const activeEncDescForPolicy = activeEncounter?.description ?? null;
+  useEffect(() => {
+    if (!data.activeCampaignId || !activeEncIdForPolicy) return;
+    const persistedPolicy = readEncounterApprovalPolicy(activeEncDescForPolicy);
+    setRequireDmApproval(data.activeCampaignId, persistedPolicy);
+  }, [
+    data.activeCampaignId,
+    activeEncIdForPolicy,
+    activeEncDescForPolicy,
+    setRequireDmApproval,
+  ]);
 
   const allMonstersDefeated = useMemo(() => {
     if (!activeEncounter) return false;
@@ -3748,8 +3769,11 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         if (data.isDm) {
           setPendingSpellSave({
             encounterId: activeEncounter.id,
+            casterId: d.casterId ?? null,
             casterName: d.casterName,
             spellName: d.spellName,
+            duration: d.duration ?? null,
+            concentration: Boolean(d.concentration),
             spellSaveDc: d.spellSaveDc,
             saveAbility: d.saveAbility ?? "dex",
             baseDamage: d.saveDamageTotal ?? 0,
@@ -3796,6 +3820,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         baseDamage: pendingSpellSave.baseDamage,
         halfOnSave: pendingSpellSave.halfOnSave,
         appliesCondition: pendingSpellSave.appliesCondition,
+        casterId: pendingSpellSave.casterId ?? null,
+        casterName: pendingSpellSave.casterName,
+        duration: pendingSpellSave.duration ?? null,
+        concentration: Boolean(pendingSpellSave.concentration),
       });
       if (!res.ok || !res.data) {
         toast.error(res.error ?? "Gagal melempar Saving Throw musuh.");

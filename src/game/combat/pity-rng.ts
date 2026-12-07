@@ -1,4 +1,4 @@
-import { roll } from "@/game/dice";
+import { evaluate, formatTerms, parseDice, roll } from "@/game/dice";
 import type { CombatAttackResolution } from "@/game/combat/engine";
 
 /**
@@ -63,12 +63,21 @@ export function applySecretPityToAttack(opts: {
   let dmgTotal = 1;
   let dmgBreakdown = damageDice;
   try {
-    const dmg = roll(damageDice);
     if (isCrit) {
-      const extra = roll(damageDice);
-      dmgTotal = Math.max(1, dmg.total + extra.total);
-      dmgBreakdown = `${dmg.breakdown} + ${extra.breakdown} (Crit)`;
+      // Official D&D 5e Critical Hit: double ONLY the dice count, NEVER flat ability/magic modifiers!
+      const parsedDamage = parseDice(damageDice);
+      const critTerms = parsedDamage.terms.map((term) =>
+        term.kind === "dice" ? { ...term, count: term.count * 2 } : term,
+      );
+      const critFormula = formatTerms(critTerms);
+      const critRoll = evaluate(
+        { terms: critTerms, notation: critFormula },
+        { mode: "normal" },
+      );
+      dmgTotal = Math.max(1, critRoll.total);
+      dmgBreakdown = `${critRoll.breakdown} (${critFormula} Crit)`;
     } else {
+      const dmg = roll(damageDice);
       dmgTotal = Math.max(1, dmg.total);
       dmgBreakdown = dmg.breakdown;
     }

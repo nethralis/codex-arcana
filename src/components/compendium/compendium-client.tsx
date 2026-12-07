@@ -30,7 +30,8 @@ import { cn } from "@/lib/utils";
 interface CompendiumClientProps {
   rulesetId: RulesetId;
   spellbookData: SpellbookPageData;
-  monsterData: MonsterCompendiumData;
+  monsterData: MonsterCompendiumData | null;
+  canViewMonsters?: boolean;
   items: ItemRow[];
   sources: ContentSourceRow[];
 }
@@ -39,6 +40,7 @@ export function CompendiumClient({
   rulesetId,
   spellbookData,
   monsterData,
+  canViewMonsters = false,
   items,
   sources,
 }: CompendiumClientProps) {
@@ -106,9 +108,11 @@ export function CompendiumClient({
           <TabsTrigger value="spells" className="shrink-0 text-xs">
             {t.compendium.spellsTab} ({spellbookData.spells.length})
           </TabsTrigger>
-          <TabsTrigger value="monsters" className="shrink-0 text-xs">
-            {t.compendium.monstersTab} ({monsterData.monsters.length})
-          </TabsTrigger>
+          {canViewMonsters && monsterData && (
+            <TabsTrigger value="monsters" className="shrink-0 text-xs">
+              {t.compendium.monstersTab} ({monsterData.monsters.length})
+            </TabsTrigger>
+          )}
           <TabsTrigger value="equipment" className="shrink-0 text-xs">
             {t.compendium.equipmentTab} ({items.length})
           </TabsTrigger>
@@ -124,9 +128,11 @@ export function CompendiumClient({
           <SpellbookBrowser data={spellbookData} />
         </TabsContent>
 
-        <TabsContent value="monsters">
-          <MonsterCompendium data={monsterData} />
-        </TabsContent>
+        {canViewMonsters && monsterData && (
+          <TabsContent value="monsters">
+            <MonsterCompendium data={monsterData} />
+          </TabsContent>
+        )}
 
         <TabsContent value="equipment">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

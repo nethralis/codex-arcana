@@ -20,6 +20,10 @@ import {
   getClassStarterPackItems,
   getRecommendedStarterSpellIds,
 } from "@/game/character/starter-packs";
+import {
+  computeOfficialSpellLimits,
+  evaluateSpellLearnEligibility,
+} from "@/game/character/spell-limits";
 import { matchEquipmentPack } from "@/game/items/equipment-packs";
 import { findEssentialSrdItemById } from "@/game/items/essential-srd-items";
 import { RULESET_IDS, isRulesetId, type RulesetId } from "@/game/rulesets";
@@ -1593,10 +1597,178 @@ export async function updateCharacterCurrencyAction(
 // Spellbook & Spell Slot Mutations
 // =============================================================================
 
+async function checkCharacterSpellEditPermission(characterId: string): Promise<{
+  ok: boolean;
+  error?: string;
+  isDm?: boolean;
+  hasActiveCombat?: boolean;
+  char?: {
+    id: string;
+    owner_id: string;
+    campaign_id: string | null;
+    class_slug: string | null;
+    level: number;
+    spellcasting_ability: string | null;
+    spellcaster_progression: string;
+    spell_slots: unknown;
+  };
+}> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: char } = await admin
+    .from("characters")
+    .select(
+      "id, owner_id, campaign_id, class_slug, level, spellcasting_ability, spellcaster_progression, spell_slots",
+    )
+    .eq("id", characterId)
+    .maybeSingle();
+
+  if (!char) return { ok: false, error: "Karakter tidak ditemukan." };
+
+  let isDm = false;
+  if (char.campaign_id) {
+    const { data: member } = await admin
+      .from("campaign_members")
+      .select("role")
+      .eq("campaign_id", char.campaign_id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+    isDm = member?.role === "dm";
+  }
+
+  if (!isDm && char.owner_id !== user.id) {
+    return {
+      ok: false,
+      error: "Kamu tidak memiliki izin mengubah Spellbook karakter ini.",
+    };
+  }
+
+  let hasActiveCombat = false;
+  if (char.campaign_id) {
+    const { data: activeComb } = await admin
+      .from("encounter_combatants")
+      .select("encounter_id, encounters!inner(status)")
+      .eq("character_id", characterId)
+      .eq("encounters.status", "active")
+      .limit(1);
+    hasActiveCombat = (activeComb?.length ?? 0) > 0;
+  }
+
+  return { ok: true, isDm, hasActiveCombat, char };
+}
+
 export async function addSpellToCharacterAction(
   characterId: string,
   spellId: string,
 ): Promise<CharacterActionResult> {
+  const perm = await checkCharacterSpellEditPermission(characterId);
+  if (!perm.ok || !perm.char) {
+    return { ok: false, error: perm.error ?? "Akses ditolak." };
+  }
+
+  const admin = createAdminSupabaseClient();
+  if (!perm.isDm) {
+    if (perm.hasActiveCombat) {
+      return {
+        ok: false,
+        error:
+          "Spellbook terkunci selama pertarungan aktif. Tunggu hingga combat selesai atau minta DM.",
+      };
+    }
+
+    const [spellRes, knownRes, abilRes] = await Promise.all([
+      admin
+        .from("spells")
+        .select("id, name, level, classes")
+        .eq("id", spellId)
+        .maybeSingle(),
+      admin
+        .from("character_spells")
+        .select("spell_id, spells!inner(level)")
+        .eq("character_id", characterId),
+      admin
+        .from("character_abilities")
+        .select("str, dex, con, int, wis, cha")
+        .eq("character_id", characterId)
+        .maybeSingle(),
+    ]);
+
+    const targetSpell = spellRes.data;
+    if (!targetSpell) return { ok: false, error: "Spell tidak ditemukan." };
+
+    const knownRows = knownRes.data ?? [];
+    if (!knownRows.some((r) => r.spell_id === spellId)) {
+      const normalizedClass = (perm.char.class_slug ?? "").trim().toLowerCase();
+      const spellClasses = Array.isArray(targetSpell.classes)
+        ? targetSpell.classes.map((c) => String(c).toLowerCase())
+        : [];
+      if (
+        spellClasses.length > 0 &&
+        normalizedClass &&
+        !spellClasses.includes(normalizedClass)
+      ) {
+        return {
+          ok: false,
+          error: `Spell "${targetSpell.name}" bukan bagian dari daftar Spell kelas karaktermu.`,
+        };
+      }
+
+      const castAbil = (perm.char.spellcasting_ability ?? "int") as
+        | "str"
+        | "dex"
+        | "con"
+        | "int"
+        | "wis"
+        | "cha";
+      const castMod = abilityModifier(abilRes.data?.[castAbil] ?? 10);
+      const limits = computeOfficialSpellLimits({
+        classSlug: perm.char.class_slug,
+        level: perm.char.level,
+        castingAbilityMod: castMod,
+        spellSlots: (perm.char.spell_slots ?? {}) as Record<
+          string,
+          { max: number; used: number }
+        >,
+        spellcasterProgression: perm.char.spellcaster_progression,
+      });
+
+      let currentCantrips = 0;
+      let currentLeveled = 0;
+      for (const row of knownRows) {
+        const spJoin = (row as { spells?: { level?: number } | { level?: number }[] }).spells;
+        const lv = Array.isArray(spJoin)
+          ? (spJoin[0]?.level ?? 0)
+          : (spJoin?.level ?? 0);
+        if (lv === 0) currentCantrips += 1;
+        else currentLeveled += 1;
+      }
+
+      const elig = evaluateSpellLearnEligibility({
+        spellLevel: targetSpell.level,
+        currentCantrips,
+        currentLeveledSpells: currentLeveled,
+        limits,
+        hasActiveCombat: false,
+        isDm: false,
+        allowHomebrew: false,
+      });
+
+      if (!elig.allowed) {
+        return {
+          ok: false,
+          error:
+            elig.reasonLabel ??
+            "Kuota Cantrip atau Spell untuk level karaktermu sudah penuh.",
+        };
+      }
+    }
+  }
+
   const supabase = await createServerSupabaseClient();
   const { error } = await supabase.from("character_spells").upsert(
     {
@@ -1614,6 +1786,14 @@ export async function removeSpellFromCharacterAction(
   characterId: string,
   characterSpellId: string,
 ): Promise<CharacterActionResult> {
+  const perm = await checkCharacterSpellEditPermission(characterId);
+  if (!perm.ok) return { ok: false, error: perm.error ?? "Akses ditolak." };
+  if (!perm.isDm && perm.hasActiveCombat) {
+    return {
+      ok: false,
+      error: "Tidak dapat menghapus Spell selama pertarungan aktif.",
+    };
+  }
   const supabase = await createServerSupabaseClient();
   const { error } = await supabase
     .from("character_spells")
@@ -1629,6 +1809,14 @@ export async function toggleCharacterSpellStateAction(
   characterSpellId: string,
   patch: { is_prepared?: boolean; is_favorite?: boolean },
 ): Promise<CharacterActionResult> {
+  const perm = await checkCharacterSpellEditPermission(characterId);
+  if (!perm.ok) return { ok: false, error: perm.error ?? "Akses ditolak." };
+  if (!perm.isDm && perm.hasActiveCombat && patch.is_prepared !== undefined) {
+    return {
+      ok: false,
+      error: "Tidak dapat mengubah status Prepared Spell selama pertarungan aktif.",
+    };
+  }
   const supabase = await createServerSupabaseClient();
   const { error } = await supabase
     .from("character_spells")

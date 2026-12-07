@@ -12,13 +12,15 @@ export const metadata: Metadata = {
 };
 
 export default async function CompendiumPage() {
-  const [shell, spellbookData, monsterData] = await Promise.all([
+  const [shell, spellbookData] = await Promise.all([
     requireAppShellData(),
     getSpellbookPageData(),
-    getMonsterCompendiumData(),
   ]);
+  const canViewMonsters =
+    !shell.activeCampaign || shell.activeCampaign.myRole === "dm";
   const supabase = await createServerSupabaseClient();
-  const [{ data: sources }, items] = await Promise.all([
+  const [monsterData, { data: sources }, items] = await Promise.all([
+    canViewMonsters ? getMonsterCompendiumData() : Promise.resolve(null),
     supabase
       .from("content_sources")
       .select("*")
@@ -37,6 +39,7 @@ export default async function CompendiumPage() {
       rulesetId={rulesetId}
       spellbookData={spellbookData}
       monsterData={monsterData}
+      canViewMonsters={canViewMonsters}
       items={items ?? []}
       sources={sources ?? []}
     />

@@ -513,7 +513,8 @@ export function BattleMapPanel({
   const setFullscreenStore = useLandscapePortalStore((s) => s.setFullscreen);
   const showInStageToast = useLandscapePortalStore((s) => s.showInStageToast);
 
-  // Sync global Fullscreen flag, lock underlying body scroll, & route Radix Popovers/Dialogs inside CSS-rotated container!
+  // Sync global Fullscreen flag & route Radix Popovers/Dialogs inside CSS-rotated container!
+  // Body scroll locking is handled exclusively by useBodyScrollLock(expanded) above to avoid race conditions.
   useEffect(() => {
     setFullscreenStore(expanded);
     if (expanded && cssRotated && fullscreenRootRef.current) {
@@ -521,20 +522,27 @@ export function BattleMapPanel({
     } else {
       setLandscapeContainer(null);
     }
-    if (expanded && typeof document !== "undefined") {
-      const prevOverflow = document.body.style.overflow;
-      document.body.style.overflow = "hidden";
-      return () => {
-        document.body.style.overflow = prevOverflow;
-        setFullscreenStore(false);
-        setLandscapeContainer(null);
-      };
-    }
     return () => {
       setFullscreenStore(false);
       setLandscapeContainer(null);
     };
   }, [expanded, cssRotated, setLandscapeContainer, setFullscreenStore]);
+
+  // Auto-disable CSS 90deg fallback whenever the user physically rotates device to landscape
+  useEffect(() => {
+    if (!expanded || typeof window === "undefined") return;
+    const syncOrientation = () => {
+      if (window.innerWidth > window.innerHeight) {
+        setCssRotated(false);
+      }
+    };
+    window.addEventListener("resize", syncOrientation);
+    window.addEventListener("orientationchange", syncOrientation);
+    return () => {
+      window.removeEventListener("resize", syncOrientation);
+      window.removeEventListener("orientationchange", syncOrientation);
+    };
+  }, [expanded]);
 
   const textsByCombatant = useCombatVfxStore((s) => s.textsByCombatant);
   const tokenFxByCombatant = useCombatVfxStore((s) => s.tokenFxByCombatant);
@@ -656,8 +664,9 @@ export function BattleMapPanel({
         lockedNative = false;
       }
       setIsLandscape(true);
-      // Only fall back to CSS 90deg rotation if native orientation lock failed (e.g. iOS Safari)
-      setCssRotated(!lockedNative);
+      // Only fall back to CSS 90deg rotation if native lock failed AND viewport is currently portrait!
+      const isCurrentlyPortrait = window.innerHeight > window.innerWidth;
+      setCssRotated(!lockedNative && isCurrentlyPortrait);
     }
   }
 
@@ -1875,8 +1884,14 @@ export function BattleMapPanel({
       localPositions[comb.id] ?? computeDefaultTokenPos(comb, visibleCombatants);
     setSelectedTokenId(comb.id);
 
-    // Players in active combat move via Tap-to-Move King squares — never start drag on their token
-    if (!isDm && encounter.status === "active") {
+    // Players in active combat (and DM monsters in Rules Mode) move via Tap-to-Move King squares — never start drag
+    if (
+      (!isDm && encounter.status === "active") ||
+      (isDm &&
+        encounter.status === "active" &&
+        !dmFreeMode &&
+        comb.kind === "monster")
+    ) {
       window.setTimeout(() => {
         suppressStageClickRef.current = false;
       }, 120);
@@ -2676,8 +2691,26 @@ export function BattleMapPanel({
             )}
           </div>
 
-          {/* Top-Right Compact Mini-Icons: 👁️ Hide UI, Undo, Redo, 🏷️ Label, RefreshCw, ✕ Exit */}
+          {/* Top-Right Compact Mini-Icons: 👁️ Hide UI, Rotate, Undo, Redo, 🏷️ Label, RefreshCw, ✕ Exit */}
           <div className="pointer-events-auto flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setCssRotated((v) => !v)}
+              title={
+                cssRotated
+                  ? "Matikan Rotasi Paksa 90°"
+                  : "Putar Layar 90° (Landscape Paksa)"
+              }
+              aria-label="Putar orientasi peta 90 derajat"
+              className={cn(
+                "flex size-7 items-center justify-center rounded-full border backdrop-blur-md shadow-lg transition-colors sm:hidden",
+                cssRotated
+                  ? "border-gold-bright bg-gold text-abyss"
+                  : "border-gold/45 bg-obsidian/85 text-gold-bright hover:bg-gold hover:text-abyss",
+              )}
+            >
+              <RotateCw className="size-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => setHudHidden(true)}
@@ -2795,7 +2828,9 @@ export function BattleMapPanel({
           "relative overflow-auto bg-abyss",
           zoom > 1 && "cursor-grab active:cursor-grabbing",
           expanded
-            ? "flex-1 flex items-center justify-center p-0 touch-none"
+            ? zoom > 1
+              ? "flex-1 flex items-start justify-start p-0 touch-none"
+              : "flex-1 flex items-center justify-center p-0 touch-none"
             : "w-full",
         )}
       >
@@ -2811,7 +2846,7 @@ export function BattleMapPanel({
             width: zoom > 1 ? `${zoom * 100}%` : "100%",
           }}
           className={cn(
-            "relative aspect-[16/9] w-full select-none overflow-hidden bg-abyss",
+            "relative aspect-[16/9] w-full shrink-0 select-none overflow-hidden bg-abyss",
             expanded && zoom === 1 && "max-h-full max-w-[1280px]",
           )}
         >
@@ -2840,9 +2875,8 @@ export function BattleMapPanel({
             />
           )}
 
-          {/* Fixed 16×9 Movement Grid Highlight: DM sees full range; Active Players get King-style Ring-1 Tap-to-Move! */}
-          {!isDm &&
-          kingStepData &&
+          {/* Fixed 16×9 Movement Grid Highlight: Active Players & DM Monster (Rules Mode) get King-style Ring-1 Tap-to-Move! */}
+          {kingStepData &&
           kingStepData.cells.length > 0 &&
           !attackRangeData ? (
             <div className="pointer-events-none absolute inset-0 z-[12]">

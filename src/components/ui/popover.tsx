@@ -170,7 +170,7 @@ function PopoverContent({
           className={cn(
             "relative z-10 rounded-lg border border-gold/45 bg-popover !p-2 text-[11px] text-popover-foreground shadow-2xl outline-hidden overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
             className,
-            "!w-[min(19rem,74%)] !max-w-[78%] !max-h-[65dvh]",
+            "!w-[min(19rem,74%)] !max-w-[78%] !max-h-[82%]",
           )}
         >
           {children}

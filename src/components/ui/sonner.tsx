@@ -15,7 +15,13 @@ import {
   useLandscapePortalStore,
 } from "@/components/ui/portal-container-context";
 
-const Toaster = ({ toastOptions, style, className, ...props }: ToasterProps) => {
+const Toaster = ({
+  toastOptions,
+  style,
+  className,
+  position,
+  ...props
+}: ToasterProps) => {
   const landscapeContainer = useLandscapePortalStore((s) => s.container);
   const isFullscreenMap = useLandscapePortalStore((s) => s.isFullscreen);
 
@@ -26,6 +32,7 @@ const Toaster = ({ toastOptions, style, className, ...props }: ToasterProps) => 
         className="pointer-events-none absolute top-11 left-1/2 -translate-x-1/2 z-[75] h-auto w-[min(275px,52%)] max-w-[275px] bg-transparent"
       >
         <Sonner
+          {...props}
           theme="dark"
           duration={2400}
           position="top-center"
@@ -61,7 +68,6 @@ const Toaster = ({ toastOptions, style, className, ...props }: ToasterProps) => 
               ...style,
             } as React.CSSProperties
           }
-          {...props}
         />
       </div>,
       landscapeContainer,
@@ -70,9 +76,10 @@ const Toaster = ({ toastOptions, style, className, ...props }: ToasterProps) => 
 
   return (
     <Sonner
+      {...props}
       theme="dark"
       duration={isFullscreenMap ? 2400 : 4500}
-      position={isFullscreenMap ? "top-center" : "top-right"}
+      position={isFullscreenMap ? "top-center" : (position ?? "top-right")}
       offset={isFullscreenMap ? { top: 48 } : { top: 64, right: 16 }}
       mobileOffset={isFullscreenMap ? { top: 44, left: 16, right: 16 } : { top: 56, right: 12, left: 12 }}
       className={`toaster group ${className ?? ""}`}
@@ -93,7 +100,6 @@ const Toaster = ({ toastOptions, style, className, ...props }: ToasterProps) => 
           ...style,
         } as React.CSSProperties
       }
-      {...props}
     />
   );
 };

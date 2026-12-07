@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkServerDevAdmin } from "@/lib/auth/dev-admin";
+import { detectSafeImageMagicBytes } from "@/lib/media/image-magic";
 import {
   createAdminSupabaseClient,
   createServerSupabaseClient,
@@ -92,6 +93,19 @@ export async function POST(request: Request) {
       );
     }
 
+    const buffer = Buffer.from(await file.arrayBuffer());
+    const detectedImage = detectSafeImageMagicBytes(buffer);
+    if (!detectedImage) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "File tidak valid atau bukan gambar asli (hanya mendukung PNG, JPG, WEBP, GIF, atau AVIF).",
+        },
+        { status: 400 },
+      );
+    }
+
     const devCheck = await checkServerDevAdmin();
     const userIsDev = devCheck.isDev;
     if (scope === "dev" && !userIsDev) {
@@ -131,36 +145,12 @@ export async function POST(request: Request) {
       }
     }
 
-    const rawExt = (file.name.split(".").pop() || "webp")
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, "");
-    const ext =
-      rawExt === "jpg" ||
-      rawExt === "jpeg" ||
-      rawExt === "webp" ||
-      rawExt === "png" ||
-      rawExt === "gif" ||
-      rawExt === "avif"
-        ? rawExt
-        : "webp";
-
-    const contentType =
-      file.type && ALLOWED_MIME_TYPES.has(file.type)
-        ? file.type
-        : ext === "jpg" || ext === "jpeg"
-          ? "image/jpeg"
-          : ext === "png"
-            ? "image/png"
-            : ext === "gif"
-              ? "image/gif"
-              : ext === "avif"
-                ? "image/avif"
-                : "image/webp";
+    const ext = detectedImage.ext;
+    const contentType = detectedImage.contentType;
 
     const baseName = slugifySegment(file.name.replace(/\.[^.]+$/, ""));
     const prefix = scope === "dev" ? "dev-studio" : user.id;
     const storagePath = `${prefix}/${folder}/${Date.now()}-${baseName}.${ext}`;
-    const buffer = Buffer.from(await file.arrayBuffer());
 
     // Consistent public Storage buckets (`campaign-assets` / `dev-assets`), auto-created if missing
     const candidateBuckets =

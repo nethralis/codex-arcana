@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, ShieldAlert, X } from "lucide-react";
 import { toast } from "sonner";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
 import { getConditionSummary } from "@/game/rules/glossary";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,6 +33,7 @@ export function CombatConditionPopup({
   currentUserId,
 }: CombatConditionPopupProps) {
   const [queue, setQueue] = useState<ActiveConditionPopup[]>([]);
+  const landscapeContainer = useLandscapePortalStore((s) => s.container);
 
   useCampaignRealtime({
     campaignId,
@@ -88,12 +91,16 @@ export function CombatConditionPopup({
     setQueue((prev) => prev.slice(1));
   };
 
-  return (
+  const card = (
     <div
       role="alertdialog"
       aria-live="assertive"
       aria-label={`Status Kondisi ${active.condition}`}
-      className="fixed inset-x-3 bottom-24 z-50 mx-auto max-w-md sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:bottom-8 print:hidden"
+      className={
+        landscapeContainer
+          ? "absolute inset-x-3 bottom-3 z-[82] mx-auto max-w-[min(26rem,82%)] print:hidden"
+          : "fixed inset-x-3 bottom-24 z-50 mx-auto max-w-md sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:bottom-8 print:hidden"
+      }
     >
       <div className="relative overflow-hidden rounded-xl border-2 border-crimson-soft bg-gradient-to-br from-[#2d1216] via-obsidian to-[#1c1016] p-4 shadow-[0_18px_50px_-12px_rgba(220,38,38,0.65)]">
         <button
@@ -150,4 +157,6 @@ export function CombatConditionPopup({
       </div>
     </div>
   );
+
+  return landscapeContainer ? createPortal(card, landscapeContainer) : card;
 }

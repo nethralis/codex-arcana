@@ -378,7 +378,7 @@ export async function getCampaignLiveExtras(
     const { data: combs } = await admin
       .from("encounter_combatants")
       .select(
-        "id, character_id, initiative, dex_tiebreaker, kind, name, movement_used, movement_max, action_used, bonus_action_used, conditions",
+        "id, character_id, initiative, dex_tiebreaker, kind, name, is_hidden, movement_used, movement_max, action_used, bonus_action_used, conditions",
       )
       .eq("encounter_id", chosenEnc.id);
     if (combs && combs.length > 0) {
@@ -391,9 +391,15 @@ export async function getCampaignLiveExtras(
           Math.max(0, sorted.length - 1),
         );
         const turnComb = sorted[idx] ?? null;
-        activeTurnCharacterId = turnComb?.character_id ?? null;
-        activeTurnCombatantId = turnComb?.id ?? null;
-        activeTurnCombatantName = turnComb?.name ?? null;
+        activeTurnCharacterId = turnComb?.is_hidden
+          ? null
+          : (turnComb?.character_id ?? null);
+        activeTurnCombatantId = turnComb?.is_hidden
+          ? null
+          : (turnComb?.id ?? null);
+        activeTurnCombatantName = turnComb?.is_hidden
+          ? "Musuh Tersembunyi"
+          : (turnComb?.name ?? null);
       }
       if (playerCharacterId) {
         const myComb = combs.find((c) => c.character_id === playerCharacterId);

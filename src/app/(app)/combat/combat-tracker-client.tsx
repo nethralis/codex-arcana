@@ -80,6 +80,7 @@ import {
   triggerPartyGameOverAction,
   updateCombatantFieldsAction,
   updateCombatantPositionAction,
+  updateCombatTurnTimerConfigAction,
   updateEncounterMapAction,
   updateEncounterStatusAction,
   consumeInventoryItemAction,
@@ -262,6 +263,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     useState<PartyGameOverPayload | null>(null);
   const [gameOverOpen, setGameOverOpen] = useState(false);
   const [turnChangeNonce, setTurnChangeNonce] = useState(0);
+  const [turnTimerEnabled, setTurnTimerEnabled] = useState(true);
+  const [turnTimerDurationSeconds, setTurnTimerDurationSeconds] = useState(30);
+  const [customTimerInput, setCustomTimerInput] = useState("30");
+  const turnTimerDurationRef = useRef(30);
   const [duelOpen, setDuelOpen] = useState(false);
   const [duelP1Id, setDuelP1Id] = useState<string>(
     data.partyCharacters[0]?.id ?? "",
@@ -943,10 +948,36 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
       if (eventType === "combat" && source === "turn_timer_reset") {
         setTurnChangeNonce((n) => n + 1);
-        toast.info("⏱️ DM mereset timer giliran ke 30 detik!", {
-          id: "combat-turn-timer-reset",
-          duration: 3000,
-        });
+        toast.info(
+          `⏱️ DM mereset timer giliran ke ${turnTimerDurationRef.current} detik!`,
+          {
+            id: "combat-turn-timer-reset",
+            duration: 3000,
+          },
+        );
+        return;
+      }
+
+      if (eventType === "combat" && source === "turn_timer_config" && meta) {
+        const nextEnabled =
+          typeof meta.enabled === "boolean" ? meta.enabled : true;
+        const rawDur =
+          typeof meta.durationSeconds === "number" ? meta.durationSeconds : 30;
+        const clampedDur = Math.max(5, Math.min(600, Math.round(rawDur)));
+        turnTimerDurationRef.current = clampedDur;
+        setTurnTimerEnabled(nextEnabled);
+        setTurnTimerDurationSeconds(clampedDur);
+        setCustomTimerInput(String(clampedDur));
+        setTurnChangeNonce((n) => n + 1);
+        toast.info(
+          nextEnabled
+            ? `⏱️ DM mengatur Timer Giliran ke ${clampedDur} detik`
+            : "⏱️ DM menonaktifkan Timer Giliran",
+          {
+            id: "combat-turn-timer-config",
+            duration: 3200,
+          },
+        );
         return;
       }
 
@@ -2237,6 +2268,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
   function handleResetTurnTimer() {
     if (!data.isDm || !data.activeCampaignId || !activeEncounter) return;
+    const dur = turnTimerDurationRef.current;
     setTurnChangeNonce((n) => n + 1);
     startTransition(async () => {
       const res = await resetCombatTurnTimerAction({
@@ -2246,7 +2278,41 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       if (!res.ok) {
         toast.error(res.error ?? "Gagal mereset timer giliran.");
       } else {
-        toast.success("⏱️ Timer giliran direset ke 30 detik!");
+        toast.success(`⏱️ Timer giliran direset ke ${dur} detik!`);
+      }
+    });
+  }
+
+  function handleUpdateTurnTimerConfig(next: {
+    enabled: boolean;
+    durationSeconds: number;
+  }) {
+    if (!data.isDm || !data.activeCampaignId || !activeEncounter) return;
+    const clamped = Math.max(
+      5,
+      Math.min(600, Math.round(Number(next.durationSeconds) || 30)),
+    );
+    turnTimerDurationRef.current = clamped;
+    setTurnTimerEnabled(next.enabled);
+    setTurnTimerDurationSeconds(clamped);
+    setCustomTimerInput(String(clamped));
+    setTurnChangeNonce((n) => n + 1);
+    startTransition(async () => {
+      const res = await updateCombatTurnTimerConfigAction({
+        campaignId: data.activeCampaignId!,
+        encounterId: activeEncounter.id,
+        enabled: next.enabled,
+        durationSeconds: clamped,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal menyimpan pengaturan timer giliran.");
+      } else {
+        toast.success(
+          next.enabled
+            ? `⏱️ Timer Giliran aktif (${clamped} detik) untuk semua pemain.`
+            : "⏱️ Timer Giliran dimatikan — tidak ada batas waktu giliran.",
+          { id: "combat-turn-timer-config" },
+        );
       }
     });
   }
@@ -4495,6 +4561,97 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                         />
                       </label>
 
+                      <div className="inline-flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-abyss px-2.5 py-1 text-[11px] text-parchment">
+                        <label className="inline-flex items-center gap-1.5 font-medium cursor-pointer">
+                          <span>⏱️ Timer</span>
+                          <Switch
+                            checked={turnTimerEnabled}
+                            onCheckedChange={(checked) =>
+                              handleUpdateTurnTimerConfig({
+                                enabled: checked,
+                                durationSeconds: turnTimerDurationSeconds,
+                              })
+                            }
+                          />
+                        </label>
+                        {turnTimerEnabled && (
+                          <>
+                            <span className="h-3.5 w-px bg-border/80" />
+                            <div className="inline-flex items-center gap-1">
+                              {[15, 30, 60, 90].map((presetSec) => (
+                                <button
+                                  key={presetSec}
+                                  type="button"
+                                  disabled={isPending}
+                                  onClick={() =>
+                                    handleUpdateTurnTimerConfig({
+                                      enabled: true,
+                                      durationSeconds: presetSec,
+                                    })
+                                  }
+                                  className={cn(
+                                    "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors",
+                                    turnTimerDurationSeconds === presetSec
+                                      ? "bg-gold text-abyss"
+                                      : "bg-surface text-ink-muted hover:text-parchment border border-border/70",
+                                  )}
+                                >
+                                  {presetSec}s
+                                </button>
+                              ))}
+                            </div>
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                const parsed = Number.parseInt(
+                                  customTimerInput,
+                                  10,
+                                );
+                                if (!Number.isFinite(parsed)) return;
+                                handleUpdateTurnTimerConfig({
+                                  enabled: true,
+                                  durationSeconds: parsed,
+                                });
+                              }}
+                              className="inline-flex items-center gap-1"
+                            >
+                              <Input
+                                type="number"
+                                min={5}
+                                max={600}
+                                value={customTimerInput}
+                                onChange={(e) =>
+                                  setCustomTimerInput(e.target.value)
+                                }
+                                aria-label="Durasi timer giliran (detik)"
+                                className="h-6 w-14 border-border bg-surface px-1.5 font-mono text-[10px] text-parchment"
+                              />
+                              <Button
+                                type="submit"
+                                size="sm"
+                                variant="outline"
+                                disabled={isPending}
+                                className="h-6 px-1.5 text-[10px] border-gold/40 bg-gold/10 text-gold-bright hover:bg-gold/20"
+                              >
+                                Set
+                              </Button>
+                            </form>
+                            <ActionTooltip content="Reset ulang hitung mundur timer giliran aktif sekarang">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={isPending}
+                                onClick={handleResetTurnTimer}
+                                className="h-6 px-2 text-[10px] border-sky-500/40 bg-sky-950/50 text-sky-200 hover:bg-sky-900/60"
+                              >
+                                🔄 Reset
+                              </Button>
+                            </ActionTooltip>
+                          </>
+                        )}
+                      </div>
+
                       <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
                         <ActionTooltip
                           title="Selesaikan & Bagi Hadiah"
@@ -4839,6 +4996,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 onRedoTurn={handleFullTurnRedo}
                 activeRangeOverlay={activeRangeOverlay}
                 turnChangeNonce={turnChangeNonce}
+                turnTimerEnabled={turnTimerEnabled}
+                turnTimerDurationSeconds={turnTimerDurationSeconds}
                 onResetTurnTimer={handleResetTurnTimer}
                 monsters={data.monsters}
                 onDmMonsterWeaponAttack={handleDmMonsterWeaponAttack}

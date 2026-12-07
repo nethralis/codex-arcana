@@ -35,7 +35,7 @@ describe("v1.13.0 — DM Request Weapon Inspection & 16×9 Grid Distance Badges"
       label: "🟡 Thrown / Jarak Jauh (Dis) (4 sq)",
     });
     expect(evaluateDmRequestRangeBadge(8, handaxe).status).toBe("out_of_range");
-    expect(evaluateDmRequestRangeBadge(8, handaxe).label).toContain("🔴 Di Luar Jangkauan");
+    expect(evaluateDmRequestRangeBadge(8, handaxe).label).toContain("🔴 Kurang 2 sq");
 
     const crossbow = inspectWeaponForDmRequest({ weaponName: "Light Crossbow" });
     expect(evaluateDmRequestRangeBadge(6, crossbow).status).toBe("in_range");

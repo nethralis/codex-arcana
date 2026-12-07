@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { computeKingStepCells } from "./rules/grid-units";
+import {
+  computeKingStepCells,
+  evaluateDmRequestRangeBadge,
+  evaluateTargetOptionRange,
+  getSpellRangeSquares,
+} from "./rules/grid-units";
 import { calculateWeaponAttack } from "./character/calculations";
 import { resolveCombatAttack } from "./combat/engine";
 import {
@@ -111,5 +116,36 @@ describe("v1.27.0: Unified Combat, Strict Occupancy, Lv 1 Damage Audit, Ranger F
     expect(built.name).toBe("Longbow");
     expect(built.description).toContain("6 sq");
     expect(built.description).toContain("1d8+3");
+  });
+
+  it("v1.27.0.1: formats out-of-range badges concisely as 'Kurang X sq' and computes true spell range (Eldritch Blast 120 ft = 12 sq)", () => {
+    const eldritchRange = getSpellRangeSquares("120 feet");
+    expect(eldritchRange.normalSq).toBe(12);
+    expect(eldritchRange.maxSq).toBe(12);
+
+    const spellSpec = {
+      normalSq: eldritchRange.normalSq,
+      maxSq: eldritchRange.maxSq,
+      isThrown: false,
+    };
+
+    const inRange = evaluateDmRequestRangeBadge(7, spellSpec);
+    expect(inRange.status).toBe("in_range");
+
+    const outRangeSpell = evaluateDmRequestRangeBadge(15, spellSpec);
+    expect(outRangeSpell.status).toBe("out_of_range");
+    expect(outRangeSpell.label).toBe("🔴 Kurang 3 sq");
+
+    // 6 sq apart on 16×9 grid (col 1 -> col 7) with 1 sq melee weapon -> Kurang 5 sq
+    const meleeOut = evaluateTargetOptionRange({
+      attackerX: ((1 + 0.5) / 16) * 100,
+      attackerY: ((4 + 0.5) / 9) * 100,
+      targetX: ((7 + 0.5) / 16) * 100,
+      targetY: ((4 + 0.5) / 9) * 100,
+      isDm: false,
+      spec: { normalSq: 1, maxSq: 1, isThrown: false },
+    });
+    expect(meleeOut.disabled).toBe(true);
+    expect(meleeOut.suffixLabel).toBe(" · Kurang 5 sq");
   });
 });

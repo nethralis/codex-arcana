@@ -290,7 +290,12 @@ export function BattleMapTargetPopup({
         role="dialog"
         aria-label={`Aksi target ${target.name}`}
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[82dvh] w-[310px] max-w-[92vw] flex-col overflow-hidden rounded-xl border border-gold/65 bg-obsidian/98 text-parchment shadow-[0_18px_50px_rgba(0,0,0,0.92)] animate-in fade-in zoom-in-95 duration-150"
+        className={cn(
+          "flex w-[310px] flex-col overflow-hidden rounded-xl border border-gold/65 bg-obsidian/98 text-parchment shadow-[0_18px_50px_rgba(0,0,0,0.92)] animate-in fade-in zoom-in-95 duration-150",
+          expanded
+            ? "max-h-[86%] max-w-[88%]"
+            : "max-h-[82dvh] max-w-[92vw]",
+        )}
       >
         {/* Sticky Compact Header */}
         <div className="shrink-0 border-b border-border/70 bg-abyss/80 px-3 py-2 space-y-1.5">
@@ -484,8 +489,7 @@ export function BattleMapTargetPopup({
                       </p>
                       {!w.inRange && (
                         <p className="text-[9.5px] font-semibold text-crimson-soft">
-                          ✕ Kejauhan ({distanceSq} sq &gt; {w.maxSq} sq — maju{" "}
-                          {distanceSq - w.maxSq} sq)
+                          Kurang {Math.max(1, distanceSq - w.maxSq)} sq
                         </p>
                       )}
                     </div>
@@ -574,8 +578,7 @@ export function BattleMapTargetPopup({
                         )}
                         {!inRange ? (
                           <p className="text-[9.5px] font-semibold text-crimson-soft">
-                            ✕ Kejauhan ({distanceSq} sq &gt; {maxSq} sq — maju{" "}
-                            {distanceSq - maxSq} sq)
+                            Kurang {Math.max(1, distanceSq - maxSq)} sq
                           </p>
                         ) : !elig.allowed && elig.reason ? (
                           <p className="text-[9.5px] text-amber-300">
@@ -661,7 +664,7 @@ export function BattleMapTargetPopup({
                           </p>
                           {!inRange && (
                             <p className="text-[9.5px] font-semibold text-crimson-soft">
-                              ✕ Kejauhan ({distanceSq} sq &gt; {maxSq} sq)
+                              Kurang {Math.max(1, distanceSq - maxSq)} sq
                             </p>
                           )}
                         </div>
@@ -717,7 +720,7 @@ export function BattleMapTargetPopup({
                           </p>
                           {!inPotionRange ? (
                             <p className="text-[9.5px] font-semibold text-crimson-soft">
-                              ✕ Kejauhan ({distanceSq} sq &gt; 1 sq)
+                              Kurang {Math.max(1, distanceSq - 1)} sq
                             </p>
                           ) : target.hp_current <= 0 ? (
                             <p className="text-[9.5px] text-emerald-300">
@@ -927,7 +930,7 @@ export function BattleMapTargetPopup({
                       </p>
                       {!inRange && (
                         <p className="text-[9.5px] text-amber-300">
-                          ⚠️ Kejauhan ({distanceSq} sq &gt; {w.rangeSq} sq — DM tetap bisa paksa)
+                          Kurang {Math.max(1, distanceSq - w.rangeSq)} sq
                         </p>
                       )}
                     </div>

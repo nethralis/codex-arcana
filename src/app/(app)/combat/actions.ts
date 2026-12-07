@@ -3082,7 +3082,7 @@ export async function requestPlayerAttackApprovalAction(
     return { ok: false, error: "Hanya karakter milikmu yang bisa menyerang." };
   }
 
-  const [charRes, abilRes, weaponRes] = await Promise.all([
+  const [charRes, abilRes, weaponRes, spellRes] = await Promise.all([
     admin
       .from("characters")
       .select("owner_id, level, class_slug")
@@ -3101,12 +3101,20 @@ export async function requestPlayerAttackApprovalAction(
           .eq("character_id", attacker.character_id)
           .maybeSingle()
       : Promise.resolve({ data: null }),
+    d.spellId
+      ? admin
+          .from("spells")
+          .select("id, name, slug, level, range_text, casting_time, description")
+          .eq("id", d.spellId)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
   if (charRes.data?.owner_id !== user.id) {
     return { ok: false, error: "Kamu tidak memiliki karakter ini." };
   }
 
   const chosenWeapon = weaponRes.data;
+  const chosenSpell = spellRes.data;
   const computedAtk = computeAuthoritativePlayerAttack({
     level: charRes.data.level,
     classSlug: charRes.data.class_slug,
@@ -3127,14 +3135,6 @@ export async function requestPlayerAttackApprovalAction(
         : null,
   });
 
-  const weaponInspect = inspectWeaponForDmRequest({
-    weaponName: chosenWeapon?.name ?? d.weaponName,
-    damageDice: computedAtk.damageDice,
-    damageType: chosenWeapon?.damage_type ?? null,
-    isRanged: chosenWeapon?.weapon_ranged ?? null,
-    isFinesse: chosenWeapon?.weapon_finesse ?? null,
-  });
-
   const distanceSq =
     attacker.token_x !== null &&
     attacker.token_y !== null &&
@@ -3146,7 +3146,55 @@ export async function requestPlayerAttackApprovalAction(
         )
       : null;
 
-  const rangeEval = evaluateDmRequestRangeBadge(distanceSq, weaponInspect);
+  let resolvedDamageDice: string;
+  let resolvedDamageType: string;
+  let resolvedRangeSummary: string;
+  let resolvedProperties: string;
+  let rangeEval: { status: "in_range" | "long_range" | "out_of_range" | "unknown"; label: string };
+
+  if (chosenSpell) {
+    // Fix: Spell requests (e.g. Eldritch Blast 120 ft = 12 sq) MUST use actual spell range, NEVER 1 sq weapon fallback!
+    const spellRangeSpec = getSpellRangeSquares(chosenSpell.range_text);
+    const spellProfile = classifyCombatSpell({
+      name: chosenSpell.name,
+      slug: chosenSpell.slug,
+      level: chosenSpell.level,
+      rangeText: chosenSpell.range_text,
+      description: chosenSpell.description,
+      casterLevel: charRes.data.level,
+    });
+    const effectiveMaxSq = spellRangeSpec.maxSq === 0 ? 1 : spellRangeSpec.maxSq;
+    resolvedDamageDice =
+      spellProfile.diceFormula ??
+      (spellProfile.category === "utility" ? "Efek / Debuff" : "1d8");
+    resolvedDamageType =
+      spellProfile.damageType ??
+      (spellProfile.category === "heal" ? "healing" : "spell");
+    resolvedRangeSummary =
+      spellRangeSpec.maxSq === 0
+        ? "Diri Sendiri / Sentuh (1 sq)"
+        : `Jarak Spell ${spellRangeSpec.maxSq} sq`;
+    resolvedProperties =
+      chosenSpell.level === 0 ? "Cantrip" : `Spell Lv ${chosenSpell.level}`;
+    rangeEval = evaluateDmRequestRangeBadge(distanceSq, {
+      normalSq: effectiveMaxSq,
+      maxSq: effectiveMaxSq,
+      isThrown: false,
+    });
+  } else {
+    const weaponInspect = inspectWeaponForDmRequest({
+      weaponName: chosenWeapon?.name ?? d.weaponName,
+      damageDice: computedAtk.damageDice,
+      damageType: chosenWeapon?.damage_type ?? null,
+      isRanged: chosenWeapon?.weapon_ranged ?? null,
+      isFinesse: chosenWeapon?.weapon_finesse ?? null,
+    });
+    resolvedDamageDice = weaponInspect.damageDice;
+    resolvedDamageType = weaponInspect.damageType;
+    resolvedRangeSummary = weaponInspect.rangeSummary;
+    resolvedProperties = weaponInspect.properties;
+    rangeEval = evaluateDmRequestRangeBadge(distanceSq, weaponInspect);
+  }
 
   const requestId = `atkreq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   await broadcastCampaignEventServer(
@@ -3162,14 +3210,14 @@ export async function requestPlayerAttackApprovalAction(
       attackerName: attacker.name,
       targetId: target.id,
       targetName: target.name,
-      weaponName: d.weaponName,
+      weaponName: chosenSpell?.name ?? d.weaponName,
       inventoryItemId: d.inventoryItemId ?? null,
       spellId: d.spellId ?? null,
       isReaction: Boolean(d.isReaction),
-      damageDice: weaponInspect.damageDice,
-      damageType: weaponInspect.damageType,
-      rangeSummary: weaponInspect.rangeSummary,
-      propertiesText: weaponInspect.properties,
+      damageDice: resolvedDamageDice,
+      damageType: resolvedDamageType,
+      rangeSummary: resolvedRangeSummary,
+      propertiesText: resolvedProperties,
       distanceSq,
       rangeStatus: rangeEval.status,
       rangeBadgeLabel: rangeEval.label,
@@ -6684,4 +6732,59 @@ export async function resetCombatTurnTimerAction(input: {
   );
 
   return { ok: true };
+}
+
+/**
+ * DM Action: Configure custom turn timer duration (e.g. 15s / 30s / 60s / 90s / custom)
+ * and toggle the turn timer ON or OFF in real time for all connected players.
+ */
+export async function updateCombatTurnTimerConfigAction(input: {
+  campaignId: string;
+  encounterId: string;
+  enabled: boolean;
+  durationSeconds: number;
+}): Promise<CombatActionResult<{ enabled: boolean; durationSeconds: number }>> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", input.campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (membership?.role !== "dm") {
+    return {
+      ok: false,
+      error: "Hanya DM yang dapat mengatur durasi atau ON/OFF timer giliran.",
+    };
+  }
+
+  const clampedDuration = Math.max(
+    5,
+    Math.min(600, Math.trunc(Number(input.durationSeconds) || 30)),
+  );
+  const enabled = Boolean(input.enabled);
+
+  await broadcastCampaignEventServer(
+    input.campaignId,
+    "combat",
+    "turn_timer_config",
+    {
+      encounterId: input.encounterId,
+      enabled,
+      durationSeconds: clampedDuration,
+      updatedAt: Date.now(),
+    },
+  );
+
+  return {
+    ok: true,
+    data: { enabled, durationSeconds: clampedDuration },
+  };
 }

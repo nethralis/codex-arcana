@@ -582,9 +582,10 @@ export function evaluateDmRequestRangeBadge(
         : `🟡 Jarak Jauh (Dis) (${distanceSq} sq)`,
     };
   }
+  const deficitSq = Math.max(1, distanceSq - spec.maxSq);
   return {
     status: "out_of_range",
-    label: `🔴 Di Luar Jangkauan (${distanceSq} sq > ${spec.maxSq} sq)`,
+    label: `🔴 Kurang ${deficitSq} sq`,
   };
 }
 
@@ -651,11 +652,12 @@ export function evaluateTargetOptionRange(params: {
         suffixLabel: ` · ${distanceSq} sq (Lempar · Disadvantage)`,
       };
     }
+    const deficitThrownSq = Math.max(1, distanceSq - spec.maxSq);
     return {
       distanceSq,
       disabled: !isDm,
       isLongRangeDisadvantage: false,
-      suffixLabel: ` · ${distanceSq} sq (Di luar jangkauan ${spec.maxSq} sq)`,
+      suffixLabel: ` · Kurang ${deficitThrownSq} sq`,
     };
   }
 
@@ -675,11 +677,12 @@ export function evaluateTargetOptionRange(params: {
       suffixLabel: ` · ${distanceSq} sq (Jarak Jauh · Disadvantage)`,
     };
   }
+  const deficitSq = Math.max(1, distanceSq - spec.maxSq);
   return {
     distanceSq,
     disabled: !isDm,
     isLongRangeDisadvantage: false,
-    suffixLabel: ` · ${distanceSq} sq (Di luar jangkauan ${spec.maxSq} sq)`,
+    suffixLabel: ` · Kurang ${deficitSq} sq`,
   };
 }
 

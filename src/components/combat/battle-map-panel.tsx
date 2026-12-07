@@ -207,9 +207,13 @@ interface BattleMapPanelProps {
     label: string;
     range: TacticalRangeSpec;
   } | null;
-  /** Incremented whenever DM/Player advances or rewinds turns so the 30s turn timer resets reliably */
+  /** Incremented whenever DM/Player advances or rewinds turns so the turn timer resets reliably */
   turnChangeNonce?: number;
-  /** DM 1-click reset for active player's 30s turn timer */
+  /** Whether the combat turn timer is enabled by the DM (OFF hides timer & unlocks players) */
+  turnTimerEnabled?: boolean;
+  /** Custom turn timer duration in seconds configured by the DM (default 30s) */
+  turnTimerDurationSeconds?: number;
+  /** DM 1-click reset for active player's turn timer */
   onResetTurnTimer?: () => void;
   /** Full SRD + custom monster catalog for resolving monster weapons in DM Rules Mode */
   monsters?: MonsterRow[];
@@ -408,6 +412,8 @@ export function BattleMapPanel({
   onDismissOpportunityAttack,
   activeRangeOverlay = null,
   turnChangeNonce = 0,
+  turnTimerEnabled = true,
+  turnTimerDurationSeconds = 30,
   onResetTurnTimer,
   monsters = [],
   onDmMonsterWeaponAttack,
@@ -415,7 +421,10 @@ export function BattleMapPanel({
   // Grid 16×9 is always enabled automatically on Battle Map
   const showGrid = true;
   const isPvpDuel = isPvpDuelEncounter(encounter);
-  const TURN_TIMER_SECONDS = 30;
+  const effectiveTurnTimerDuration = Math.max(
+    5,
+    Math.min(600, Math.trunc(turnTimerDurationSeconds || 30)),
+  );
   const [hudHidden, setHudHidden] = useState(false);
   const [dmFreeMode, setDmFreeMode] = useState(false);
   const [unifiedPopup, setUnifiedPopup] = useState<{
@@ -427,7 +436,7 @@ export function BattleMapPanel({
   const [turnTimerState, setTurnTimerState] = useState<{
     key: string;
     seconds: number;
-  }>({ key: "", seconds: TURN_TIMER_SECONDS });
+  }>({ key: "", seconds: effectiveTurnTimerDuration });
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [isLandscape, setIsLandscape] = useState(false);
@@ -858,22 +867,24 @@ export function BattleMapPanel({
     !myActiveTurnCombatant &&
     Boolean(myOwnedCombatant);
 
-  // 30-Second Turn Timer: derives clean 30s reset whenever activeTurnId, round, or DM turn-step/reset nonce changes!
-  const turnTimerKey = `${encounter.id}:${encounter.round_number}:${activeTurnId ?? ""}:${encounter.status}:${turnChangeNonce}`;
+  // Custom Turn Timer (DM configurable ON/OFF & duration): resets cleanly on turn/config/DM reset!
+  const turnTimerKey = `${encounter.id}:${encounter.round_number}:${activeTurnId ?? ""}:${encounter.status}:${turnChangeNonce}:${turnTimerEnabled ? 1 : 0}:${effectiveTurnTimerDuration}`;
   const turnSecondsLeft =
     turnTimerState.key === turnTimerKey
       ? turnTimerState.seconds
-      : TURN_TIMER_SECONDS;
+      : effectiveTurnTimerDuration;
 
   const isPcTurnActiveForTimer =
+    turnTimerEnabled &&
     encounter.status === "active" &&
     Boolean(activeTurnId) &&
     activeTurnCombatant?.kind === "pc" &&
     (activeTurnCombatant.hp_current ?? 0) > 0;
 
-  // When 30s timer hits 0 on player's turn, player automatically enters Read/Preview Mode until DM resets or advances turn!
+  // When turn timer hits 0 on player's turn (and timer is ON), player automatically enters Read/Preview Mode until DM resets or advances turn!
   const isTimerExpiredForPlayer =
     !isDm &&
+    turnTimerEnabled &&
     isPcTurnActiveForTimer &&
     Boolean(myActiveTurnCombatant) &&
     turnSecondsLeft === 0;
@@ -897,7 +908,7 @@ export function BattleMapPanel({
     const timerId = window.setInterval(() => {
       setTurnTimerState((prev) => {
         const current =
-          prev.key === turnTimerKey ? prev.seconds : TURN_TIMER_SECONDS;
+          prev.key === turnTimerKey ? prev.seconds : effectiveTurnTimerDuration;
         return {
           key: turnTimerKey,
           seconds: current > 0 ? current - 1 : 0,
@@ -905,7 +916,7 @@ export function BattleMapPanel({
       });
     }, 1000);
     return () => window.clearInterval(timerId);
-  }, [isPcTurnActiveForTimer, turnTimerKey]);
+  }, [isPcTurnActiveForTimer, turnTimerKey, effectiveTurnTimerDuration]);
 
   // Compute remaining movement (sq) & reachable 16x9 cells for Chess/Fire Emblem highlight (0% server load)
   const movementHighlightCombatant = isDm
@@ -2186,7 +2197,7 @@ export function BattleMapPanel({
                 )}
               >
                 {turnSecondsLeft === 0
-                  ? "⏱️ Waktu Habis!"
+                  ? "⏱️ Waktu Habis — Menunggu DM"
                   : `⏱️ ${turnSecondsLeft} dtk`}
               </Badge>
               {isDm && onResetTurnTimer && (
@@ -2194,10 +2205,10 @@ export function BattleMapPanel({
                   type="button"
                   disabled={isPending}
                   onClick={() => onResetTurnTimer()}
-                  title="Reset Timer Giliran Pemain ke 30 detik"
+                  title={`Reset Timer Giliran Pemain ke ${effectiveTurnTimerDuration} detik`}
                   className="inline-flex items-center gap-1 rounded border border-gold/50 bg-gold/15 px-1.5 py-0.5 text-[10px] font-bold text-gold-bright hover:bg-gold/25 disabled:opacity-45"
                 >
-                  🔄 Reset Timer (30s)
+                  🔄 Reset Timer ({effectiveTurnTimerDuration}s)
                 </button>
               )}
             </div>
@@ -2224,11 +2235,6 @@ export function BattleMapPanel({
           {isPlayerWaitingTurn && (
             <Badge className="border border-gold/45 bg-abyss/90 text-[10px] font-semibold text-amber-200 px-2 py-0.5">
               ⏳ Tunggu giliranmu...
-            </Badge>
-          )}
-          {isTimerExpiredForPlayer && (
-            <Badge className="border border-crimson-soft bg-crimson-rpg/85 text-[10px] font-bold text-parchment px-2 py-0.5 animate-pulse">
-              ⏱️ Waktu Habis — Menunggu DM
             </Badge>
           )}
           {isDm && (
@@ -2583,7 +2589,7 @@ export function BattleMapPanel({
                   )}
                 >
                   {turnSecondsLeft === 0
-                    ? "⏱️ Waktu Habis!"
+                    ? "⏱️ Waktu Habis — Menunggu DM"
                     : `⏱️ ${turnSecondsLeft} dtk`}
                 </span>
                 {isDm && onResetTurnTimer && (
@@ -2591,10 +2597,10 @@ export function BattleMapPanel({
                     type="button"
                     disabled={isPending}
                     onClick={() => onResetTurnTimer()}
-                    title="Reset Timer Giliran ke 30 detik"
+                    title={`Reset Timer Giliran ke ${effectiveTurnTimerDuration} detik`}
                     className="shrink-0 rounded-full border border-gold/60 bg-obsidian/90 px-2 py-0.5 text-[9px] font-bold text-gold-bright hover:bg-gold hover:text-abyss backdrop-blur-md shadow disabled:opacity-45 whitespace-nowrap"
                   >
-                    🔄 30s
+                    🔄 {effectiveTurnTimerDuration}s
                   </button>
                 )}
               </div>
@@ -2621,11 +2627,6 @@ export function BattleMapPanel({
             {isPlayerWaitingTurn && (
               <span className="pointer-events-auto shrink-0 rounded-full border border-gold/45 bg-obsidian/88 px-2 py-0.5 text-[9.5px] font-semibold text-amber-200 backdrop-blur-md shadow-lg whitespace-nowrap">
                 ⏳ Tunggu giliranmu...
-              </span>
-            )}
-            {isTimerExpiredForPlayer && (
-              <span className="pointer-events-auto shrink-0 rounded-full border border-crimson-soft bg-crimson-rpg/90 px-2 py-0.5 text-[9.5px] font-bold text-parchment backdrop-blur-md shadow-lg whitespace-nowrap animate-pulse">
-                ⏱️ Waktu Habis — Menunggu DM
               </span>
             )}
 
@@ -5094,7 +5095,7 @@ export function BattleMapPanel({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-[260px] max-w-[92%] rounded-xl border border-gold/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2.5 animate-in fade-in zoom-in-95 duration-150"
+              className="flex max-h-[86%] w-[260px] max-w-[88%] flex-col overflow-hidden rounded-xl border border-gold/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2.5 animate-in fade-in zoom-in-95 duration-150"
             >
               <div className="flex items-center justify-between gap-2">
                 <p className="font-display text-xs font-bold text-gold-bright flex items-center gap-1.5">
@@ -5208,7 +5209,10 @@ export function BattleMapPanel({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-[268px] max-w-[92vw] rounded-xl border border-gold/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2 animate-in fade-in zoom-in-95 duration-150"
+            className={cn(
+              "flex w-[268px] flex-col overflow-hidden rounded-xl border border-gold/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2 animate-in fade-in zoom-in-95 duration-150",
+              expanded ? "max-h-[86%] max-w-[88%]" : "max-h-[82dvh] max-w-[92vw]",
+            )}
           >
             <div className="flex items-center justify-between gap-2">
               <p className="font-display text-xs font-bold text-gold-bright truncate">
@@ -5306,7 +5310,10 @@ export function BattleMapPanel({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-[264px] max-w-[92vw] rounded-xl border border-orange-400/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2 animate-in fade-in zoom-in-95 duration-150"
+            className={cn(
+              "flex w-[264px] flex-col overflow-hidden rounded-xl border border-orange-400/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2 animate-in fade-in zoom-in-95 duration-150",
+              expanded ? "max-h-[86%] max-w-[88%]" : "max-h-[82dvh] max-w-[92vw]",
+            )}
           >
             <div className="flex items-center justify-between gap-2">
               <p className="font-display text-xs font-bold text-orange-200 truncate">

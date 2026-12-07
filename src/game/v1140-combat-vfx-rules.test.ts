@@ -44,7 +44,7 @@ describe("v1.14.0 Anti Friendly-Fire & Range Validation", () => {
     });
     expect(playerEval.distanceSq).toBe(8);
     expect(playerEval.disabled).toBe(true);
-    expect(playerEval.suffixLabel).toContain("Di luar jangkauan");
+    expect(playerEval.suffixLabel).toContain("Kurang");
 
     const dmEval = evaluateTargetOptionRange({
       attackerX: 3.125,

@@ -70,6 +70,7 @@ import {
   extractMonsterSpells,
   type MonsterSpellEntry,
 } from "@/game/combat/monster-spells";
+import { evaluateCombatAttackEffects } from "@/game/combat/attack-effect-hints";
 import {
   classifyCombatSpell,
   getSpellActionEconomy,
@@ -3825,6 +3826,13 @@ export async function requestPlayerAttackApprovalAction(
     rangeEval = evaluateDmRequestRangeBadge(distanceSq, weaponInspect);
   }
 
+  const attackEffects = evaluateCombatAttackEffects({
+    attacker,
+    target,
+    distanceSq,
+    isRanged: chosenWeapon?.weapon_ranged ?? Boolean(chosenSpell),
+  });
+
   const requestId = `atkreq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   await broadcastCampaignEventServer(
     d.campaignId,
@@ -3850,6 +3858,8 @@ export async function requestPlayerAttackApprovalAction(
       distanceSq,
       rangeStatus: rangeEval.status,
       rangeBadgeLabel: rangeEval.label,
+      combatEffects: attackEffects.hints,
+      recommendedRollMode: attackEffects.recommendedRollMode,
       createdAt: new Date().toISOString(),
     },
   );
@@ -4516,6 +4526,71 @@ export async function performCombatBasicAction(input: {
   const meta = COMBAT_BASIC_ACTIONS.find((a) => a.type === input.actionType);
   if (!meta) return { ok: false, error: "Aksi tidak dikenali." };
 
+  // Strict server-side D&D 5e Help range validation (1 sq) for players
+  const allCombatants = allCombsRes.data ?? [];
+  let validatedHelpAlly:
+    | (typeof allCombatants extends Array<infer T> ? T : never)
+    | null = null;
+  if (input.actionType === "help") {
+    const helperCell =
+      comb.token_x !== null && comb.token_y !== null
+        ? percentToGridCell(Number(comb.token_x), Number(comb.token_y))
+        : null;
+    if (input.helpTargetCombatantId) {
+      const foundAlly =
+        allCombatants.find((c) => c.id === input.helpTargetCombatantId) ?? null;
+      if (!foundAlly || foundAlly.id === comb.id || foundAlly.hp_current <= 0) {
+        return {
+          ok: false,
+          error: "Target Help harus merupakan rekan yang masih hidup.",
+        };
+      }
+      if (!isDm) {
+        if (
+          !helperCell ||
+          foundAlly.token_x === null ||
+          foundAlly.token_y === null
+        ) {
+          return {
+            ok: false,
+            error: "Aksi Help hanya bisa menargetkan rekan dalam jarak 1 sq.",
+          };
+        }
+        const allyCell = percentToGridCell(
+          Number(foundAlly.token_x),
+          Number(foundAlly.token_y),
+        );
+        const distSq = chebyshevGridDistance(helperCell, allyCell);
+        if (distSq > 1) {
+          return {
+            ok: false,
+            error: `Aksi Help terkunci pada jarak 1 sq (${foundAlly.name} berada di ${distSq} sq — kurang ${distSq - 1} sq).`,
+          };
+        }
+      }
+      validatedHelpAlly = foundAlly;
+    } else if (!isDm) {
+      const hasAnyAdjacent =
+        Boolean(helperCell) &&
+        allCombatants.some((c) => {
+          if (c.id === comb.id || c.hp_current <= 0 || c.is_hidden) return false;
+          if (c.token_x === null || c.token_y === null) return false;
+          const distSq = chebyshevGridDistance(
+            helperCell!,
+            percentToGridCell(Number(c.token_x), Number(c.token_y)),
+          );
+          return distSq <= 1;
+        });
+      if (!hasAnyAdjacent) {
+        return {
+          ok: false,
+          error:
+            "Aksi Help memerlukan rekan atau musuh berada dalam jarak 1 sq darimu.",
+        };
+      }
+    }
+  }
+
   const nextConditions = Array.from(
     new Set([...(comb.conditions ?? []), meta.conditionTag]),
   );
@@ -4533,20 +4608,15 @@ export async function performCombatBasicAction(input: {
   let helpedAlly: (typeof allCombsRes.data extends Array<infer T> | null ? T : never) | null = null;
   let helpedAllyConditions: string[] | undefined;
 
-  if (input.actionType === "help" && input.helpTargetCombatantId) {
-    const foundAlly =
-      (allCombsRes.data ?? []).find((c) => c.id === input.helpTargetCombatantId) ??
-      null;
-    if (foundAlly && foundAlly.id !== comb.id && foundAlly.hp_current > 0) {
-      helpedAlly = foundAlly;
-      helpedAllyConditions = Array.from(
-        new Set([...(foundAlly.conditions ?? []), HELPED_CONDITION_LABEL]),
-      );
-      await admin
-        .from("encounter_combatants")
-        .update({ conditions: helpedAllyConditions })
-        .eq("id", foundAlly.id);
-    }
+  if (input.actionType === "help" && validatedHelpAlly) {
+    helpedAlly = validatedHelpAlly;
+    helpedAllyConditions = Array.from(
+      new Set([...(validatedHelpAlly.conditions ?? []), HELPED_CONDITION_LABEL]),
+    );
+    await admin
+      .from("encounter_combatants")
+      .update({ conditions: helpedAllyConditions })
+      .eq("id", validatedHelpAlly.id);
   }
 
   const descByType: Record<CombatBasicActionType, string> = {

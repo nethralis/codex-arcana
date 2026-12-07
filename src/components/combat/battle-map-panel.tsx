@@ -226,6 +226,7 @@ interface BattleMapPanelProps {
     attacker: EncounterCombatantRow;
     target: EncounterCombatantRow;
     weapon: MonsterCombatWeaponOption;
+    mode?: "normal" | "advantage" | "disadvantage";
   }) => void;
   /** DM 1-tap free all-level monster/boss spell cast from the Unified Target Popup */
   onDmMonsterCastSpell?: (opts: {
@@ -275,6 +276,14 @@ const TOKEN_SIZE_BY_SCALE: Record<TokenScaleMode, Record<string, string>> = {
     large: "size-12 sm:size-18",
     huge: "size-14 sm:size-22",
   },
+};
+
+/** Compact token sizes strictly fitted inside 1 grid cell (~36–42px) on Phone Fullscreen Landscape! */
+const FULLSCREEN_PHONE_TOKEN_SIZE: Record<string, string> = {
+  small: "size-5",
+  medium: "size-6",
+  large: "size-8",
+  huge: "size-10",
 };
 
 const HP_BAR_WIDTH_BY_SCALE: Record<TokenScaleMode, string> = {
@@ -452,11 +461,10 @@ export function BattleMapPanel({
   const [expanded, setExpanded] = useState(false);
   const [isLandscape, setIsLandscape] = useState(false);
   const [cssRotated, setCssRotated] = useState(false);
+  const [isCompactPhoneViewport, setIsCompactPhoneViewport] = useState(false);
   const [softRefreshing, setSoftRefreshing] = useState(false);
-  const [helpFreeMode, setHelpFreeMode] = useState(false);
   const [classTrayOpen, setClassTrayOpen] = useState(false);
   const [weaponDropupOpen, setWeaponDropupOpen] = useState(false);
-  const [potionDropupOpen, setPotionDropupOpen] = useState(false);
   const [showAllWeapons, setShowAllWeapons] = useState(false);
   const [selectedWeaponId, setSelectedWeaponId] = useState<string | null>(null);
   const [attackConfirm, setAttackConfirm] = useState<{
@@ -470,12 +478,6 @@ export function BattleMapPanel({
     disadvantageReasons: string[];
     showDamageHelp: boolean;
   } | null>(null);
-  const [potionTargetConfirm, setPotionTargetConfirm] = useState<{
-    giver: EncounterCombatantRow;
-    itemId: string;
-    itemName: string;
-    adjacentAllies: EncounterCombatantRow[];
-  } | null>(null);
   const [basicActionConfirm, setBasicActionConfirm] = useState<{
     comb: EncounterCombatantRow;
     actionType: CombatBasicActionType;
@@ -486,7 +488,6 @@ export function BattleMapPanel({
     past: [],
     future: [],
   });
-  const [labelMode, setLabelMode] = useState<"compact" | "all">("compact");
   const [tokenScale, setTokenScale] = useState<TokenScaleMode>("normal");
   const [zoom, setZoom] = useState(1);
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
@@ -540,13 +541,18 @@ export function BattleMapPanel({
   }, [expanded, cssRotated, setLandscapeContainer, setFullscreenStore]);
 
   // Auto-disable CSS 90deg fallback whenever the user physically rotates device to landscape
+  // and detect compact phone viewport so tokens fit cleanly inside 1 grid cell!
   useEffect(() => {
-    if (!expanded || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
     const syncOrientation = () => {
-      if (window.innerWidth > window.innerHeight) {
+      const shortSide = Math.min(window.innerWidth, window.innerHeight);
+      const longSide = Math.max(window.innerWidth, window.innerHeight);
+      setIsCompactPhoneViewport(shortSide <= 540 || longSide <= 950);
+      if (expanded && window.innerWidth > window.innerHeight) {
         setCssRotated(false);
       }
     };
+    syncOrientation();
     window.addEventListener("resize", syncOrientation);
     window.addEventListener("orientationchange", syncOrientation);
     return () => {
@@ -554,6 +560,8 @@ export function BattleMapPanel({
       window.removeEventListener("orientationchange", syncOrientation);
     };
   }, [expanded]);
+
+  const isPhoneFullscreen = expanded && (cssRotated || isCompactPhoneViewport);
 
   const textsByCombatant = useCombatVfxStore((s) => s.textsByCombatant);
   const tokenFxByCombatant = useCombatVfxStore((s) => s.tokenFxByCombatant);
@@ -578,6 +586,7 @@ export function BattleMapPanel({
     moved: boolean;
   } | null>(null);
   const suppressStageClickRef = useRef<boolean>(false);
+  const suppressTokenClickRef = useRef<boolean>(false);
   const dragRef = useRef<{
     combatantId: string;
     startClientX: number;
@@ -786,7 +795,6 @@ export function BattleMapPanel({
       setTargetingMode(null);
     }
     if (weaponDropupOpen) setWeaponDropupOpen(false);
-    if (potionDropupOpen) setPotionDropupOpen(false);
   }
 
   function handleSoftRefreshClick() {
@@ -1477,7 +1485,6 @@ export function BattleMapPanel({
       null;
     setSelectedTokenId(null);
     setWeaponDropupOpen(false);
-    setPotionDropupOpen(false);
     setTargetingMode({
       kind: "attack",
       actorId: actor.id,
@@ -1591,7 +1598,6 @@ export function BattleMapPanel({
 
     setSelectedTokenId(null);
     setWeaponDropupOpen(false);
-    setPotionDropupOpen(false);
     setTargetingMode(null);
     setAttackConfirm({
       attacker: opts.attacker,
@@ -1604,32 +1610,6 @@ export function BattleMapPanel({
       disadvantageReasons,
       showDamageHelp: false,
     });
-  }
-
-  function handlePotionItemClick(
-    giver: EncounterCombatantRow,
-    itemId: string,
-    itemName: string,
-  ) {
-    setPotionDropupOpen(false);
-    if (!onUseConsumable) return;
-    const giverPos = computeDefaultTokenPos(giver, visibleCombatants);
-    const giverCell = percentToGridCell(giverPos.x, giverPos.y);
-    const adjacentAllies = visibleCombatants.filter((c) => {
-      if (c.id === giver.id || c.kind === "monster") return false;
-      const p = computeDefaultTokenPos(c, visibleCombatants);
-      return chebyshevGridDistance(giverCell, percentToGridCell(p.x, p.y)) <= 1;
-    });
-    if (adjacentAllies.length > 0) {
-      setPotionTargetConfirm({
-        giver,
-        itemId,
-        itemName,
-        adjacentAllies,
-      });
-      return;
-    }
-    onUseConsumable(giver, itemId, giver.id);
   }
 
   function handleTargetingTokenTap(targetComb: EncounterCombatantRow): boolean {
@@ -1835,7 +1815,6 @@ export function BattleMapPanel({
             : "ally";
       setSelectedTokenId(null);
       setWeaponDropupOpen(false);
-      setPotionDropupOpen(false);
       setClassTrayOpen(false);
       setUnifiedPopup({
         role,
@@ -1881,19 +1860,12 @@ export function BattleMapPanel({
     e.stopPropagation();
     suppressStageClickRef.current = true;
 
-    // Unified 2-Step Tap Target for active combat (Player tapping enemy/ally/self, or DM Monster tapping PC in Rules Mode!)
-    if (!targetingMode && openUnifiedPopupForToken(comb)) {
+    // Unified 2-Step Tap Target & Mode Bidik open strictly on `onClick` (AFTER finger release!)
+    // so tapping & releasing a token NEVER triggers backdrop-close immediately!
+    if (encounter.status === "active" && !canDragToken(comb)) {
       window.setTimeout(() => {
         suppressStageClickRef.current = false;
-      }, 140);
-      return;
-    }
-
-    // Intercept token tap when Mode Bidik is active
-    if (targetingMode && handleTargetingTokenTap(comb)) {
-      window.setTimeout(() => {
-        suppressStageClickRef.current = false;
-      }, 120);
+      }, 150);
       return;
     }
 
@@ -2028,6 +2000,10 @@ export function BattleMapPanel({
     }, 150);
 
     if (drag.moved) {
+      suppressTokenClickRef.current = true;
+      window.setTimeout(() => {
+        suppressTokenClickRef.current = false;
+      }, 180);
       // Mandatory Snap-to-Grid: always lock token squarely into the center of the nearest 16x9 grid cell
       const snapped = snapPercentToGridCenter(drag.lastX, drag.lastY);
       const comb = visibleCombatants.find((c) => c.id === drag.combatantId);
@@ -2189,7 +2165,7 @@ export function BattleMapPanel({
     <div
       ref={fullscreenRootRef}
       className={cn(
-        "rounded-lg border border-gold/35 bg-abyss/90 shadow-xl overflow-hidden",
+        "battle-map-no-select select-none rounded-lg border border-gold/35 bg-abyss/90 shadow-xl overflow-hidden",
         expanded
           ? cssRotated
             ? "fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rotate-90 w-[100dvh] h-[100dvw] z-[45] flex flex-col rounded-none border-0 bg-abyss overflow-hidden overscroll-contain"
@@ -2373,26 +2349,6 @@ export function BattleMapPanel({
               </button>
             )}
           </div>
-
-          {/* Label Density Toggle inside Fullscreen (Ringkas vs Semua) */}
-          {expanded && (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() =>
-                setLabelMode((m) => (m === "compact" ? "all" : "compact"))
-              }
-              className={cn(
-                "text-[11px]",
-                labelMode === "all"
-                  ? "border-gold bg-gold/20 text-gold-bright font-semibold"
-                  : "border-border bg-abyss text-parchment hover:border-gold/40",
-              )}
-            >
-              🏷️ {labelMode === "compact" ? "Nama: Ringkas" : "Nama: Semua"}
-            </Button>
-          )}
 
           {/* Manual Rotate (Landscape / Portrait) inside Fullscreen Mode */}
           {expanded && (
@@ -2708,7 +2664,7 @@ export function BattleMapPanel({
             )}
           </div>
 
-          {/* Top-Right Compact Mini-Icons: 👁️ Hide UI, Rotate, Undo, Redo, 🏷️ Label, RefreshCw, ✕ Exit */}
+          {/* Top-Right Compact Mini-Icons: 👁️ Hide UI, Rotate, Undo, Redo, RefreshCw, ✕ Exit */}
           <div className="pointer-events-auto flex shrink-0 items-center gap-1">
             <button
               type="button"
@@ -2775,26 +2731,6 @@ export function BattleMapPanel({
             )}
             <button
               type="button"
-              onClick={() =>
-                setLabelMode((m) => (m === "compact" ? "all" : "compact"))
-              }
-              title={
-                labelMode === "compact"
-                  ? "Label Nama: Ringkas (Klik untuk Semua)"
-                  : "Label Nama: Semua (Klik untuk Ringkas)"
-              }
-              aria-label="Toggle kepadatan nama token"
-              className={cn(
-                "flex size-7 items-center justify-center rounded-full border text-[11px] backdrop-blur-md shadow-lg transition-colors",
-                labelMode === "all"
-                  ? "border-gold-bright bg-gold/85 text-abyss font-bold"
-                  : "border-gold/40 bg-obsidian/75 text-parchment hover:border-gold-bright",
-              )}
-            >
-              🏷️
-            </button>
-            <button
-              type="button"
               onClick={handleSoftRefreshClick}
               disabled={softRefreshing}
               title="Sinkronkan Data — Segarkan status pertarungan terbaru"
@@ -2857,7 +2793,6 @@ export function BattleMapPanel({
             if (suppressStageClickRef.current) return;
             setSelectedTokenId(null);
             setWeaponDropupOpen(false);
-            setPotionDropupOpen(false);
           }}
           style={{
             width: zoom > 1 ? `${zoom * 100}%` : "100%",
@@ -2919,7 +2854,6 @@ export function BattleMapPanel({
                     e.stopPropagation();
                     if (isPending || !kingStepData?.actor) return;
                     setWeaponDropupOpen(false);
-                    setPotionDropupOpen(false);
                     setSelectedTokenId(null);
                     setUnifiedPopup(null);
                     setMoveHistory((prev) =>
@@ -3066,10 +3000,14 @@ export function BattleMapPanel({
                 : visual.isBoss
                   ? "large"
                   : "medium";
-            const sizeClass =
-              TOKEN_SIZE_BY_SCALE[tokenScale][effectiveSize] ??
-              TOKEN_SIZE_BY_SCALE[tokenScale].medium;
-            const hpBarWidthClass = HP_BAR_WIDTH_BY_SCALE[tokenScale];
+            const sizeClass = isPhoneFullscreen
+              ? (FULLSCREEN_PHONE_TOKEN_SIZE[effectiveSize] ??
+                FULLSCREEN_PHONE_TOKEN_SIZE.medium)
+              : (TOKEN_SIZE_BY_SCALE[tokenScale][effectiveSize] ??
+                TOKEN_SIZE_BY_SCALE[tokenScale].medium);
+            const hpBarWidthClass = isPhoneFullscreen
+              ? "w-6"
+              : HP_BAR_WIDTH_BY_SCALE[tokenScale];
             const draggable = canDragToken(comb);
 
             return (
@@ -3083,7 +3021,9 @@ export function BattleMapPanel({
                 onPointerCancel={handlePointerUp}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (openUnifiedPopupForToken(comb)) return;
+                  if (suppressTokenClickRef.current) return;
+                  if (targetingMode && handleTargetingTokenTap(comb)) return;
+                  if (!targetingMode && openUnifiedPopupForToken(comb)) return;
                   setSelectedTokenId(comb.id);
                 }}
                 onKeyDown={(e) => {
@@ -3154,54 +3094,6 @@ export function BattleMapPanel({
 
                 {/* Circular Token Frame */}
                 <div className="relative">
-                  {(() => {
-                    const fxList = textsByCombatant[comb.id] ?? [];
-                    if (fxList.length === 0) return null;
-                    return (
-                      <div
-                        aria-live="polite"
-                        className="pointer-events-none absolute -top-3 left-1/2 z-40 select-none"
-                      >
-                        {fxList.map((fx) => {
-                          const toneClass =
-                            fx.tone === "crit"
-                              ? "text-amber-300 drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]"
-                              : fx.tone === "downed"
-                                ? "text-red-300 drop-shadow-[0_0_10px_rgba(220,38,38,0.95)]"
-                                : fx.tone === "damage"
-                                  ? "text-red-400 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
-                                  : fx.tone === "miss"
-                                    ? "text-slate-300 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
-                                    : fx.tone === "heal"
-                                      ? "text-emerald-300 drop-shadow-[0_0_8px_rgba(52,211,153,0.9)]"
-                                      : fx.tone === "revive"
-                                        ? "text-amber-200 drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]"
-                                        : fx.tone === "condition_purple"
-                                          ? "text-purple-300 drop-shadow-[0_0_8px_rgba(192,132,252,0.9)]"
-                                          : fx.tone === "condition_yellow"
-                                            ? "text-yellow-300 drop-shadow-[0_0_8px_rgba(253,224,71,0.9)]"
-                                            : "text-orange-300 drop-shadow-[0_0_8px_rgba(251,146,60,0.9)]";
-                          return (
-                            <span
-                              key={fx.id}
-                              style={{
-                                top: `${fx.offsetIndex * -16}px`,
-                              }}
-                              className={cn(
-                                "absolute left-0 whitespace-nowrap font-mono leading-none tracking-tight",
-                                fx.dramatic
-                                  ? "text-[16px] sm:text-[18px] font-black animate-combat-float-dramatic"
-                                  : "text-[12px] sm:text-[14px] font-extrabold animate-combat-float-normal",
-                                toneClass,
-                              )}
-                            >
-                              {fx.text}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
                   {isTurn && (
                     <span
                       aria-label="Giliran aktif"
@@ -3451,26 +3343,93 @@ export function BattleMapPanel({
                   />
                 </div>
 
-                {/* Compact Name Label Below Token (Fullscreen Compact mode shows only Active/Selected token to prevent overlap) */}
-                {(!expanded || labelMode === "all" || isTurn || isSelected) && (
-                  <span
-                    title={comb.name}
-                    className={cn(
-                      "inline-block mt-0.5 max-w-[74px] sm:max-w-[96px] truncate rounded px-1 sm:px-1.5 py-0 text-[9px] sm:text-[9.5px] leading-tight font-semibold shadow backdrop-blur-xs",
-                      isTurn
-                        ? "bg-gold text-abyss"
-                        : "bg-abyss/80 text-parchment border border-border/60",
-                    )}
-                  >
-                    <span className="sm:hidden">
-                      {formatCompactTokenName(comb.name, 12)}
-                    </span>
-                    <span className="hidden sm:inline">{comb.name}</span>
+                {/* Permanent Compact Name Label Below Token */}
+                <span
+                  title={comb.name}
+                  className={cn(
+                    "inline-block mt-0.5 truncate rounded leading-tight font-semibold shadow backdrop-blur-xs",
+                    isPhoneFullscreen
+                      ? "max-w-[54px] px-1 py-0 text-[7.5px]"
+                      : "max-w-[74px] sm:max-w-[96px] px-1 sm:px-1.5 py-0 text-[9px] sm:text-[9.5px]",
+                    isTurn
+                      ? "bg-gold text-abyss"
+                      : "bg-abyss/80 text-parchment border border-border/60",
+                  )}
+                >
+                  <span className={isPhoneFullscreen ? "inline" : "sm:hidden"}>
+                    {formatCompactTokenName(comb.name, isPhoneFullscreen ? 9 : 12)}
                   </span>
-                )}
+                  {!isPhoneFullscreen && (
+                    <span className="hidden sm:inline">{comb.name}</span>
+                  )}
+                </span>
               </div>
             );
           })}
+
+          {/* Dedicated Top-Most Floating Combat Text Layer (`z-50 pointer-events-none`) above ALL tokens */}
+          <div
+            aria-live="polite"
+            className="pointer-events-none absolute inset-0 z-50 overflow-visible select-none"
+          >
+            {visibleCombatants.map((comb) => {
+              const fxList = textsByCombatant[comb.id] ?? [];
+              if (fxList.length === 0) return null;
+              const isDragging = comb.id === draggingId;
+              const pos = isDragging
+                ? (localPositions[comb.id] ??
+                  computeDefaultTokenPos(comb, visibleCombatants))
+                : computeDefaultTokenPos(comb, visibleCombatants);
+              return (
+                <div
+                  key={`vfx-layer-${comb.id}`}
+                  style={{
+                    left: `${pos.x}%`,
+                    top: `${pos.y}%`,
+                  }}
+                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-full"
+                >
+                  {fxList.map((fx) => {
+                    const toneClass =
+                      fx.tone === "crit"
+                        ? "text-amber-300 drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]"
+                        : fx.tone === "downed"
+                          ? "text-red-300 drop-shadow-[0_0_10px_rgba(220,38,38,0.95)]"
+                          : fx.tone === "damage"
+                            ? "text-red-400 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
+                            : fx.tone === "miss"
+                              ? "text-slate-200 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
+                              : fx.tone === "heal"
+                                ? "text-emerald-300 drop-shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                                : fx.tone === "revive"
+                                  ? "text-amber-200 drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]"
+                                  : fx.tone === "condition_purple"
+                                    ? "text-purple-300 drop-shadow-[0_0_8px_rgba(192,132,252,0.9)]"
+                                    : fx.tone === "condition_yellow"
+                                      ? "text-yellow-300 drop-shadow-[0_0_8px_rgba(253,224,71,0.9)]"
+                                      : "text-orange-300 drop-shadow-[0_0_8px_rgba(251,146,60,0.9)]";
+                    return (
+                      <span
+                        key={fx.id}
+                        style={{
+                          top: `${-14 + fx.offsetIndex * -16}px`,
+                        }}
+                        className={cn(
+                          "absolute left-0 whitespace-nowrap font-mono leading-none tracking-tight",
+                          fx.dramatic
+                            ? "text-[16px] sm:text-[18px] font-black animate-combat-float-dramatic"
+                            : "text-[12px] sm:text-[14px] font-extrabold animate-combat-float-normal",
+                          toneClass,
+                        )}
+                      >
+                        {fx.text}
+                      </span>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
 
           {/* Floating Edge-Aware Action Popover Card Right Near Tapped Token */}
           {selectedCombatant &&
@@ -3935,12 +3894,11 @@ export function BattleMapPanel({
             return null;
           }
 
-          const portraitConsumables = activeQuickWeaponMeta?.pc?.consumables ?? [];
           const portraitOwner = myActiveTurnCombatant ?? myOwnedCombatant;
 
           return (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gold/30 bg-obsidian/95 px-3 py-2 text-xs">
-              {/* Portrait Quick Weapon & Consumable Controls (Active Turn OR Read/Preview Mode while waiting) */}
+              {/* Portrait Quick Weapon Controls (Active Turn OR Read/Preview Mode while waiting) */}
               {!isDm &&
                 encounter.status === "active" &&
                 portraitOwner &&
@@ -3957,7 +3915,6 @@ export function BattleMapPanel({
                         type="button"
                         disabled={isPending}
                         onClick={() => {
-                          setPotionDropupOpen(false);
                           setWeaponDropupOpen((v) => !v);
                         }}
                         className="inline-flex h-7 items-center gap-1 rounded-full border border-gold/55 bg-abyss px-2.5 text-[11px] font-semibold text-gold-bright hover:border-gold-bright"
@@ -4041,59 +3998,6 @@ export function BattleMapPanel({
                         </div>
                       )}
                     </div>
-
-                    {onUseConsumable &&
-                      myActiveTurnCombatant &&
-                      portraitConsumables.length > 0 && (
-                      <div className="relative">
-                        <button
-                          type="button"
-                          disabled={
-                            isPending || myActiveTurnCombatant.bonus_action_used
-                          }
-                          onClick={() => {
-                            setWeaponDropupOpen(false);
-                            setPotionDropupOpen((v) => !v);
-                          }}
-                          title="Pakai Potion / Consumable (🟠 Bonus Action)"
-                          className="relative inline-flex h-7 items-center gap-1 rounded-full border border-amber-400/60 bg-amber-500/15 px-2.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-45"
-                        >
-                          <span>🧪 Potion ({portraitConsumables.length})</span>
-                          <span className="size-1.5 rounded-full bg-orange-400" />
-                        </button>
-                        {potionDropupOpen && (
-                          <div className="absolute bottom-full left-0 z-40 mb-1 w-[225px] max-w-[82vw] rounded-xl border border-amber-400/60 bg-obsidian/98 p-1.5 shadow-2xl">
-                            <p className="px-1.5 pb-1 text-[9.5px] font-semibold uppercase tracking-wider text-amber-200/80">
-                              🟠 Bonus Action · Consumable
-                            </p>
-                            <div className="max-h-[96px] space-y-0.5 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                              {portraitConsumables.map((item) => (
-                                <button
-                                  key={item.id}
-                                  type="button"
-                                  disabled={isPending}
-                                  onClick={() =>
-                                    handlePotionItemClick(
-                                      myActiveTurnCombatant,
-                                      item.id,
-                                      item.name,
-                                    )
-                                  }
-                                  className="flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[11px] text-parchment hover:bg-amber-500/20"
-                                >
-                                  <span className="min-w-0 truncate">
-                                    🧪 {item.name}
-                                  </span>
-                                  <span className="shrink-0 font-mono text-[10px] text-amber-200">
-                                    ×{item.quantity}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
                   </div>
                 )}
 
@@ -4380,9 +4284,6 @@ export function BattleMapPanel({
             ? activeTurnCombatant
             : (myActiveTurnCombatant ?? (isPlayerWaitingTurn ? myOwnedCombatant : null));
           const isPreviewDock = !isDm && isPlayerReadOnly && Boolean(controlled);
-          const controlledPc = controlled?.character_id
-            ? partyCharMap.get(controlled.character_id) ?? null
-            : null;
           const isDashing = (activeTurnCombatant?.conditions ?? []).includes(
             "Dashing",
           );
@@ -4424,7 +4325,7 @@ export function BattleMapPanel({
             ? getHelpEligibleAllies(
                 controlled,
                 visibleCombatants,
-                helpFreeMode || isDm,
+                isDm,
               )
             : { allies: [], hasAdjacentEnemy: false };
 
@@ -4462,7 +4363,6 @@ export function BattleMapPanel({
                           type="button"
                           disabled={isPending}
                           onClick={() => {
-                            setPotionDropupOpen(false);
                             setWeaponDropupOpen((v) => !v);
                           }}
                           title="Pilih senjata aktif untuk 1-Tap Serang musuh hijau"
@@ -4555,70 +4455,6 @@ export function BattleMapPanel({
                           </div>
                         )}
                       </div>
-
-                      {/* Quick Consumable (Potion) Drop-Up Trigger with 🟠 Bonus dot */}
-                      {onUseConsumable &&
-                        myActiveTurnCombatant &&
-                        (controlledPc?.consumables.length ?? 0) > 0 && (
-                          <div className="relative">
-                            <button
-                              type="button"
-                              disabled={
-                                isPending ||
-                                myActiveTurnCombatant.bonus_action_used
-                              }
-                              onClick={() => {
-                                setWeaponDropupOpen(false);
-                                setPotionDropupOpen((v) => !v);
-                              }}
-                              title="Minum Potion / Consumable (🟠 Bonus Action)"
-                              aria-label="Buka Potion"
-                              className={cn(
-                                "relative flex h-6 items-center gap-0.5 rounded-full border px-1.5 text-[10px] font-bold backdrop-blur-md shadow-lg transition-colors disabled:opacity-45",
-                                potionDropupOpen
-                                  ? "border-orange-300 bg-orange-500 text-abyss"
-                                  : "border-orange-400/65 bg-obsidian/88 text-orange-200 hover:border-orange-300",
-                              )}
-                            >
-                              <span>🧪</span>
-                              <span
-                                aria-hidden="true"
-                                className="absolute -top-0.5 -right-0.5 size-2 rounded-full border border-abyss bg-orange-400"
-                              />
-                            </button>
-                            {potionDropupOpen && controlledPc && (
-                              <div className="absolute bottom-full left-0 z-40 mb-1 w-[205px] max-w-[66vw] rounded-xl border border-orange-400/65 bg-obsidian/96 p-1 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-1 duration-150">
-                                <p className="px-1.5 pb-0.5 text-[8.5px] font-bold uppercase tracking-wider text-orange-200/85">
-                                  🟠 Bonus Action · Potion
-                                </p>
-                                <div className="max-h-[96px] space-y-0.5 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                                  {controlledPc.consumables.map((item) => (
-                                    <button
-                                      key={item.id}
-                                      type="button"
-                                      disabled={isPending}
-                                      onClick={() =>
-                                        handlePotionItemClick(
-                                          myActiveTurnCombatant,
-                                          item.id,
-                                          item.name,
-                                        )
-                                      }
-                                      className="flex h-[28px] w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left text-[10px] text-parchment hover:bg-orange-500/20"
-                                    >
-                                      <span className="min-w-0 truncate">
-                                        🧪 {item.name}
-                                      </span>
-                                      <span className="shrink-0 font-mono text-[9px] text-orange-200">
-                                        ×{item.quantity}
-                                      </span>
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        )}
                     </div>
                   )}
 
@@ -5135,13 +4971,21 @@ export function BattleMapPanel({
       {expanded && basicActionConfirm && (() => {
         const info = BASIC_ACTION_MINI_CONFIRM_COPY[basicActionConfirm.actionType];
         const isHelp = basicActionConfirm.actionType === "help";
-        const helpAllies = isHelp
+        const helpEval = isHelp
           ? getHelpEligibleAllies(
               basicActionConfirm.comb,
               encounter.combatants,
-              helpFreeMode || isDm,
-            ).allies
-          : [];
+              isDm,
+            )
+          : { allies: [], hasAdjacentEnemy: false };
+        const helpAllies = helpEval.allies;
+        const helpBlockedByRange =
+          isHelp && !isDm && helpAllies.length === 0;
+        const effectiveHelpTargetId = isHelp
+          ? (helpAllies.some((a) => a.id === basicActionConfirm.selectedHelpAllyId)
+              ? basicActionConfirm.selectedHelpAllyId
+              : (helpAllies[0]?.id ?? null))
+          : null;
         return (
           <div
             onClick={() => setBasicActionConfirm(null)}
@@ -5157,7 +5001,7 @@ export function BattleMapPanel({
                   {info.label}
                 </p>
                 <span className="rounded bg-abyss px-1.5 py-0.5 text-[9px] font-semibold text-ink-muted">
-                  1 Action
+                  🟢 1 Aksi
                 </span>
               </div>
 
@@ -5168,24 +5012,17 @@ export function BattleMapPanel({
               {isHelp && (
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[10px]">
-                    <span className="text-ink-muted">Target Sekutu:</span>
-                    <button
-                      type="button"
-                      onClick={() => setHelpFreeMode((v) => !v)}
-                      className="text-sky-300 hover:underline"
-                    >
-                      {helpFreeMode ? "Mode 1 sq" : "Semua Rekan"}
-                    </button>
+                    <span className="text-ink-muted">Target Sekutu (Jarak 1 sq):</span>
+                    <span className="font-mono text-[9.5px] text-sky-300">≤ 1 sq</span>
                   </div>
                   {helpAllies.length === 0 ? (
-                    <p className="text-[10px] text-amber-200/90">
-                      Tidak ada sekutu dalam 1 sq — ketuk &ldquo;Semua Rekan&rdquo; atau langsung Pakai.
+                    <p className="rounded border border-crimson-soft/50 bg-crimson-rpg/15 px-2 py-1 text-[10px] text-amber-200">
+                      Tidak ada sekutu dalam jarak 1 sq — dekati rekanmu dulu (≤ 1 sq).
                     </p>
                   ) : (
                     <div className="flex flex-wrap gap-1">
                       {helpAllies.slice(0, 4).map((ally) => {
-                        const selected =
-                          basicActionConfirm.selectedHelpAllyId === ally.id;
+                        const selected = effectiveHelpTargetId === ally.id;
                         return (
                           <button
                             key={ally.id}
@@ -5198,13 +5035,13 @@ export function BattleMapPanel({
                               )
                             }
                             className={cn(
-                              "rounded border px-1.5 py-0.5 text-[10px] font-medium truncate max-w-[115px]",
+                              "rounded border px-1.5 py-0.5 text-[10px] font-medium truncate max-w-[120px]",
                               selected
                                 ? "border-gold bg-gold text-abyss font-bold"
                                 : "border-border bg-abyss text-parchment hover:border-gold/50",
                             )}
                           >
-                            {ally.name}
+                            {ally.name} ({ally.distanceSq} sq)
                           </button>
                         );
                       })}
@@ -5226,25 +5063,29 @@ export function BattleMapPanel({
                 <Button
                   type="button"
                   size="xs"
-                  disabled={isPending || isPlayerReadOnly}
+                  disabled={isPending || isPlayerReadOnly || helpBlockedByRange}
                   onClick={() => {
-                    if (isPlayerReadOnly) return;
+                    if (isPlayerReadOnly || helpBlockedByRange) return;
                     const pending = basicActionConfirm;
                     setBasicActionConfirm(null);
                     handleBasicActionTap(
                       pending.comb,
                       pending.actionType,
-                      pending.selectedHelpAllyId,
+                      effectiveHelpTargetId,
                     );
                   }}
                   className={cn(
                     "h-7 px-3 text-[11px] font-bold",
-                    isPlayerReadOnly
+                    isPlayerReadOnly || helpBlockedByRange
                       ? "bg-abyss border border-border text-amber-200/85 opacity-75 cursor-not-allowed"
                       : "bg-gold text-abyss hover:bg-gold-bright",
                   )}
                 >
-                  {isPlayerReadOnly ? playerLockLabel : "Pakai"}
+                  {isPlayerReadOnly
+                    ? playerLockLabel
+                    : helpBlockedByRange
+                      ? "Butuh 1 sq"
+                      : "Pakai"}
                 </Button>
               </div>
             </div>
@@ -5353,98 +5194,6 @@ export function BattleMapPanel({
         </div>
       )}
 
-      {/* Centered ~260px Potion Target Chooser Pop-up ("Minum Sendiri" vs "Berikan ke Teman 1 sq" termasuk K.O.!) */}
-      {potionTargetConfirm && onUseConsumable && (
-        <div
-          onClick={() => setPotionTargetConfirm(null)}
-          className={cn(
-            "pointer-events-auto z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-[1px]",
-            expanded ? "absolute inset-0" : "fixed inset-0",
-          )}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className={cn(
-              "flex w-[264px] flex-col overflow-hidden rounded-xl border border-orange-400/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2 animate-in fade-in zoom-in-95 duration-150",
-              expanded ? "max-h-[86%] max-w-[88%]" : "max-h-[82dvh] max-w-[92vw]",
-            )}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-display text-xs font-bold text-orange-200 truncate">
-                🧪 {potionTargetConfirm.itemName}
-              </p>
-              <span className="rounded bg-orange-500/20 px-1.5 py-0.5 text-[9px] font-bold text-orange-200">
-                🟠 Bonus
-              </span>
-            </div>
-            <p className="text-[10.5px] text-ink-secondary leading-snug">
-              Pilih penerima ramuan (dirimu atau rekan dalam jarak 1 sq):
-            </p>
-            <div className="space-y-1 max-h-36 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <button
-                type="button"
-                disabled={isPending}
-                onClick={() => {
-                  const p = potionTargetConfirm;
-                  setPotionTargetConfirm(null);
-                  onUseConsumable(p.giver, p.itemId, p.giver.id);
-                }}
-                className="flex w-full items-center justify-between gap-2 rounded-lg border border-emerald-400/45 bg-abyss/90 px-2.5 py-1.5 text-left text-[11px] font-semibold text-parchment hover:border-gold hover:bg-gold/15"
-              >
-                <span className="truncate">🧪 Minum Sendiri ({potionTargetConfirm.giver.name})</span>
-                <span className="shrink-0 font-mono text-[9.5px] text-emerald-300">
-                  {potionTargetConfirm.giver.hp_current}/{potionTargetConfirm.giver.hp_max}
-                </span>
-              </button>
-              {potionTargetConfirm.adjacentAllies.map((ally) => {
-                const isKo = ally.hp_current <= 0;
-                return (
-                  <button
-                    key={ally.id}
-                    type="button"
-                    disabled={isPending}
-                    onClick={() => {
-                      const p = potionTargetConfirm;
-                      setPotionTargetConfirm(null);
-                      onUseConsumable(p.giver, p.itemId, ally.id);
-                    }}
-                    className={cn(
-                      "flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold transition-colors",
-                      isKo
-                        ? "border-crimson-soft/75 bg-crimson-rpg/25 text-parchment hover:bg-crimson-rpg/40"
-                        : "border-gold/40 bg-abyss/90 text-parchment hover:border-gold hover:bg-gold/15",
-                    )}
-                  >
-                    <span className="truncate">
-                      {isKo ? "💀 Bangunkan " : "🤝 Berikan ke "}
-                      {ally.name}
-                    </span>
-                    <span
-                      className={cn(
-                        "shrink-0 font-mono text-[9.5px]",
-                        isKo ? "text-crimson-soft font-bold" : "text-gold-bright",
-                      )}
-                    >
-                      {ally.hp_current}/{ally.hp_max}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="flex justify-end pt-0.5">
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => setPotionTargetConfirm(null)}
-                className="h-6 border-border bg-abyss px-2.5 text-[10.5px] text-ink-secondary"
-              >
-                Batal
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
       {/* Unified 2-Step Tap Target Modal (Enemy Weapons/Spells, Ally Heal/Potion, Self Class Features/Potion, DM Monster SRD Weapons) */}
       {unifiedPopup && (() => {
         const actor = visibleCombatants.find((c) => c.id === unifiedPopup.actorId);

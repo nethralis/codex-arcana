@@ -1,11 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Shield, Sparkles, Swords, X } from "lucide-react";
 import type { EncounterCombatantRow } from "@/types/database";
 import type { PartyCombatCharacter } from "@/lib/data/combat-data";
 import type { CombatConditionOrigin } from "@/game/combat/condition-meta";
 import type { ClassCombatFeatureId } from "@/game/character/class-profiles";
+import {
+  evaluateCombatAttackEffects,
+  type AttackEffectHintTone,
+} from "@/game/combat/attack-effect-hints";
 import {
   getActiveCombatClassFeatures,
   getDefaultWeaponProficienciesForClass,
@@ -66,6 +70,7 @@ interface BattleMapTargetPopupProps {
     attacker: EncounterCombatantRow;
     target: EncounterCombatantRow;
     weapon: MonsterCombatWeaponOption;
+    mode?: "normal" | "advantage" | "disadvantage";
   }) => void;
   onDmMonsterCastSpell?: (opts: {
     caster: EncounterCombatantRow;
@@ -105,6 +110,52 @@ const CLASS_FEATURE_GLOSSARY_KEY: Record<string, string> = {
   favored_enemy: "favored_enemy",
 };
 
+function renderActionEconomyBadge(
+  economy: "action" | "bonus_action" | "reaction" | "free" | "other",
+) {
+  if (economy === "bonus_action") {
+    return (
+      <span className="shrink-0 rounded border border-orange-400/50 bg-orange-500/15 px-1 py-0 text-[8.5px] font-bold text-orange-200">
+        🟠 Bonus
+      </span>
+    );
+  }
+  if (economy === "reaction") {
+    return (
+      <span className="shrink-0 rounded border border-purple-400/50 bg-purple-500/15 px-1 py-0 text-[8.5px] font-bold text-purple-200">
+        🟣 Reaction
+      </span>
+    );
+  }
+  if (economy === "free") {
+    return (
+      <span className="shrink-0 rounded border border-sky-400/50 bg-sky-500/15 px-1 py-0 text-[8.5px] font-bold text-sky-200">
+        ✨ Gratis
+      </span>
+    );
+  }
+  return (
+    <span className="shrink-0 rounded border border-emerald-400/50 bg-emerald-500/15 px-1 py-0 text-[8.5px] font-bold text-emerald-200">
+      🟢 1 Aksi
+    </span>
+  );
+}
+
+function getEffectHintPillClass(tone: AttackEffectHintTone): string {
+  switch (tone) {
+    case "advantage":
+      return "border-emerald-400/55 bg-emerald-500/15 text-emerald-200";
+    case "disadvantage":
+      return "border-amber-400/60 bg-amber-500/15 text-amber-200";
+    case "bonus":
+      return "border-sky-400/55 bg-sky-500/15 text-sky-200";
+    case "warning":
+      return "border-crimson-soft/60 bg-crimson-rpg/20 text-red-200";
+    default:
+      return "border-gold/45 bg-gold/10 text-gold-bright";
+  }
+}
+
 /**
  * Unified 2-Step Tap Target Pop-up for Battle Map.
  * - Enemy tap: Step 1 (info + ⚔️ Senjata | ✨ Spell) -> Step 2 scrollable list (in-range top, out-of-range dimmed below with exact sq info).
@@ -141,6 +192,28 @@ export function BattleMapTargetPopup({
   onActivateClassFeature,
 }: BattleMapTargetPopupProps) {
   const [step, setStep] = useState<"menu" | "weapons" | "spells">(initialStep);
+  const openedAtRef = useRef<number>(0);
+
+  // Guard ~180ms after opening so the tap-release click from a token NEVER closes the backdrop immediately!
+  useEffect(() => {
+    if (open) {
+      openedAtRef.current = Date.now();
+    }
+  }, [open, actor.id, target.id, role]);
+
+  const dmAttackEffects =
+    role === "dm_monster_vs_pc"
+      ? evaluateCombatAttackEffects({
+          attacker: actor,
+          target,
+          distanceSq,
+        })
+      : { hints: [], recommendedRollMode: "normal" as const };
+  const [dmRollModeOverride, setDmRollModeOverride] = useState<
+    "normal" | "advantage" | "disadvantage" | null
+  >(null);
+  const effectiveDmRollMode =
+    dmRollModeOverride ?? dmAttackEffects.recommendedRollMode;
 
   if (!open) return null;
 
@@ -287,12 +360,32 @@ export function BattleMapTargetPopup({
 
   const actionCtaLabel = !isDm && requireDmApproval ? "📨 Ajukan" : "🎲 Lempar";
 
+  // Build concise remaining Spell Slot entries for Self popup header (e.g. `Lv1 (2/2) · Lv2 (1/2)`)
+  const selfSpellSlotSummary =
+    role === "self" && actorPc
+      ? Object.entries(actorPc.spellSlots ?? {})
+          .map(([lvl, slot]) => {
+            const max = slot?.max ?? 0;
+            const used = slot?.used ?? 0;
+            return {
+              level: Number(lvl),
+              current: Math.max(0, max - used),
+              max,
+            };
+          })
+          .filter((s) => Number.isFinite(s.level) && s.level > 0 && s.max > 0)
+          .sort((a, b) => a.level - b.level)
+      : [];
+
   return (
     <div
-      onClick={onClose}
+      onClick={() => {
+        if (Date.now() - openedAtRef.current < 180) return;
+        onClose();
+      }}
       onPointerDown={(e) => e.stopPropagation()}
       className={cn(
-        "pointer-events-auto z-50 flex items-center justify-center bg-black/55 p-2.5 backdrop-blur-[1px]",
+        "battle-map-no-select select-none pointer-events-auto z-50 flex items-center justify-center bg-black/55 p-2.5 backdrop-blur-[1px]",
         expanded ? "absolute inset-0" : "fixed inset-0",
       )}
     >
@@ -387,6 +480,18 @@ export function BattleMapTargetPopup({
               style={{ width: `${targetHpPct}%` }}
             />
           </div>
+
+          {/* Remaining Spell Slot Badge in Self Pop-up Header */}
+          {role === "self" && selfSpellSlotSummary.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+              <span className="inline-flex flex-wrap items-center gap-1 rounded-full border border-sky-400/45 bg-sky-500/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-sky-200">
+                ✨ Slot:{" "}
+                {selfSpellSlotSummary
+                  .map((s) => `Lv${s.level} (${s.current}/${s.max})`)
+                  .join(" · ")}
+              </span>
+            </div>
+          )}
 
           {/* Clickable Status Conditions */}
           {(target.conditions ?? []).length > 0 && (
@@ -790,9 +895,10 @@ export function BattleMapTargetPopup({
                         )}
                       >
                         <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center gap-1 text-[11px] font-bold text-parchment">
+                          <div className="flex flex-wrap items-center gap-1 text-[11px] font-bold text-parchment">
                             <span>{feat.icon}</span>
                             <GlossaryTerm term={glossKey}>{feat.name}</GlossaryTerm>
+                            {renderActionEconomyBadge(feat.economy)}
                           </div>
                           <p className="text-[9.5px] text-ink-secondary leading-snug">
                             {feat.shortEffect}
@@ -833,14 +939,19 @@ export function BattleMapTargetPopup({
                         key={spell.spellId}
                         className="flex items-center justify-between gap-2 rounded-lg border border-sky-400/40 bg-abyss/90 px-2.5 py-1.5"
                       >
-                        <div className="min-w-0 flex-1">
-                          <SpellDetailTooltip
-                            spell={spell}
-                            className="text-[11px] font-bold text-parchment"
-                          >
-                            {elig.economy === "bonus_action" ? "🟠 " : "✨ "}
-                            {spell.name}
-                          </SpellDetailTooltip>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <SpellDetailTooltip
+                              spell={spell}
+                              className="text-[11px] font-bold text-parchment"
+                            >
+                              {spell.name}
+                            </SpellDetailTooltip>
+                            {renderActionEconomyBadge(elig.economy)}
+                            <span className="rounded bg-obsidian px-1 py-0 font-mono text-[8.5px] text-gold">
+                              {spell.level === 0 ? "Cantrip" : `Lv ${spell.level}`}
+                            </span>
+                          </div>
                           <p className="text-[9.5px] text-ink-secondary">
                             {summary.effectLabel}
                           </p>
@@ -885,9 +996,12 @@ export function BattleMapTargetPopup({
                         key={item.id}
                         className="flex items-center justify-between gap-2 rounded-lg border border-orange-400/45 bg-abyss/90 px-2.5 py-1.5"
                       >
-                        <p className="text-[11px] font-bold text-parchment truncate">
-                          🧪 {item.name} (×{item.quantity})
-                        </p>
+                        <div className="min-w-0 flex-1 flex flex-wrap items-center gap-1">
+                          <p className="text-[11px] font-bold text-parchment truncate">
+                            🧪 {item.name} (×{item.quantity})
+                          </p>
+                          {renderActionEconomyBadge("bonus_action")}
+                        </div>
                         <Button
                           type="button"
                           size="xs"
@@ -915,11 +1029,62 @@ export function BattleMapTargetPopup({
           {/* ═══ DM MONSTER TURN TAP ON PC / SELF: SRD Weapons + Free All-Level Monster Spells! ═══ */}
           {role === "dm_monster_vs_pc" && (
             <div className="space-y-2.5">
+              {/* Active Buff / Debuff Warning Badges for DM attacking PC */}
+              {dmAttackEffects.hints.length > 0 && (
+                <div className="rounded-lg border border-amber-400/45 bg-amber-500/10 p-2 space-y-1">
+                  <p className="text-[9.5px] font-bold uppercase tracking-wider text-amber-200">
+                    ⚠️ Efek Aktif Penyerang &amp; Target
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    {dmAttackEffects.hints.map((h) => (
+                      <span
+                        key={h.id}
+                        className={cn(
+                          "inline-flex items-center rounded-full border px-1.5 py-0.5 text-[9.5px] font-semibold leading-tight",
+                          getEffectHintPillClass(h.tone),
+                        )}
+                      >
+                        {h.label}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {target.kind === "pc" && (
                 <div className="space-y-1.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-crimson-soft">
-                    🐉 Senjata SRD {actor.name} (Jarak ke {target.name}: {distanceSq} sq)
-                  </p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-crimson-soft truncate">
+                      🐉 Senjata SRD {actor.name} ({distanceSq} sq)
+                    </p>
+                    <div className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-abyss p-0.5">
+                      {(
+                        [
+                          ["normal", "Norm"],
+                          ["advantage", "Adv"],
+                          ["disadvantage", "Dis"],
+                        ] as const
+                      ).map(([m, lbl]) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setDmRollModeOverride(m)}
+                          className={cn(
+                            "rounded px-1.5 py-0.5 text-[9px] font-bold transition-colors",
+                            effectiveDmRollMode === m
+                              ? m === "advantage"
+                                ? "bg-emerald-rpg text-parchment"
+                                : m === "disadvantage"
+                                  ? "bg-amber-600 text-parchment"
+                                  : "bg-gold text-abyss"
+                              : "text-ink-muted hover:text-parchment",
+                          )}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   {sortedMonsterWeapons.map((w) => {
                     const inRange = distanceSq <= w.rangeSq;
                     const hitSign = w.attackBonus >= 0 ? `+${w.attackBonus}` : `${w.attackBonus}`;
@@ -956,6 +1121,7 @@ export function BattleMapTargetPopup({
                               attacker: actor,
                               target,
                               weapon: w,
+                              mode: effectiveDmRollMode,
                             });
                           }}
                           className="h-7 shrink-0 bg-crimson-rpg px-2.5 text-[10.5px] font-bold text-parchment hover:bg-crimson-rpg/90"

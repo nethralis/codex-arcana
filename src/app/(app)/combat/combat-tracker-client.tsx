@@ -101,6 +101,7 @@ import {
 import { stripCombatantSystemNotes } from "@/game/combat/spell-duration";
 import type { MonsterCombatWeaponOption } from "@/game/items/srd-equipment-catalog";
 import type { MonsterSpellEntry } from "@/game/combat/monster-spells";
+import { evaluateCombatAttackEffects } from "@/game/combat/attack-effect-hints";
 import { applyHpDelta, DND_CONDITIONS } from "@/game/character/calculations";
 import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { sendCampaignClientBroadcast } from "@/lib/realtime/campaign-realtime-bus";
@@ -2439,6 +2440,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     attacker: EncounterCombatantRow;
     target: EncounterCombatantRow;
     weapon: MonsterCombatWeaponOption;
+    mode?: "normal" | "advantage" | "disadvantage";
   }) {
     if (!data.isDm || !activeEncounter) return;
     startTransition(async () => {
@@ -2449,7 +2451,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         attackBonus: opts.weapon.attackBonus,
         damageDice: opts.weapon.damageDice,
         weaponName: opts.weapon.name,
-        mode: "normal",
+        mode: opts.mode ?? "normal",
       });
       if (!res.ok || !res.data) {
         toast.error(res.error ?? "Gagal melancarkan serangan monster.");
@@ -2904,10 +2906,17 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
               useCombatAttackApprovalStore
                 .getState()
                 .addReadyDamageRoll(pendingDmg);
+            } else if (useLandscapePortalStore.getState().isFullscreen) {
+              useLandscapePortalStore
+                .getState()
+                .showInStageToast(
+                  `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
+                  "info",
+                );
             } else {
               toast.info(
                 `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
-                { id: `wait-dmg-${pendingDmg.pendingId}`, duration: 4500 },
+                { id: `wait-dmg-${pendingDmg.pendingId}`, duration: 2200 },
               );
             }
           },
@@ -2974,31 +2983,20 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         },
       });
 
-      if (res.data.resolution.outcome === "critical_hit") {
-        toast.success(
-          `CRITICAL HIT! ${res.data.targetName} menerima ${res.data.resolution.damageTotal} damage${res.data.appliedCondition ? ` + ${res.data.appliedCondition}` : ""}!`,
-          { id: "combat-attack-toast" },
-        );
-      } else if (res.data.resolution.outcome === "hit") {
-        toast.success(
-          `HIT! ${res.data.targetName} menerima ${res.data.resolution.damageTotal} damage${res.data.appliedCondition ? ` + ${res.data.appliedCondition}` : ""}.`,
-          { id: "combat-attack-toast" },
-        );
-      } else if (res.data.resolution.outcome === "critical_miss") {
-        toast.error(
-          `CRITICAL MISS! Serangan ${res.data.attackerName} meleset fatal (Nat 1).`,
-          { id: "combat-attack-toast" },
-        );
-      } else {
-        toast.info(
-          `MISS / DIHINDARI! (${res.data.resolution.attackTotal} vs AC ${res.data.resolution.targetAc})`,
-          { id: "combat-attack-toast" },
-        );
-      }
+      // Center-screen HASIL DADU pop-up already displays the hit/crit/miss result — NO duplicate Sonner toast!
       if (res.data.instantDeath) {
-        toast.error(
-          `MASSIVE DAMAGE! ${res.data.targetName} langsung gugur seketika (Instant Death)!`,
-        );
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore
+            .getState()
+            .showInStageToast(
+              `💀 MASSIVE DAMAGE! ${res.data.targetName} langsung gugur seketika!`,
+              "error",
+            );
+        } else {
+          toast.error(
+            `MASSIVE DAMAGE! ${res.data.targetName} langsung gugur seketika (Instant Death)!`,
+          );
+        }
       } else if (res.data.concentrationCheckDc) {
         const dcVal = res.data.concentrationCheckDc;
         setPendingConcentrationChecks((prev) => ({
@@ -3010,9 +3008,18 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             encounterId: opts.encounterId,
           },
         }));
-        toast.warning(
-          `${res.data.targetName} wajib melakukan Constitution Save DC ${dcVal} untuk Konsentrasi!`,
-        );
+        if (useLandscapePortalStore.getState().isFullscreen) {
+          useLandscapePortalStore
+            .getState()
+            .showInStageToast(
+              `🧠 ${res.data.targetName} wajib CON Save DC ${dcVal} (Konsentrasi)!`,
+              "info",
+            );
+        } else {
+          toast.warning(
+            `${res.data.targetName} wajib melakukan Constitution Save DC ${dcVal} untuk Konsentrasi!`,
+          );
+        }
       }
     });
   }
@@ -3317,7 +3324,6 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 ? "success"
                 : "fail",
       });
-      toast.info(d.summary, { id: "death-save-live", duration: 5000 });
     });
   }
 
@@ -3560,11 +3566,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           outcomeLabel: `PULIH +${d.healedAmount} HP!`,
           outcomeTone: "success",
         });
-      }
-      if (useLandscapePortalStore.getState().isFullscreen) {
+      } else if (useLandscapePortalStore.getState().isFullscreen) {
         useLandscapePortalStore.getState().showInStageToast(d.summary, "success");
       } else {
-        toast.success(d.summary, { id: "consumable-used-ok" });
+        toast.success(d.summary, { id: "consumable-used-ok", duration: 2200 });
       }
       scheduleGlobalRouterRefresh(() => router.refresh(), 900);
     });
@@ -3882,10 +3887,17 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 useCombatAttackApprovalStore
                   .getState()
                   .addReadyDamageRoll(pendingDmg);
+              } else if (useLandscapePortalStore.getState().isFullscreen) {
+                useLandscapePortalStore
+                  .getState()
+                  .showInStageToast(
+                    `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
+                    "info",
+                  );
               } else {
                 toast.info(
                   `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
-                  { id: `wait-dmg-${pendingDmg.pendingId}`, duration: 4500 },
+                  { id: `wait-dmg-${pendingDmg.pendingId}`, duration: 2200 },
                 );
               }
             },
@@ -6580,6 +6592,47 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                     );
                   })()}
                 </div>
+
+                {data.isDm &&
+                  (() => {
+                    const selectedTargetComb =
+                      activeEncounter.combatants.find((c) => c.id === attackTargetId) ??
+                      null;
+                    if (!selectedTargetComb) return null;
+                    const dmEffects = evaluateCombatAttackEffects({
+                      attacker: attackAttacker,
+                      target: selectedTargetComb,
+                    });
+                    if (dmEffects.hints.length === 0) return null;
+                    return (
+                      <div className="rounded-lg border border-amber-400/45 bg-amber-500/10 p-2 space-y-1">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                          ⚠️ Buff / Kondisi Aktif Penyerang &amp; Target
+                        </p>
+                        <div className="flex flex-wrap gap-1">
+                          {dmEffects.hints.map((h) => (
+                            <span
+                              key={h.id}
+                              className={cn(
+                                "inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold leading-tight",
+                                h.tone === "advantage"
+                                  ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-200"
+                                  : h.tone === "disadvantage"
+                                    ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                                    : h.tone === "bonus"
+                                      ? "border-sky-400/55 bg-sky-500/15 text-sky-200"
+                                      : h.tone === "warning"
+                                        ? "border-crimson-soft/60 bg-crimson-rpg/20 text-red-200"
+                                        : "border-gold/45 bg-gold/10 text-gold-bright",
+                              )}
+                            >
+                              {h.label}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">

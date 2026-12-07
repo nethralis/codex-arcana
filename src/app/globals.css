@@ -159,6 +159,15 @@
     -webkit-touch-callout: default;
   }
 
+  /* Strict anti-selection / anti-Google "Tap to see search results" for Battle Map Fullscreen HUD & overlays */
+  .battle-map-no-select,
+  .battle-map-no-select *:not(input):not(textarea):not([contenteditable="true"]) {
+    user-select: none !important;
+    -webkit-user-select: none !important;
+    -webkit-touch-callout: none !important;
+    -webkit-tap-highlight-color: transparent;
+  }
+
   h1,
   h2,
   h3,

@@ -46,7 +46,7 @@ describe("v1.9.0 — Official D&D 5e Help Action & Global Landscape Compact Rule
     expect(res.allies[0]?.isAdjacentToHelper).toBe(true);
   });
 
-  it("getHelpEligibleAllies: allows ALL alive allies when an enemy is within 1 sq of helper", () => {
+  it("getHelpEligibleAllies: enforces strict 1 sq ally range even when an enemy is adjacent", () => {
     const helper = makeCombatant("h1", "Qeifry", "pc", 4, 4);
     const farAlly = makeCombatant("a2", "Liora", "pc", 11, 4);
     const deadAlly = makeCombatant("a3", "Downed", "pc", 5, 4, 0);
@@ -54,7 +54,7 @@ describe("v1.9.0 — Official D&D 5e Help Action & Global Landscape Compact Rule
 
     const res = getHelpEligibleAllies(helper, [helper, farAlly, deadAlly, adjEnemy], false);
     expect(res.hasAdjacentEnemy).toBe(true);
-    expect(res.allies.map((a) => a.id)).toEqual(["a2"]);
+    expect(res.allies).toEqual([]);
   });
 
   it("getHelpEligibleAllies: returns empty in strict mode when nobody is within 1 sq, and all alive allies in free mode", () => {
@@ -103,6 +103,7 @@ describe("v1.9.0 — Official D&D 5e Help Action & Global Landscape Compact Rule
     expect(LANDSCAPE_COMPACT_POPOVER_CLASSES).toContain("overflow-y-auto");
     expect(LANDSCAPE_COMPACT_POPOVER_CLASSES).toContain("text-xs");
     expect(LANDSCAPE_COMPACT_MENU_CLASSES).toContain("overflow-y-auto");
-    expect(LANDSCAPE_COMPACT_TOAST_CLASSES).toContain("!text-xs");
+    expect(LANDSCAPE_COMPACT_TOAST_CLASSES).toContain("!rounded-full");
+    expect(LANDSCAPE_COMPACT_TOAST_CLASSES).toContain("pointer-events-none");
   });
 });

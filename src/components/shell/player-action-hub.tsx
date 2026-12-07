@@ -246,7 +246,7 @@ export function PlayerActionHub({
     dmQuickPillTimerRef.current = setTimeout(() => {
       setDmQuickPill(null);
       dmQuickPillTimerRef.current = null;
-    }, 3400);
+    }, 2200);
   }, []);
 
   const showCenterBanner = useCallback(
@@ -552,11 +552,8 @@ export function PlayerActionHub({
           targetUid === currentUserId ||
           pd.requesterUserId === currentUserId
         ) {
+          // Modal "Tahap 2: Lempar Damage" opens immediately — NO duplicate Sonner toast!
           addReadyDamageRoll(pd);
-          toast.success(
-            `🎲 Roll Damage (${pd.approvedDamageDice}) siap dilempar untuk ${pd.targetName}!`,
-            { id: `dmg-ok-${pd.pendingId}`, duration: 4000 },
-          );
         }
         return;
       }
@@ -746,7 +743,11 @@ export function PlayerActionHub({
       // Live party spell cast notice ("Ash menggunakan Fire Bolt!")
       if (eventType === "combat" && source === "spell_cast" && meta) {
         if (typeof meta.summary === "string") {
-          toast.info(meta.summary, { id: "combat-spell-live", duration: 4500 });
+          if (useLandscapePortalStore.getState().isFullscreen) {
+            useLandscapePortalStore.getState().showInStageToast(meta.summary, "info");
+          } else {
+            showDmQuickPill(meta.summary);
+          }
         }
         void fetchLive({ force: false });
         return;
@@ -1040,10 +1041,16 @@ export function PlayerActionHub({
             onDismiss: () => {
               if (pd.approved) {
                 addReadyDamageRoll(pd);
+              } else if (useLandscapePortalStore.getState().isFullscreen) {
+                useLandscapePortalStore
+                  .getState()
+                  .showInStageToast(
+                    `✅ KENA! Menunggu DM izinkan Roll Damage (${pd.recommendedDamageDice})…`,
+                    "info",
+                  );
               } else {
-                toast.info(
-                  `✅ KENA! Menunggu DM mengizinkan Roll Damage (${pd.recommendedDamageDice})…`,
-                  { id: `wait-dmg-${pd.pendingId}`, duration: 4500 },
+                showDmQuickPill(
+                  `✅ KENA! Menunggu DM izinkan Roll Damage (${pd.recommendedDamageDice})…`,
                 );
               }
             },
@@ -1164,10 +1171,16 @@ export function PlayerActionHub({
               onDismiss: () => {
                 if (pd.approved) {
                   addReadyDamageRoll(pd);
+                } else if (useLandscapePortalStore.getState().isFullscreen) {
+                  useLandscapePortalStore
+                    .getState()
+                    .showInStageToast(
+                      `✅ KENA! Menunggu DM izinkan Roll Damage (${pd.recommendedDamageDice})…`,
+                      "info",
+                    );
                 } else {
-                  toast.info(
-                    `✅ KENA! Menunggu DM mengizinkan Roll Damage (${pd.recommendedDamageDice})…`,
-                    { id: `wait-dmg-${pd.pendingId}`, duration: 4500 },
+                  showDmQuickPill(
+                    `✅ KENA! Menunggu DM izinkan Roll Damage (${pd.recommendedDamageDice})…`,
                   );
                 }
               },
@@ -1224,7 +1237,6 @@ export function PlayerActionHub({
           outcomeLabel: picked === 20 ? "NAT 20!" : picked === 1 ? "NAT 1!" : "SPELL DIRAPAL!",
           outcomeTone: picked === 20 ? "crit" : picked === 1 ? "fumble" : "success",
         });
-        toast.success(`✨ ${prompt.actionLabel} berhasil dilempar (${picked})!`);
         await fetchLive({ force: true });
       }
     } finally {

@@ -63,6 +63,7 @@ function DialogContent({
   draggable?: boolean
 }) {
   const landscapeContainer = useLandscapePortalStore((s) => s.container)
+  const isFullscreenMap = useLandscapePortalStore((s) => s.isFullscreen)
   const contentRef = React.useRef<HTMLDivElement | null>(null)
   const [dragOffset, setDragOffset] = React.useState<{ x: number; y: number }>({
     x: 0,
@@ -172,6 +173,7 @@ function DialogContent({
           landscapeContainer ? "absolute" : "fixed",
           "top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] max-h-[92%] overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
           isDragging && "transition-none duration-0 select-none",
+          isFullscreenMap && "battle-map-no-select select-none",
           landscapeContainer && LANDSCAPE_COMPACT_DIALOG_CLASSES,
           className
         )}

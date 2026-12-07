@@ -21,6 +21,9 @@ const LandscapePopoverContext =
     setOpen: () => undefined,
   })
 
+/** Tracks nesting depth so child popovers (e.g. GlossaryTerm inside SpellDetailTooltip) ALWAYS stack above their parent! */
+const PopoverDepthContext = React.createContext<number>(0)
+
 function Popover({
   open: controlledOpen,
   defaultOpen = false,
@@ -135,11 +138,17 @@ function PopoverContent({
   align = "center",
   sideOffset = 4,
   collisionPadding = 16,
+  style,
   children,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
   const ctx = React.useContext(LandscapePopoverContext)
+  const depth = React.useContext(PopoverDepthContext)
   const isFullscreen = useLandscapePortalStore((s) => s.isFullscreen)
+
+  // Every nested popover increments z-index (+12 per depth) so child GlossaryTerms
+  // (e.g. "Abjuration" inside "Shield") ALWAYS render cleanly in front of parent popovers.
+  const nestedZIndex = (ctx.active ? 85 : 65) + depth * 12
 
   React.useEffect(() => {
     if (!ctx.active || !ctx.open) return
@@ -157,23 +166,27 @@ function PopoverContent({
     return createPortal(
       <div
         role="presentation"
+        style={{ zIndex: nestedZIndex }}
         onClick={(e) => {
           e.stopPropagation()
           ctx.setOpen(false)
         }}
-        className="absolute inset-0 z-[85] flex items-center justify-center bg-black/45 p-3"
+        className="battle-map-no-select select-none absolute inset-0 flex items-center justify-center bg-black/45 p-3"
       >
         <div
           role="dialog"
           data-slot="popover-content"
           onClick={(e) => e.stopPropagation()}
+          style={style}
           className={cn(
             "relative z-10 rounded-lg border border-gold/45 bg-popover !p-2 text-[11px] text-popover-foreground shadow-2xl outline-hidden overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
             className,
             "!w-[min(19rem,74%)] !max-w-[78%] !max-h-[82%]",
           )}
         >
-          {children}
+          <PopoverDepthContext.Provider value={depth + 1}>
+            {children}
+          </PopoverDepthContext.Provider>
         </div>
       </div>,
       ctx.container,
@@ -187,14 +200,17 @@ function PopoverContent({
         align={align}
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
+        style={{ ...style, zIndex: nestedZIndex }}
         className={cn(
-          "z-50 w-72 max-h-[65dvh] overflow-y-auto origin-(--radix-popover-content-transform-origin) overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
-          isFullscreen && "!p-2.5 text-[11px] !max-w-[min(19rem,84vw)] !max-h-[65dvh]",
+          "w-72 max-h-[65dvh] overflow-y-auto origin-(--radix-popover-content-transform-origin) overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
+          isFullscreen && "battle-map-no-select select-none !p-2.5 text-[11px] !max-w-[min(19rem,84vw)] !max-h-[65dvh]",
           className,
         )}
         {...props}
       >
-        {children}
+        <PopoverDepthContext.Provider value={depth + 1}>
+          {children}
+        </PopoverDepthContext.Provider>
       </PopoverPrimitive.Content>
     </PopoverPrimitive.Portal>
   )

@@ -49,6 +49,7 @@ import {
   respondPlayerAttackApprovalAction,
 } from "@/app/(app)/combat/actions";
 import type { PendingDamageRoll } from "@/game/combat/duel-rules";
+import type { AttackEffectHint } from "@/game/combat/attack-effect-hints";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
 import {
@@ -588,6 +589,14 @@ export function DmActionHub({
                 : "unknown",
             rangeBadgeLabel:
               typeof meta.rangeBadgeLabel === "string" ? meta.rangeBadgeLabel : null,
+            combatEffects: Array.isArray(meta.combatEffects)
+              ? (meta.combatEffects as AttackEffectHint[])
+              : [],
+            recommendedRollMode:
+              meta.recommendedRollMode === "advantage" ||
+              meta.recommendedRollMode === "disadvantage"
+                ? meta.recommendedRollMode
+                : "normal",
             createdAt:
               typeof meta.createdAt === "string"
                 ? meta.createdAt
@@ -1590,6 +1599,29 @@ export function DmActionHub({
                                 </span>
                               </div>
                             )}
+                            {req.combatEffects && req.combatEffects.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                {req.combatEffects.map((eff) => (
+                                  <span
+                                    key={eff.id}
+                                    className={cn(
+                                      "inline-flex items-center rounded-full border px-1.5 py-0.5 text-[9.5px] font-semibold leading-tight",
+                                      eff.tone === "advantage"
+                                        ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-200"
+                                        : eff.tone === "disadvantage"
+                                          ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
+                                          : eff.tone === "bonus"
+                                            ? "border-sky-400/55 bg-sky-500/15 text-sky-200"
+                                            : eff.tone === "warning"
+                                              ? "border-crimson-soft/60 bg-crimson-rpg/20 text-red-200"
+                                              : "border-gold/45 bg-gold/10 text-gold-bright",
+                                    )}
+                                  >
+                                    {eff.label}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                             <div className="flex flex-wrap items-center gap-1">
                               <Button
                                 type="button"
@@ -1598,7 +1630,12 @@ export function DmActionHub({
                                 onClick={() =>
                                   void handleAttackDecision(req, "approve", "normal")
                                 }
-                                className="flex-1 bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90 text-[10px]"
+                                className={cn(
+                                  "flex-1 bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90 text-[10px]",
+                                  req.recommendedRollMode === "normal" &&
+                                    (req.combatEffects?.length ?? 0) > 0 &&
+                                    "ring-1 ring-emerald-300",
+                                )}
                               >
                                 ✅ Normal
                               </Button>
@@ -1609,9 +1646,13 @@ export function DmActionHub({
                                 onClick={() =>
                                   void handleAttackDecision(req, "approve", "advantage")
                                 }
-                                className="bg-gold text-abyss font-semibold hover:bg-gold-bright text-[10px]"
+                                className={cn(
+                                  "bg-gold text-abyss font-semibold hover:bg-gold-bright text-[10px]",
+                                  req.recommendedRollMode === "advantage" &&
+                                    "ring-2 ring-emerald-300",
+                                )}
                               >
-                                Adv
+                                Adv{req.recommendedRollMode === "advantage" ? " ★" : ""}
                               </Button>
                               <Button
                                 type="button"
@@ -1620,9 +1661,13 @@ export function DmActionHub({
                                 onClick={() =>
                                   void handleAttackDecision(req, "approve", "disadvantage")
                                 }
-                                className="bg-amber-600 text-parchment font-semibold hover:bg-amber-500 text-[10px]"
+                                className={cn(
+                                  "bg-amber-600 text-parchment font-semibold hover:bg-amber-500 text-[10px]",
+                                  req.recommendedRollMode === "disadvantage" &&
+                                    "ring-2 ring-amber-200",
+                                )}
                               >
-                                Dis
+                                Dis{req.recommendedRollMode === "disadvantage" ? " ★" : ""}
                               </Button>
                               <Button
                                 type="button"

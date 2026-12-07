@@ -236,10 +236,9 @@ export interface HelpEligibleAlly {
 /**
  * Official D&D 5e Help Action eligibility helper:
  * - Finds all alive allied PCs/NPCs (`hp_current > 0`, `id !== helper.id`).
- * - In strict mode (`freeMode === false`): eligible if either an alive enemy is within 1 sq
- *   of the helper (distracting the enemy for an ally's attack) OR the ally is within 1 sq of
- *   the helper (aiding an ability check).
- * - In free mode (`freeMode === true`): all alive allies are selectable regardless of distance.
+ * - In strict mode (`freeMode === false`): ONLY allies within 1 sq (`<= 1 sq`)
+ *   of the helper are selectable.
+ * - In free mode (`freeMode === true`, DM only): all alive allies are selectable regardless of distance.
  */
 export function getHelpEligibleAllies(
   helper: HelpCandidateCombatant,
@@ -280,7 +279,7 @@ export function getHelpEligibleAllies(
             helperCell,
             percentToGridCell(Number(ally.token_x), Number(ally.token_y)),
           )
-        : 1;
+        : 99;
     return {
       id: ally.id,
       name: ally.name,
@@ -290,7 +289,7 @@ export function getHelpEligibleAllies(
     };
   });
 
-  if (freeMode || hasAdjacentEnemy) {
+  if (freeMode) {
     return { allies: mapped, hasAdjacentEnemy };
   }
 

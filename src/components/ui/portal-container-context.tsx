@@ -18,7 +18,7 @@ export const LANDSCAPE_COMPACT_MENU_CLASSES =
   "text-xs !max-h-[68%] overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [scrollbar-gutter:stable]";
 
 export const LANDSCAPE_COMPACT_TOAST_CLASSES =
-  "!w-full !max-w-[275px] !h-auto !min-h-0 !py-2 !pl-3 !pr-11 !text-xs !leading-snug !overflow-hidden pointer-events-auto";
+  "!w-auto !max-w-[min(275px,76%)] !h-auto !min-h-0 !rounded-full !py-1 !px-3 !text-[10.5px] !leading-tight !overflow-hidden pointer-events-none";
 
 interface LandscapePortalState {
   /**
@@ -51,7 +51,7 @@ export const useLandscapePortalStore = create<LandscapePortalState>((set) => ({
     set({ inStageToast: { id, message, tone } });
     toastTimer = setTimeout(() => {
       set((s) => (s.inStageToast?.id === id ? { inStageToast: null } : s));
-    }, 2200);
+    }, 2000);
   },
   clearInStageToast: () => set({ inStageToast: null }),
 }));

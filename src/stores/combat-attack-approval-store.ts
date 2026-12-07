@@ -4,6 +4,7 @@ import { create } from "zustand";
 import type { RollMode } from "@/game/dice";
 import type { DmRequestRangeStatus } from "@/game/rules/grid-units";
 import type { PendingDamageRoll } from "@/game/combat/duel-rules";
+import type { AttackEffectHint } from "@/game/combat/attack-effect-hints";
 
 export interface PendingAttackApproval {
   requestId: string;
@@ -25,6 +26,8 @@ export interface PendingAttackApproval {
   distanceSq?: number | null;
   rangeStatus?: DmRequestRangeStatus;
   rangeBadgeLabel?: string | null;
+  combatEffects?: AttackEffectHint[];
+  recommendedRollMode?: RollMode;
   createdAt: string;
 }
 

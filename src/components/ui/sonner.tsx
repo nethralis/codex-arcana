@@ -29,12 +29,13 @@ const Toaster = ({
     return createPortal(
       <div
         data-landscape-toaster-wrapper="true"
-        className="pointer-events-none absolute top-11 left-1/2 -translate-x-1/2 z-[75] h-auto w-[min(275px,52%)] max-w-[275px] bg-transparent"
+        className="pointer-events-none absolute top-11 left-1/2 -translate-x-1/2 z-[75] h-auto w-[min(275px,62%)] max-w-[275px] bg-transparent"
       >
         <Sonner
           {...props}
+          closeButton={false}
           theme="dark"
-          duration={2400}
+          duration={2000}
           position="top-center"
           offset={0}
           mobileOffset={0}
@@ -55,7 +56,7 @@ const Toaster = ({
               "--normal-bg": "var(--popover)",
               "--normal-text": "var(--popover-foreground)",
               "--normal-border": "var(--border)",
-              "--border-radius": "var(--radius)",
+              "--border-radius": "9999px",
               "--width": "275px",
               position: "static",
               width: "100%",
@@ -77,12 +78,13 @@ const Toaster = ({
   return (
     <Sonner
       {...props}
+      closeButton={isFullscreenMap ? false : props.closeButton}
       theme="dark"
-      duration={isFullscreenMap ? 2400 : 4500}
+      duration={isFullscreenMap ? 2000 : 4000}
       position={isFullscreenMap ? "top-center" : (position ?? "top-right")}
-      offset={isFullscreenMap ? { top: 48 } : { top: 64, right: 16 }}
-      mobileOffset={isFullscreenMap ? { top: 44, left: 16, right: 16 } : { top: 56, right: 12, left: 12 }}
-      className={`toaster group ${className ?? ""}`}
+      offset={isFullscreenMap ? { top: 44 } : { top: 64, right: 16 }}
+      mobileOffset={isFullscreenMap ? { top: 40, left: 16, right: 16 } : { top: 56, right: 12, left: 12 }}
+      className={`toaster group ${isFullscreenMap ? "pointer-events-none" : ""} ${className ?? ""}`}
       icons={{
         success: <CircleCheckIcon className="size-4 text-emerald-soft" />,
         info: <InfoIcon className="size-4 text-gold" />,
@@ -90,13 +92,20 @@ const Toaster = ({
         error: <OctagonXIcon className="size-4 text-crimson-soft" />,
         loading: <Loader2Icon className="size-4 animate-spin text-gold" />,
       }}
-      toastOptions={toastOptions}
+      toastOptions={
+        isFullscreenMap
+          ? {
+              ...toastOptions,
+              className: `!w-auto !max-w-[min(300px,80vw)] !rounded-full !py-1 !px-3 !text-[11px] !leading-tight pointer-events-none shadow-lg ${toastOptions?.className ?? ""}`,
+            }
+          : toastOptions
+      }
       style={
         {
           "--normal-bg": "var(--popover)",
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",
-          "--border-radius": "var(--radius)",
+          "--border-radius": isFullscreenMap ? "9999px" : "var(--radius)",
           ...style,
         } as React.CSSProperties
       }

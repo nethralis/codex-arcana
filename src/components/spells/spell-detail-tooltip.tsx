@@ -117,7 +117,7 @@ export function SpellDetailTooltip({
         collisionPadding={16}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
-        className="w-64 sm:w-80 max-h-[65dvh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-gold/45 bg-obsidian p-2.5 sm:p-3.5 text-parchment shadow-2xl space-y-2 z-[60]"
+        className="w-64 sm:w-80 max-h-[65dvh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-gold/45 bg-obsidian p-2.5 sm:p-3.5 text-parchment shadow-2xl space-y-2"
       >
         <div className="space-y-1">
           <div className="flex items-start justify-between gap-2">

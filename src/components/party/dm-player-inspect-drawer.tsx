@@ -761,7 +761,7 @@ export function DmPlayerInspectDrawer({
                 <div className="space-y-2">
                   {detail.spells.length === 0 ? (
                     <p className="rounded border border-dashed border-border py-8 text-center text-ink-muted">
-                      Karakter ini belum mempelajari mantra.
+                      Karakter ini belum mempelajari spell.
                     </p>
                   ) : (
                     detail.spells.map((sp) => (

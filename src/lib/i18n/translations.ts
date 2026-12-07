@@ -1234,10 +1234,10 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
       resetPack: "Reset Paket",
       goldGp: "Emas (GP):",
       searchEquipment: "Cari senjata, zirah, perisai, tas, atau alat SRD…",
-      initialSpells: "Mantra Awal",
+      initialSpells: "Spell Awal",
       selectedCount: "dipilih",
       swapSpellsHint:
-        "Kamu bisa menambah atau mengganti mantra kapan saja di Lembar Karakter.",
+        "Kamu bisa menambah atau mengganti spell kapan saja di Lembar Karakter.",
       step8Title: "Tinjau & Simpan Karakter",
       step8Subtitle:
         "Periksa ringkasan lembar karakter kamu sebelum disimpan ke database.",
@@ -1355,7 +1355,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
       eyebrow: "Konten Buatan Sendiri · Sumber: HOMEBREW",
       title: "Bengkel Homebrew",
       subtitle:
-        "Ciptakan mantra, subkelas, ras, magic item, monster, dan aturan rumah sendiri — terpisah rapi dari kompendium resmi SRD 5.1 & 5.2.",
+        "Ciptakan spell, subkelas, ras, magic item, monster, dan aturan rumah sendiri — terpisah rapi dari kompendium resmi SRD 5.1 & 5.2.",
       forgeBtn: "Buat Homebrew",
       searchPlaceholder: "Cari homebrew berdasarkan nama, tag, atau aturan…",
       allCategories: "Semua Kategori",
@@ -1366,7 +1366,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
       sharedVis: "Publik",
       emptyTitle: "Paron Menunggu Karyamu",
       emptySubtitle:
-        "Belum ada konten homebrew yang sesuai filter. Buat mantra, senjata sihir, subkelas, monster, atau aturan khusus untuk campaign kamu.",
+        "Belum ada konten homebrew yang sesuai filter. Buat spell, senjata sihir, subkelas, monster, atau aturan khusus untuk campaign kamu.",
       createFirst: "Buat Homebrew Pertama",
     },
     campaigns: {
@@ -1469,9 +1469,9 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
       eyebrow: "Grimoire Sihir & Doa Suci",
       title: "Kitab Sihir",
       subtitle:
-        "Cari mantra SRD berdasarkan aliran, kelas, level, waktu cast, dan konsentrasi — tandai favorit atau tambahkan langsung ke karaktermu.",
+        "Cari spell SRD berdasarkan aliran, kelas, level, waktu cast, dan konsentrasi — tandai favorit atau tambahkan langsung ke karaktermu.",
       searchPlaceholder:
-        "Cari mantra berdasarkan nama atau efek (cth. Fireball, radiant, teleport)…",
+        "Cari spell berdasarkan nama atau efek (cth. Fireball, radiant, teleport)…",
       favoritesBtn: "Favorit",
       assignToLabel: "Tambahkan ke:",
       allClasses: "Semua Kelas",
@@ -1487,9 +1487,9 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
       concentrationYes: "Perlu Konsentrasi",
       concentrationNo: "Tanpa Konsentrasi",
       showingPrefix: "Menampilkan",
-      showingSuffix: "mantra SRD",
+      showingSuffix: "spell SRD",
       sourceLabel: "Sumber: SRD 5.2 (CC-BY-4.0)",
-      emptyState: "Tidak ada mantra yang cocok dengan filter aktif.",
+      emptyState: "Tidak ada spell yang cocok dengan filter aktif.",
       detailsBtn: "Detail",
       knownBtn: "Dikuasai",
       addBtn: "Tambah",
@@ -1513,9 +1513,9 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
         Transmutation: "Transmutasi",
       },
       toastFavFailed: "Gagal memperbarui favorit.",
-      toastNeedChar: "Buat karakter terlebih dahulu untuk menambah mantra.",
-      toastAddedPrefix: "Mantra ditambahkan ke buku sihir:",
-      toastAddFailed: "Gagal menambahkan mantra.",
+      toastNeedChar: "Buat karakter terlebih dahulu untuk menambah spell.",
+      toastAddedPrefix: "Spell ditambahkan ke buku sihir:",
+      toastAddFailed: "Gagal menambahkan spell.",
     },
     monsters: {
       eyebrow: "Bestiarium & Statblock",
@@ -1589,7 +1589,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDict> = {
       eyebrow: "Pahlawan Party",
       title: "Karakter",
       subtitle:
-        "Kelola lembar karakter RPG, potret pixel-art, HP, inventori, dan buku mantra kamu.",
+        "Kelola lembar karakter RPG, potret pixel-art, HP, inventori, dan buku spell kamu.",
       createBtn: "Buat Karakter",
       emptyTitle: "Daftar Karakter Masih Kosong",
       emptySubtitle:

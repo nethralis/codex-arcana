@@ -43,6 +43,7 @@ import {
   devDeleteRacePortraitAction,
   devSeedBuiltinAssetsAction,
   devSeedBuiltinPortraitsAction,
+  devSetUserDevRoleAction,
   devUpsertGlobalAssetAction,
   devUpsertGlobalItemAction,
   devUpsertGlobalMonsterAction,
@@ -76,7 +77,12 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
-type DevTab = "portraits" | "items" | "assets" | "monsters_spells";
+type DevTab =
+  | "portraits"
+  | "items"
+  | "assets"
+  | "monsters_spells"
+  | "dev_access";
 
 const ASSET_CATEGORIES: Array<{
   value: GlobalAssetRow["category"];
@@ -213,6 +219,61 @@ export function DevStudioClient({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [tab, setTab] = useState<DevTab>("portraits");
+  const [devUsers, setDevUsers] = useState(initialData.devUsers ?? []);
+  const [devUserSearch, setDevUserSearch] = useState("");
+  const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
+
+  const filteredDevUsers = useMemo(() => {
+    const q = devUserSearch.trim().toLowerCase();
+    if (!q) return devUsers;
+    return devUsers.filter(
+      (u) =>
+        u.displayName.toLowerCase().includes(q) ||
+        (u.email ?? "").toLowerCase().includes(q),
+    );
+  }, [devUsers, devUserSearch]);
+
+  async function handleToggleUserDevRole(user: (typeof devUsers)[number]) {
+    if (user.isMasterDev) {
+      toast.info("👑 Master Dev terkunci permanen dan tidak dapat dicabut aksesnya.");
+      return;
+    }
+    const nextIsDev = !user.isDev;
+    const confirmed = await codexConfirm({
+      title: nextIsDev
+        ? `Berikan Akses Dev ke ${user.displayName}?`
+        : `Cabut Akses Dev dari ${user.displayName}?`,
+      message: nextIsDev
+        ? `Akun ${user.email || user.displayName} akan mendapatkan akses penuh ke 🛠️ Dev Studio (/admin).`
+        : `Akun ${user.email || user.displayName} tidak lagi dapat membuka 🛠️ Dev Studio (/admin).`,
+      confirmLabel: nextIsDev ? "Berikan Akses Dev" : "Cabut Akses Dev",
+      variant: nextIsDev ? "default" : "danger",
+    });
+    if (!confirmed) return;
+
+    setTogglingUserId(user.id);
+    try {
+      const res = await devSetUserDevRoleAction({
+        targetUserId: user.id,
+        isDev: nextIsDev,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal memperbarui akses Dev.");
+        return;
+      }
+      setDevUsers((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, isDev: nextIsDev } : u)),
+      );
+      toast.success(
+        nextIsDev
+          ? `🛠️ ${user.displayName} sekarang memiliki akses Dev Studio!`
+          : `Akses Dev ${user.displayName} berhasil dicabut.`,
+      );
+      router.refresh();
+    } finally {
+      setTogglingUserId(null);
+    }
+  }
 
   // Global Update / Maintenance Broadcast modal state
   const [announceOpen, setAnnounceOpen] = useState(false);
@@ -959,7 +1020,7 @@ export function DevStudioClient({
         higherLevel: sHigher.trim() || null,
       });
       if (!res.ok || !res.data) {
-        toast.error(res.error ?? "Gagal menyimpan mantra.");
+        toast.error(res.error ?? "Gagal menyimpan spell.");
         return;
       }
       const saved = res.data;
@@ -969,27 +1030,27 @@ export function DevStudioClient({
           : [saved, ...prev],
       );
       setSpellModalOpen(false);
-      toast.success(`Mantra global "${saved.name}" tersimpan!`);
+      toast.success(`Spell global "${saved.name}" tersimpan!`);
       router.refresh();
     });
   }
 
   async function handleDeleteSpell(row: SpellRow) {
     const ok = await codexConfirm({
-      title: `Hapus Mantra "${row.name}"?`,
-      message: "Mantra ini akan dihapus dari SRD Spellbook global.",
-      confirmLabel: "Hapus Mantra",
+      title: `Hapus Spell "${row.name}"?`,
+      message: "Spell ini akan dihapus dari SRD Spellbook global.",
+      confirmLabel: "Hapus Spell",
       variant: "danger",
     });
     if (!ok) return;
     startTransition(async () => {
       const res = await devDeleteGlobalSpellAction(row.id);
       if (!res.ok) {
-        toast.error(res.error ?? "Gagal menghapus mantra.");
+        toast.error(res.error ?? "Gagal menghapus spell.");
         return;
       }
       setSpells((prev) => prev.filter((x) => x.id !== row.id));
-      toast.success(`Mantra "${row.name}" dihapus.`);
+      toast.success(`Spell "${row.name}" dihapus.`);
       router.refresh();
     });
   }
@@ -1048,20 +1109,21 @@ export function DevStudioClient({
               <p className="font-mono text-sm font-bold text-purple-300">
                 {monsters.length + spells.length}
               </p>
-              <p className="text-[10px] text-ink-muted">Monster+Mantra</p>
+              <p className="text-[10px] text-ink-muted">Monster+Spell</p>
             </div>
           </div>
         </div>
       </div>
 
-      {/* 4 Main Tabs */}
-      <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-gold/30 bg-obsidian p-1 sm:grid-cols-4">
+      {/* 5 Main Tabs */}
+      <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-gold/30 bg-obsidian p-1 sm:grid-cols-5">
         {(
           [
             { key: "portraits", label: "🎨 Portrait Ras", icon: Users },
             { key: "items", label: "🎒 Ikon & Item", icon: Package },
             { key: "assets", label: "🖼️ Galeri Aset", icon: ImageIcon },
-            { key: "monsters_spells", label: "🐉 Monster & Mantra", icon: Sparkles },
+            { key: "monsters_spells", label: "🐉 Monster & Spell", icon: Sparkles },
+            { key: "dev_access", label: "👥 Kelola Akses Dev", icon: ShieldCheck },
           ] as const
         ).map((t) => (
           <button
@@ -1454,7 +1516,7 @@ export function DevStudioClient({
       )}
 
       {/* ================================================================= */}
-      {/* TAB 4: MONSTER & MANTRA GLOBAL                                    */}
+      {/* TAB 4: MONSTER & SPELL GLOBAL                                    */}
       {/* ================================================================= */}
       {tab === "monsters_spells" && (
         <section className="space-y-4">
@@ -1483,14 +1545,14 @@ export function DevStudioClient({
                       : "text-ink-secondary hover:text-parchment",
                   )}
                 >
-                  <BookOpen className="size-3.5" /> Mantra ({spells.length})
+                  <BookOpen className="size-3.5" /> Spell ({spells.length})
                 </button>
               </div>
               <Input
                 value={catalogSearch}
                 onChange={(e) => setCatalogSearch(e.target.value)}
                 placeholder={
-                  subTab4 === "monsters" ? "Cari monster…" : "Cari mantra…"
+                  subTab4 === "monsters" ? "Cari monster…" : "Cari spell…"
                 }
                 className="w-48 bg-abyss border-border text-xs h-8"
               />
@@ -1512,7 +1574,7 @@ export function DevStudioClient({
                 onClick={openNewSpellModal}
                 className="bg-gold text-abyss font-bold hover:bg-gold-bright"
               >
-                <Plus className="size-3.5" /> Tambah Mantra Global
+                <Plus className="size-3.5" /> Tambah Spell Global
               </Button>
             )}
           </div>
@@ -1628,8 +1690,17 @@ export function DevStudioClient({
                           Ritual
                         </GlossaryTerm>
                       )}
-                      <span className="font-mono text-[10px] text-ink-muted">
-                        · {sp.range_text} · {sp.school}
+                      <span className="font-mono text-[10px] text-ink-muted flex flex-wrap items-center gap-1">
+                        <span>· {sp.range_text} ·</span>
+                        <GlossaryTerm term={sp.school.toLowerCase()}>
+                          {sp.school}
+                        </GlossaryTerm>
+                        {sp.components && (
+                          <>
+                            <span>·</span>
+                            <GlossaryTerm term="vsm">{sp.components}</GlossaryTerm>
+                          </>
+                        )}
                       </span>
                     </div>
                     <p className="text-[11px] text-ink-secondary line-clamp-2">
@@ -1660,6 +1731,118 @@ export function DevStudioClient({
               ))}
             </div>
           )}
+        </section>
+      )}
+
+      {/* ================================================================= */}
+      {/* TAB 5: KELOLA AKSES DEV (profiles.is_dev + Master Dev Protection) */}
+      {/* ================================================================= */}
+      {tab === "dev_access" && (
+        <section className="space-y-4">
+          <div className="rounded-lg border border-gold/35 bg-obsidian/90 p-4 space-y-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-0.5">
+                <h2 className="font-display text-base font-bold text-gold-bright flex items-center gap-2">
+                  <ShieldCheck className="size-4 text-gold" />
+                  Kelola Akses Dev Studio ({devUsers.filter((u) => u.isDev).length} Dev aktif / {devUsers.length} total akun)
+                </h2>
+                <p className="text-xs text-ink-secondary">
+                  Berikan atau cabut role <code className="text-gold-bright">is_dev</code> pada akun pengguna secara langsung. Akun yang terdaftar di <code className="text-gold-bright">DEV_ADMIN_EMAILS</code> terkunci permanen sebagai <strong className="text-gold-bright">👑 Master Dev</strong> dan tidak dapat dicabut oleh siapa pun.
+                </p>
+              </div>
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-ink-muted" />
+                <Input
+                  value={devUserSearch}
+                  onChange={(e) => setDevUserSearch(e.target.value)}
+                  placeholder="Cari nama atau email akun…"
+                  className="h-8 bg-abyss border-border pl-8 text-xs"
+                />
+              </div>
+            </div>
+
+            {filteredDevUsers.length === 0 ? (
+              <p className="rounded border border-dashed border-border py-8 text-center text-xs text-ink-muted">
+                Tidak ada akun yang cocok dengan pencarian.
+              </p>
+            ) : (
+              <div className="divide-y divide-border/70 rounded-md border border-border bg-abyss/75">
+                {filteredDevUsers.map((u) => {
+                  const busyRow = togglingUserId === u.id;
+                  return (
+                    <div
+                      key={u.id}
+                      className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-sm text-parchment truncate">
+                            {u.displayName}
+                          </span>
+                          {u.isMasterDev ? (
+                            <Badge className="border border-gold bg-gold/25 text-gold-bright text-[10px] font-bold">
+                              👑 Master Dev (Permanen)
+                            </Badge>
+                          ) : u.isDev ? (
+                            <Badge className="border border-emerald-400/55 bg-emerald-500/20 text-emerald-200 text-[10px] font-semibold">
+                              🛠️ Dev Aktif
+                            </Badge>
+                          ) : (
+                            <Badge
+                              variant="outline"
+                              className="border-border text-[10px] text-ink-muted"
+                            >
+                              User Biasa
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-[11px] font-mono text-ink-muted truncate">
+                          {u.email || u.id}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {u.isMasterDev ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled
+                            title="Master Dev terkunci permanen melalui DEV_ADMIN_EMAILS dan tidak dapat dicabut."
+                            className="border-gold/50 bg-gold/10 text-gold-bright opacity-85 cursor-not-allowed text-[11px]"
+                          >
+                            🔒 Terkunci Permanen
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant={u.isDev ? "outline" : "default"}
+                            disabled={busyRow || isPending}
+                            onClick={() => void handleToggleUserDevRole(u)}
+                            className={cn(
+                              "text-[11px] font-semibold",
+                              u.isDev
+                                ? "border-crimson-soft/60 bg-crimson-rpg/20 text-crimson-soft hover:bg-crimson-rpg hover:text-parchment"
+                                : "bg-gold text-abyss hover:bg-gold-bright",
+                            )}
+                          >
+                            {busyRow ? (
+                              <Loader2 className="size-3 animate-spin" />
+                            ) : u.isDev ? (
+                              "Cabut Akses Dev"
+                            ) : (
+                              "Jadikan Dev"
+                            )}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </section>
       )}
 
@@ -2217,12 +2400,12 @@ export function DevStudioClient({
         </DialogContent>
       </Dialog>
 
-      {/* ==================== MODAL 4B: MANTRA GLOBAL ==================== */}
+      {/* ==================== MODAL 4B: SPELL GLOBAL ==================== */}
       <Dialog open={spellModalOpen} onOpenChange={setSpellModalOpen}>
         <DialogContent className="max-h-[88dvh] overflow-y-auto border-gold/50 bg-obsidian text-parchment sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="font-display text-gold-bright">
-              {editingSpell ? `Edit Mantra: ${editingSpell.name}` : "Tambah Mantra Global"}
+              {editingSpell ? `Edit Spell: ${editingSpell.name}` : "Tambah Spell Global"}
             </DialogTitle>
             <DialogDescription className="text-xs text-ink-secondary">
               Perubahan langsung tersedia di Character Creator, Spellbook, dan Battle Map.
@@ -2231,7 +2414,7 @@ export function DevStudioClient({
           <form onSubmit={handleSaveSpell} className="space-y-3 text-xs">
             <div className="grid grid-cols-2 gap-2">
               <div className="col-span-2 space-y-1">
-                <label className="text-[11px] text-ink-muted">Nama Mantra</label>
+                <label className="text-[11px] text-ink-muted">Nama Spell</label>
                 <Input
                   required
                   value={sName}
@@ -2376,7 +2559,7 @@ export function DevStudioClient({
                 disabled={isPending}
                 className="bg-gold text-abyss font-bold"
               >
-                {isPending ? "Menyimpan…" : "Simpan Mantra"}
+                {isPending ? "Menyimpan…" : "Simpan Spell"}
               </Button>
             </DialogFooter>
           </form>

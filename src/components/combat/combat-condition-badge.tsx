@@ -6,6 +6,10 @@ import {
   type CombatConditionOrigin,
 } from "@/game/combat/condition-meta";
 import {
+  findActiveSpellEffectForCondition,
+  formatActiveSpellEffectDuration,
+} from "@/game/combat/spell-duration";
+import {
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -15,6 +19,7 @@ import { cn } from "@/lib/utils";
 interface CombatConditionBadgeProps {
   condition: string;
   origin?: CombatConditionOrigin | null;
+  combatantNotes?: string | null;
   compact?: boolean;
   className?: string;
 }
@@ -22,16 +27,38 @@ interface CombatConditionBadgeProps {
 /**
  * Compact combat status / buff / debuff badge.
  * Normal state stays sleek & minimal; clicking/tapping opens a compact popover
- * showing Effect, Origin ("Dari: ..."), and Remaining Duration.
+ * showing Effect, Origin ("Dari: ..."), and Remaining Duration (rounds / concentration).
  */
 export function CombatConditionBadge({
   condition,
   origin,
+  combatantNotes,
   compact = false,
   className,
 }: CombatConditionBadgeProps) {
   const [open, setOpen] = useState(false);
   const meta = resolveConditionMeta(condition);
+  const trackedEffect = findActiveSpellEffectForCondition(
+    combatantNotes,
+    condition,
+  );
+  const resolvedSource =
+    origin?.sourceName ||
+    (trackedEffect?.casterName
+      ? `${trackedEffect.casterName} (${trackedEffect.spellName})`
+      : null) ||
+    "Aksi Pertarungan";
+  const resolvedDuration =
+    (trackedEffect ? formatActiveSpellEffectDuration(trackedEffect) : null) ||
+    origin?.durationText ||
+    meta.defaultDurationId;
+  const roundsChip =
+    trackedEffect?.durationKind === "rounds" &&
+    trackedEffect.remainingRounds !== null
+      ? `${trackedEffect.remainingRounds}R`
+      : trackedEffect?.durationKind === "until_rest"
+        ? "Rest"
+        : null;
 
   const toneClasses =
     meta.tone === "buff"
@@ -61,13 +88,18 @@ export function CombatConditionBadge({
         >
           <span>{meta.emoji}</span>
           <span className="max-w-[110px] truncate">{meta.label}</span>
+          {roundsChip && (
+            <span className="rounded bg-black/35 px-1 font-mono text-[8.5px] text-gold-bright">
+              {roundsChip}
+            </span>
+          )}
         </button>
       </PopoverTrigger>
       <PopoverContent
         align="center"
         sideOffset={6}
         onClick={(e) => e.stopPropagation()}
-        className="z-[80] w-[240px] max-w-[84vw] border-gold/55 bg-obsidian/98 p-2.5 text-xs text-parchment shadow-2xl space-y-1.5"
+        className="z-[80] w-[250px] max-w-[84vw] border-gold/55 bg-obsidian/98 p-2.5 text-xs text-parchment shadow-2xl space-y-1.5"
       >
         <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-1">
           <p className="font-display text-xs font-bold text-gold-bright flex items-center gap-1.5 truncate">
@@ -100,13 +132,13 @@ export function CombatConditionBadge({
           <div className="flex items-center justify-between gap-2">
             <span className="text-ink-muted">Dari:</span>
             <span className="font-semibold text-parchment truncate">
-              {origin?.sourceName || "Aksi Pertarungan"}
+              {resolvedSource}
             </span>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-ink-muted">Durasi:</span>
+            <span className="text-ink-muted">Sisa Durasi:</span>
             <span className="font-medium text-gold-bright text-right">
-              {origin?.durationText || meta.defaultDurationId}
+              {resolvedDuration}
             </span>
           </div>
         </div>

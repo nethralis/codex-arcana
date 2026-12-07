@@ -313,28 +313,28 @@ export const MAIN_NAVIGATION: NavItem[] = [
     key: "spells",
     group: "tools",
     label: "Spells",
-    labelBi: { id: "Daftar Mantra (Spells)", en: "Spellbook" },
+    labelBi: { id: "Daftar Spell (Spells)", en: "Spellbook" },
     href: "/spells",
     icon: Sparkles,
-    summary: "Cari mantra berdasarkan level, sekolah sihir, dan class, lalu tambahkan ke karakter.",
+    summary: "Cari spell berdasarkan level, sekolah sihir, dan class, lalu tambahkan ke karakter.",
     help: {
       dm: {
         whatFor: {
-          id: "Katalog lengkap mantra D&D 5e (jarak, durasi, komponen, konsentrasi, dan efek damage).",
+          id: "Katalog lengkap spell D&D 5e (jarak, durasi, komponen, konsentrasi, dan efek damage).",
           en: "Searchable D&D 5e spell database (range, duration, components, concentration, & effects).",
         },
         whenToUse: {
-          id: "Saat pemain atau boss perapal mantra mengeluarkan sihir dan kamu ingin cek detail aturannya.",
+          id: "Saat pemain atau boss perapal spell mengeluarkan sihir dan kamu ingin cek detail aturannya.",
           en: "Whenever a player or enemy caster casts a spell and you need exact rules.",
         },
       },
       player: {
         whatFor: {
-          id: "Katalog mantra dengan filter class & level serta tombol tambah langsung ke buku mantra karakter.",
+          id: "Katalog spell dengan filter class & level serta tombol tambah langsung ke buku spell karakter.",
           en: "Filterable spell browser by class and level with 1-click add to your character's spellbook.",
         },
         whenToUse: {
-          id: "Saat memilih mantra baru ketika naik level atau membaca efek mantra sebelum giliramu.",
+          id: "Saat memilih spell baru ketika naik level atau membaca efek spell sebelum giliramu.",
           en: "When picking new spells on level-up or checking spell effects before your turn.",
         },
       },
@@ -409,11 +409,11 @@ export const MAIN_NAVIGATION: NavItem[] = [
     labelBi: { id: "Homebrew", en: "Homebrew" },
     href: "/homebrew",
     icon: Anvil,
-    summary: "Buat konten kustom sendiri: kelas, mantra, monster, item, dan aturan meja khusus.",
+    summary: "Buat konten kustom sendiri: kelas, spell, monster, item, dan aturan meja khusus.",
     help: {
       dm: {
         whatFor: {
-          id: "Bengkel kreasi untuk membuat monster, item magis, mantra, dan aturan rumah (house rules) kustom.",
+          id: "Bengkel kreasi untuk membuat monster, item magis, spell, dan aturan rumah (house rules) kustom.",
           en: "Workshop to craft custom monsters, magic items, spells, and house rules for your table.",
         },
         whenToUse: {
@@ -423,7 +423,7 @@ export const MAIN_NAVIGATION: NavItem[] = [
       },
       player: {
         whatFor: {
-          id: "Melihat atau merancang item, mantra, dan latar belakang kustom yang disetujui DM.",
+          id: "Melihat atau merancang item, spell, dan latar belakang kustom yang disetujui DM.",
           en: "Browse or draft DM-approved custom items, spells, and character options.",
         },
         whenToUse: {

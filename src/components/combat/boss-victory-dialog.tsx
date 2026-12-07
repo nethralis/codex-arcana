@@ -695,7 +695,7 @@ export function BossVictoryDialog({
                             {isExpanded && (
                               <div className="border-t border-border/70 bg-obsidian/80 px-2.5 py-2 space-y-1.5">
                                 <p className="text-[9.5px] font-semibold uppercase tracking-wider text-gold-bright">
-                                  Rincian Damage (Senjata &amp; Mantra)
+                                  Rincian Damage (Senjata &amp; Spell)
                                 </p>
                                 {breakdown.length > 0 ? (
                                   <div className="space-y-1">
@@ -732,7 +732,7 @@ export function BossVictoryDialog({
                                   <div className="flex items-center justify-between gap-2 rounded border border-border/60 bg-abyss/80 px-2 py-1 text-[10.5px]">
                                     <span className="inline-flex items-center gap-1.5 text-parchment">
                                       <Swords className="size-3 text-gold" />
-                                      Total Serangan &amp; Mantra
+                                      Total Serangan &amp; Spell
                                     </span>
                                     <span className="font-mono text-[10px] text-ink-secondary">
                                       <strong className="text-crimson-soft">

@@ -48,7 +48,7 @@ describe("v1.19.0 D&D 5e Bonus Action Spell Economy & Quick Summary", () => {
     expect(healingWord.economy).toBe("bonus_action");
   });
 
-  it("disables Mantra button when Action is spent and character has no Bonus Action spells", () => {
+  it("disables Spell button when Action is spent and character has no Bonus Action spells", () => {
     const actionOnlySpells = [
       { name: "Eldritch Blast", level: 0, castingTime: "1 action" },
       { name: "Fireball", level: 3, castingTime: "1 action" },

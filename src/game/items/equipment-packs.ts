@@ -419,7 +419,7 @@ export const EQUIPMENT_PACKS: EquipmentPackSpec[] = [
         category: "gear",
         quantity: 2,
         weight: 1,
-        description: "Tabung kulit tahan air untuk menyimpan peta atau gulungan mantra.",
+        description: "Tabung kulit tahan air untuk menyimpan peta atau gulungan spell.",
       },
       {
         name: "Fine Clothes",

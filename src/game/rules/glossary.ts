@@ -32,7 +32,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "con",
     title: { id: "CON (Constitution / Daya Tahan)", en: "CON (Constitution)" },
     summary: {
-      id: "Kesehatan fisik dan stamina tubuh. Menambah jumlah HP maksimum setiap naik level serta menjaga Konsentrasi mantra saat terkena serangan.",
+      id: "Kesehatan fisik dan stamina tubuh. Menambah jumlah HP maksimum setiap naik level serta menjaga Konsentrasi spell saat terkena serangan.",
       en: "Health, stamina, and vital force. Increases max HP every level and protects spell Concentration when taking damage.",
     },
   },
@@ -132,9 +132,9 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
   },
   shield: {
     key: "shield",
-    title: { id: "Shield (Perisai Fisik & Mantra Shield)", en: "Shield (Armor & Reaction Spell)" },
+    title: { id: "Shield (Perisai Fisik & Spell Shield)", en: "Shield (Armor & Reaction Spell)" },
     summary: {
-      id: "Perisai fisik yang dipasang di tas otomatis menambah +2 AC. Sedangkan mantra Shield dirapal sebagai 🟣 Reaction untuk menambah +5 AC hingga awal giliranmu berikutnya!",
+      id: "Perisai fisik yang dipasang di tas otomatis menambah +2 AC. Sedangkan spell Shield dirapal sebagai 🟣 Reaction untuk menambah +5 AC hingga awal giliranmu berikutnya!",
       en: "An equipped physical Shield grants +2 AC. The Shield spell is cast as a Reaction to grant +5 AC until the start of your next turn!",
     },
   },
@@ -142,7 +142,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "d4",
     title: { id: "Dadu d4 (4 Sisi)", en: "d4 (4-Sided Die)" },
     summary: {
-      id: "Dadu piramida bernilai 1–4. Sering dipakai untuk senjata ringan (Dagger), Healing Word, Potion of Healing (2d4+2), dan mantra Bless.",
+      id: "Dadu piramida bernilai 1–4. Sering dipakai untuk senjata ringan (Dagger), Healing Word, Potion of Healing (2d4+2), dan spell Bless.",
       en: "4-sided pyramid die (1–4). Used for light weapons (Dagger), Healing Word, Potion of Healing (2d4+2), and Bless.",
     },
   },
@@ -174,7 +174,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "d12",
     title: { id: "Dadu d12 (12 Sisi)", en: "d12 (12-Sided Die)" },
     summary: {
-      id: "Dadu 12 sisi bernilai 1–12. Dipakai untuk senjata berat Greataxe, mantra Toll the Dead, dan Hit Die terbesar milik Barbarian.",
+      id: "Dadu 12 sisi bernilai 1–12. Dipakai untuk senjata berat Greataxe, spell Toll the Dead, dan Hit Die terbesar milik Barbarian.",
       en: "12-sided die (1–12). Used for Greataxe, Toll the Dead, and the Barbarian's largest Hit Die.",
     },
   },
@@ -231,7 +231,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "proficiency",
     title: { id: "PB (Proficiency Bonus)", en: "Proficiency Bonus (PB)" },
     summary: {
-      id: "Bonus keahlian otomatis berdasarkan level (+2 di Lv 1–4, +3 di Lv 5–8) yang ditambahkan ke serangan, skill, saving throw, dan mantra yang kamu kuasai.",
+      id: "Bonus keahlian otomatis berdasarkan level (+2 di Lv 1–4, +3 di Lv 5–8) yang ditambahkan ke serangan, skill, saving throw, dan spell yang kamu kuasai.",
       en: "Level-based mastery bonus (+2 at Lv 1–4, +3 at Lv 5–8) added to proficient attacks, skills, saves, and spells.",
     },
   },
@@ -259,7 +259,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "saving_throw",
     title: { id: "Saving Throws", en: "Saving Throws" },
     summary: {
-      id: "Lemparan refleks atau ketahanan tubuh/mental untuk menahan efek jebakan, racun, atau mantra musuh (1d20 + mod atribut + PB jika mahir).",
+      id: "Lemparan refleks atau ketahanan tubuh/mental untuk menahan efek jebakan, racun, atau spell musuh (1d20 + mod atribut + PB jika mahir).",
       en: "A defensive roll to resist traps, poisons, or enemy spells (1d20 + ability mod + PB if proficient).",
     },
   },
@@ -323,7 +323,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "action",
     title: { id: "Action (Aksi Utama)", en: "Action" },
     summary: {
-      id: "Tindakan utamamu di setiap giliran tempur: Menyerang (Attack), Merapal Mantra, Dash (lari 2×), Dodge, Disengage, atau Help.",
+      id: "Tindakan utamamu di setiap giliran tempur: Menyerang (Attack), Merapal Spell, Dash (lari 2×), Dodge, Disengage, atau Help.",
       en: "Your primary move each combat turn: Attack, Cast a Spell, Dash, Dodge, Disengage, or Help.",
     },
   },
@@ -331,7 +331,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "bonus_action",
     title: { id: "Bonus Action (Aksi Bonus)", en: "Bonus Action" },
     summary: {
-      id: "Tindakan cepat tambahan yang HANYA bisa dipakai jika kamu punya fitur, mantra, atau senjata khusus (mis. Healing Word, Rogue Cunning Action, minum Potion 2024).",
+      id: "Tindakan cepat tambahan yang HANYA bisa dipakai jika kamu punya fitur, spell, atau senjata khusus (mis. Healing Word, Rogue Cunning Action, minum Potion 2024).",
       en: "An extra swift action usable ONLY when a feature, spell, or rule explicitly grants one (e.g., Healing Word, Cunning Action).",
     },
   },
@@ -339,7 +339,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "reaction",
     title: { id: "Reaction (Reaksi)", en: "Reaction" },
     summary: {
-      id: "Respons instan 1× per ronde di luar giliranmu saat ada pemicu (mis. Opportunity Attack saat musuh kabur, atau mantra Shield).",
+      id: "Respons instan 1× per ronde di luar giliranmu saat ada pemicu (mis. Opportunity Attack saat musuh kabur, atau spell Shield).",
       en: "An instant 1/round response outside your turn triggered by an event (e.g., Opportunity Attack or the Shield spell).",
     },
   },
@@ -395,17 +395,17 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
   // ── MAGIC & CHARACTER PROGRESSION ──────────────────────────────────────────
   cantrip: {
     key: "cantrip",
-    title: { id: "Cantrip (Mantra Lv 0)", en: "Cantrip (Level 0 Spell)" },
+    title: { id: "Cantrip (Spell Lv 0)", en: "Cantrip (Level 0 Spell)" },
     summary: {
-      id: "Mantra dasar yang bisa dirapal berkali-kali GRATIS tanpa menghabiskan Spell Slot.",
+      id: "Spell dasar yang bisa dirapal berkali-kali GRATIS tanpa menghabiskan Spell Slot.",
       en: "At-will basic spell you can cast unlimited times for FREE without spending a Spell Slot.",
     },
   },
   spell_slot: {
     key: "spell_slot",
-    title: { id: "Spell Slot (Slot Mantra)", en: "Spell Slot" },
+    title: { id: "Spell Slot (Slot Sihir)", en: "Spell Slot" },
     summary: {
-      id: "Energi sihir harian untuk merapal mantra Level 1 ke atas. Terpakai 1 slot setiap merapal dan pulih penuh saat Long Rest (Warlock pulih saat Short Rest).",
+      id: "Energi sihir harian untuk merapal Spell Level 1 ke atas. Terpakai 1 slot setiap merapal dan pulih penuh saat Long Rest (Warlock pulih saat Short Rest).",
       en: "Daily magical fuel required to cast Level 1+ spells. Restored on a Long Rest (Short Rest for Warlock Pact Slots).",
     },
   },
@@ -413,7 +413,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "concentration",
     title: { id: "Konsentrasi (Concentration)", en: "Concentration" },
     summary: {
-      id: "Kamu hanya bisa menjaga 1 mantra Konsentrasi bersamaan. Jika terkena damage, wajib CON Save (DC 10 atau setengah damage) agar mantra tidak putus.",
+      id: "Kamu hanya bisa menjaga 1 Spell Konsentrasi bersamaan. Jika terkena damage, wajib CON Save (DC 10 atau setengah damage) agar efek spell tidak putus.",
       en: "You can maintain only 1 Concentration spell at a time. Taking damage triggers a CON Save (DC 10 or half damage).",
     },
   },
@@ -421,7 +421,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "spell_save_dc",
     title: { id: "Spell Save DC", en: "Spell Save DC" },
     summary: {
-      id: "Target angka yang harus dicapai musuh saat melakukan Saving Throw untuk menahan atau menghindari mantramu (8 + PB + mod atribut sihir).",
+      id: "Target angka yang harus dicapai musuh saat melakukan Saving Throw untuk menahan atau menghindari spell-mu (8 + PB + mod atribut sihir).",
       en: "Target number enemies must meet or beat on a Saving Throw to resist your spells (8 + PB + spellcasting mod).",
     },
   },
@@ -429,7 +429,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "spell_attack",
     title: { id: "Spell Attack Bonus", en: "Spell Attack Bonus" },
     summary: {
-      id: "Bonus yang ditambahkan ke lemparan 1d20 saat merapal mantra serangan yang menargetkan AC musuh (PB + mod atribut sihir).",
+      id: "Bonus yang ditambahkan ke lemparan 1d20 saat merapal spell serangan yang menargetkan AC musuh (PB + mod atribut sihir).",
       en: "Bonus added to your 1d20 roll when casting attack-roll spells against an enemy's AC (PB + spellcasting mod).",
     },
   },
@@ -437,7 +437,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "ritual",
     title: { id: "Ritual", en: "Ritual" },
     summary: {
-      id: "Mantra bertanda Ritual bisa dirapal GRATIS tanpa menghabiskan Spell Slot asalkan kamu meluangkan waktu tambahan +10 menit di luar pertarungan.",
+      id: "Spell bertanda Ritual bisa dirapal GRATIS tanpa menghabiskan Spell Slot asalkan kamu meluangkan waktu tambahan +10 menit di luar pertarungan.",
       en: "A Ritual spell can be cast without spending a Spell Slot by adding 10 extra minutes to its casting time.",
     },
   },
@@ -445,12 +445,114 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "casting_time",
     title: { id: "Casting Time (Waktu Rapal)", en: "Casting Time" },
     summary: {
-      id: "Jenis aksi dan durasi untuk merapal mantra — umumnya 1 Action, 1 Bonus Action, 1 Reaction, atau 1–10 Menit di luar pertarungan.",
+      id: "Jenis aksi dan durasi untuk merapal spell — umumnya 1 Action, 1 Bonus Action, 1 Reaction, atau 1–10 Menit di luar pertarungan.",
       en: "The action economy and time required to cast a spell — typically 1 Action, 1 Bonus Action, 1 Reaction, or 1–10 Minutes.",
     },
     rule: {
       id: "1 Action = aksi utama giliran; 1 Bonus Action = aksi cepat tambahan; 1 Reaction = reaksi saat dipicu.",
       en: "1 Action = main turn action; 1 Bonus Action = quick extra action; 1 Reaction = triggered response.",
+    },
+  },
+  vsm: {
+    key: "vsm",
+    title: { id: "Komponen Spell (V / S / M)", en: "Spell Components (V / S / M)" },
+    summary: {
+      id: "Syarat fisik untuk merapal sebuah Spell: V (Verbal) = ucapan suara, S (Somatic) = gerakan tangan bebas, M (Material) = bahan khusus atau Spellcasting Focus.",
+      en: "Physical requirements to cast a Spell: V (Verbal) = spoken words, S (Somatic) = hand gestures, M (Material) = specific material or Spellcasting Focus.",
+    },
+    rule: {
+      id: "V = butuh bicara · S = butuh 1 tangan bebas · M = butuh fokus/bahan sihir.",
+      en: "V = must speak · S = free hand required · M = focus or material component.",
+    },
+  },
+  v: {
+    key: "v",
+    title: { id: "V (Verbal — Ucapan Sihir)", en: "V (Verbal Component)" },
+    summary: {
+      id: "Spell ini membutuhkan ucapan kata-kata sihir dengan lantang. Tidak bisa dirapal jika kamu berada di area bisu (Silence) atau mulut terikat.",
+      en: "Requires chanting arcane words aloud. Cannot be cast while silenced or gagged.",
+    },
+  },
+  s: {
+    key: "s",
+    title: { id: "S (Somatic — Gerakan Tangan)", en: "S (Somatic Component)" },
+    summary: {
+      id: "Spell ini membutuhkan isyarat gerakan tangan yang presisi — minimal 1 tangan harus bebas untuk merapalnya.",
+      en: "Requires precise hand gestures — at least one hand must be free to cast.",
+    },
+  },
+  m: {
+    key: "m",
+    title: { id: "M (Material — Bahan / Fokus Sihir)", en: "M (Material Component)" },
+    summary: {
+      id: "Spell ini membutuhkan bahan kecil tertentu, yang biasanya bisa digantikan oleh Spellcasting Focus (tongkat sihir, simbol suci, atau Component Pouch).",
+      en: "Requires a physical item, usually satisfied by a Spellcasting Focus or Component Pouch unless a gold cost is listed.",
+    },
+  },
+
+  // ── 8 SCHOOLS OF MAGIC (ALIRAN SIHIR) ──────────────────────────────────────
+  evocation: {
+    key: "evocation",
+    title: { id: "Evocation (Aliran Elemen & Ledakan)", en: "Evocation School" },
+    summary: {
+      id: "Aliran sihir yang menyalurkan energi murni elemen untuk serangan langsung atau penyembuhan — seperti Fireball, Magic Missile, Lightning Bolt, dan Cure Wounds.",
+      en: "Channels raw elemental or divine energy for direct blasts or healing — like Fireball, Magic Missile, and Cure Wounds.",
+    },
+  },
+  abjuration: {
+    key: "abjuration",
+    title: { id: "Abjuration (Aliran Pelindung & Perisai)", en: "Abjuration School" },
+    summary: {
+      id: "Aliran sihir pertahanan yang menciptakan perisai magis, menangkis serangan, atau menangkal sihir musuh — seperti Shield, Mage Armor, dan Counterspell.",
+      en: "Protective magic that creates barriers, wards off harm, or negates enemy spells — like Shield, Mage Armor, and Counterspell.",
+    },
+  },
+  divination: {
+    key: "divination",
+    title: { id: "Divination (Aliran Ramalan & Deteksi)", en: "Divination School" },
+    summary: {
+      id: "Aliran sihir untuk mengungkap rahasia, mendeteksi bahaya, membaca pikiran, dan melacak target — seperti Hunter's Mark, Detect Magic, dan Guidance.",
+      en: "Reveals hidden secrets, senses danger, reads minds, or tracks targets — like Hunter's Mark, Detect Magic, and Guidance.",
+    },
+  },
+  enchantment: {
+    key: "enchantment",
+    title: { id: "Enchantment (Aliran Pikiran & Pesona)", en: "Enchantment School" },
+    summary: {
+      id: "Aliran sihir yang memengaruhi pikiran, emosi, atau tekad makhluk lain — baik memberi semangat (Bless) maupun melemahkan/memikat musuh (Bane, Charm Person, Hold Person).",
+      en: "Influences minds, emotions, and willpower — inspiring allies (Bless) or charming/hindering foes (Bane, Hold Person).",
+    },
+  },
+  illusion: {
+    key: "illusion",
+    title: { id: "Illusion (Aliran Tipuan & Bayangan)", en: "Illusion School" },
+    summary: {
+      id: "Aliran sihir yang menipu panca indra lawan dengan bayangan, suara palsu, penyamaran, atau menghilang dari pandangan — seperti Disguise Self, Minor Illusion, dan Invisibility.",
+      en: "Deceives the senses with false images, sounds, disguises, or invisibility — like Disguise Self, Minor Illusion, and Invisibility.",
+    },
+  },
+  necromancy: {
+    key: "necromancy",
+    title: { id: "Necromancy (Aliran Kehidupan & Kematian)", en: "Necromancy School" },
+    summary: {
+      id: "Aliran sihir yang memanipulasi energi hidup dan mati — bisa menyedot kekuatan lawan (Toll the Dead, Chill Touch), membangkitkan undead, atau menghidupkan rekan (Revivify).",
+      en: "Manipulates life and death energy — draining foes (Toll the Dead), raising undead, or restoring fallen allies (Revivify).",
+    },
+  },
+  transmutation: {
+    key: "transmutation",
+    title: { id: "Transmutation (Aliran Perubahan Bentuk)", en: "Transmutation School" },
+    summary: {
+      id: "Aliran sihir yang mengubah sifat fisik benda atau makhluk menjadi lebih kuat, cepat, atau berbeda wujud — seperti Haste, Fly, Feather Fall, dan Polymorph.",
+      en: "Alters the physical properties or form of creatures and objects — like Haste, Fly, Feather Fall, and Polymorph.",
+    },
+  },
+  conjuration: {
+    key: "conjuration",
+    title: { id: "Conjuration (Aliran Pemanggilan & Teleportasi)", en: "Conjuration School" },
+    summary: {
+      id: "Aliran sihir yang memindahkan makhluk/benda lintas ruang atau memanggil sekutu & awan kabut — seperti Misty Step, Find Familiar, Entangle, dan Fog Cloud.",
+      en: "Teleports across space or summons creatures, objects, and hazards — like Misty Step, Find Familiar, and Fog Cloud.",
     },
   },
   ammunition: {
@@ -503,7 +605,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "arcana",
     title: { id: "Arcana (INT)", en: "Arcana (INT)" },
     summary: {
-      id: "Pengetahuan tentang mantra, rune sihir, artefak magis, dan makhluk dari alam mistis.",
+      id: "Pengetahuan tentang spell, rune sihir, artefak magis, dan makhluk dari alam mistis.",
       en: "Lore of spells, magical runes, enchanted items, eldritch symbols, and otherworldly planes.",
     },
   },
@@ -681,7 +783,7 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
     key: "incapacitated",
     title: { id: "Incapacitated (Tak Berdaya)", en: "Incapacitated" },
     summary: {
-      id: "Tidak bisa mengambil Action, Bonus Action, maupun Reaction, dan Konsentrasi mantra langsung terputus.",
+      id: "Tidak bisa mengambil Action, Bonus Action, maupun Reaction, dan Konsentrasi spell langsung terputus.",
       en: "Cannot take Actions, Bonus Actions, or Reactions, and immediately loses spell Concentration.",
     },
   },

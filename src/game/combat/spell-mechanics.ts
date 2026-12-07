@@ -521,7 +521,7 @@ const CURATED_SPELL_RULES: readonly CuratedSpellRule[] = [
     category: "utility",
     targetKind: "self",
     diceFormula: null,
-    effectNoteId: "Mantra Utilitas / Buff aktif langsung tanpa lemparan serangan.",
+    effectNoteId: "Spell Utilitas / Buff aktif langsung tanpa lemparan serangan.",
   },
 ];
 

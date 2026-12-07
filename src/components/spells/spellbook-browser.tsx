@@ -223,8 +223,8 @@ export function SpellbookBrowser({
             </Button>
 
             <ActionTooltip
-              title="Mantra Favorit"
-              content="Tampilkan hanya mantra yang sudah kamu tandai bintang agar mudah ditemukan saat bermain."
+              title="Spell Favorit"
+              content="Tampilkan hanya spell yang sudah kamu tandai bintang agar mudah ditemukan saat bermain."
             >
               <Button
                 type="button"
@@ -242,14 +242,14 @@ export function SpellbookBrowser({
             </ActionTooltip>
 
             <InfoTip
-              title="Istilah Dasar Mantra D&D"
+              title="Istilah Dasar Spell D&D"
               content={
                 <ul className="list-disc pl-3.5 space-y-1">
                   <li>
-                    <strong className="text-parchment">Cantrip (Lv 0):</strong> Mantra dasar yang bisa dipakai berkali-kali tanpa menghabiskan slot mantra.
+                    <strong className="text-parchment">Cantrip (Lv 0):</strong> Spell dasar yang bisa dipakai berkali-kali tanpa menghabiskan slot spell.
                   </li>
                   <li>
-                    <strong className="text-parchment">Konsentrasi:</strong> Hanya boleh menjaga 1 mantra konsentrasi sekaligus; bisa buyar jika terkena damage.
+                    <strong className="text-parchment">Konsentrasi:</strong> Hanya boleh menjaga 1 spell konsentrasi sekaligus; bisa buyar jika terkena damage.
                   </li>
                 </ul>
               }
@@ -397,9 +397,13 @@ export function SpellbookBrowser({
                         variant="outline"
                         className="border-gold/30 text-[10px] text-gold"
                       >
-                        {sp.level === 0
-                          ? t.spells.cantripBadge
-                          : `${t.spells.levelPrefix} ${sp.level}`}
+                        {sp.level === 0 ? (
+                          <GlossaryTerm term="cantrip" className="no-underline">
+                            {t.spells.cantripBadge}
+                          </GlossaryTerm>
+                        ) : (
+                          `${t.spells.levelPrefix} ${sp.level}`
+                        )}
                       </Badge>
                       <button
                         type="button"
@@ -457,10 +461,30 @@ export function SpellbookBrowser({
                     })()}
                   </div>
 
-                  <p className="text-xs text-ink-muted">
-                    {schoolLabel} · {translateRangeText(sp.range_text, locale)} ·{" "}
-                    {sp.concentration ? t.spells.concentrationPrefix : ""}
-                    {translateDuration(sp.duration, locale)}
+                  <p className="text-xs text-ink-muted flex flex-wrap items-center gap-x-1 gap-y-0.5">
+                    <GlossaryTerm term={sp.school.toLowerCase()}>
+                      {schoolLabel}
+                    </GlossaryTerm>
+                    <span>· {translateRangeText(sp.range_text, locale)} ·</span>
+                    {sp.concentration && (
+                      <GlossaryTerm term="concentration">
+                        {t.spells.concentrationPrefix.replace(/,\s*$/, "")}
+                      </GlossaryTerm>
+                    )}
+                    {sp.concentration && <span>,</span>}
+                    <span>{translateDuration(sp.duration, locale)}</span>
+                    {sp.ritual && (
+                      <>
+                        <span>·</span>
+                        <GlossaryTerm term="ritual">Ritual</GlossaryTerm>
+                      </>
+                    )}
+                    {sp.components && (
+                      <>
+                        <span>·</span>
+                        <GlossaryTerm term="vsm">{sp.components}</GlossaryTerm>
+                      </>
+                    )}
                   </p>
                   <button
                     type="button"
@@ -527,19 +551,32 @@ export function SpellbookBrowser({
                 <DialogTitle className="font-display text-xl text-gold-bright">
                   {detailSpell.name}
                 </DialogTitle>
-                <DialogDescription className="text-ink-secondary">
-                  {detailSpell.level === 0
-                    ? `${t.spells.cantripBadge} ${t.spells.schools[detailSpell.school] ?? detailSpell.school}`
-                    : `${t.spells.levelPrefix} ${detailSpell.level} · ${t.spells.schools[detailSpell.school] ?? detailSpell.school}`}
-                  {detailSpell.ritual ? ` ${t.spells.ritualTag}` : ""} ·{" "}
-                  {t.monsters.sourcePrefix}:{" "}
-                  {detailSpell.source_id.toUpperCase()}
+                <DialogDescription className="text-ink-secondary flex flex-wrap items-center gap-1">
+                  {detailSpell.level === 0 ? (
+                    <GlossaryTerm term="cantrip">{t.spells.cantripBadge}</GlossaryTerm>
+                  ) : (
+                    <span>{`${t.spells.levelPrefix} ${detailSpell.level}`}</span>
+                  )}
+                  <span>·</span>
+                  <GlossaryTerm term={detailSpell.school.toLowerCase()}>
+                    {t.spells.schools[detailSpell.school] ?? detailSpell.school}
+                  </GlossaryTerm>
+                  {detailSpell.ritual && (
+                    <>
+                      <span>·</span>
+                      <GlossaryTerm term="ritual">Ritual</GlossaryTerm>
+                    </>
+                  )}
+                  <span>· {t.monsters.sourcePrefix}: {detailSpell.source_id.toUpperCase()}</span>
                 </DialogDescription>
               </DialogHeader>
               <div className="grid grid-cols-2 gap-2 rounded border border-border bg-abyss p-3 text-xs">
                 <div>
                   <span className="text-ink-muted">
-                    {t.spells.castingTimeLabel}:{" "}
+                    <GlossaryTerm term="casting_time">
+                      {t.spells.castingTimeLabel}
+                    </GlossaryTerm>
+                    :{" "}
                   </span>
                   <span className="text-parchment">
                     {translateCastingTime(detailSpell.casting_time, locale)}
@@ -559,20 +596,26 @@ export function SpellbookBrowser({
                 </div>
                 <div>
                   <span className="text-ink-muted">
-                    {t.spells.componentsLabel}:{" "}
+                    <GlossaryTerm term="vsm">
+                      {t.spells.componentsLabel}
+                    </GlossaryTerm>
+                    :{" "}
                   </span>
-                  <span className="text-parchment">
+                  <GlossaryTerm term="vsm" className="text-parchment">
                     {detailSpell.components}
-                  </span>
+                  </GlossaryTerm>
                 </div>
                 <div>
                   <span className="text-ink-muted">
                     {t.spells.durationLabel}:{" "}
                   </span>
                   <span className="text-parchment">
-                    {detailSpell.concentration
-                      ? t.spells.concentrationPrefix
-                      : ""}
+                    {detailSpell.concentration && (
+                      <>
+                        <GlossaryTerm term="concentration">Concentration</GlossaryTerm>
+                        {", "}
+                      </>
+                    )}
                     {translateDuration(detailSpell.duration, locale)}
                   </span>
                 </div>

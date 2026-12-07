@@ -193,7 +193,7 @@ export function SpellbookTab({
 
   function handleTogglePrepared(entry: CharacterSpellWithDetail) {
     if (isLockedByCombat) {
-      toast.error("Tidak bisa mengganti mantra saat Pertarungan Aktif!");
+      toast.error("Tidak bisa mengganti spell saat Pertarungan Aktif!");
       return;
     }
     startTransition(async () => {
@@ -226,32 +226,32 @@ export function SpellbookTab({
       allowHomebrew: showAllHomebrewSpells,
     });
     if (!elig.allowed) {
-      toast.error(elig.reasonLabel ?? "Mantra belum bisa dipelajari.");
+      toast.error(elig.reasonLabel ?? "Spell belum bisa dipelajari.");
       return;
     }
     startTransition(async () => {
       const res = await addSpellToCharacterAction(character.id, spell.id);
       if (res.ok) {
-        toast.success(`Mantra ${spell.name} ditambahkan ke Spellbook`);
+        toast.success(`Spell ${spell.name} ditambahkan ke Spellbook`);
         router.refresh();
       } else {
-        toast.error(res.error ?? "Gagal menambahkan mantra");
+        toast.error(res.error ?? "Gagal menambahkan spell");
       }
     });
   }
 
   function handleRemoveSpell(entry: CharacterSpellWithDetail) {
     if (isLockedByCombat) {
-      toast.error("Tidak bisa menghapus/mengganti mantra saat Pertarungan Aktif!");
+      toast.error("Tidak bisa menghapus/mengganti spell saat Pertarungan Aktif!");
       return;
     }
     startTransition(async () => {
       const res = await removeSpellFromCharacterAction(character.id, entry.id);
       if (res.ok) {
-        toast.success(`Mantra ${entry.spell.name} dihapus`);
+        toast.success(`Spell ${entry.spell.name} dihapus`);
         router.refresh();
       } else {
-        toast.error(res.error ?? "Gagal menghapus mantra");
+        toast.error(res.error ?? "Gagal menghapus spell");
       }
     });
   }
@@ -264,7 +264,7 @@ export function SpellbookTab({
           <strong className="text-gold-bright">
             {character.class_name ?? "Class ini"} bukan Class perapal sihir bawaan.
           </strong>{" "}
-          Kamu belum memiliki <GlossaryTerm term="spell_slot">Spell Slot</GlossaryTerm> secara default — mantra biasanya baru diperoleh lewat Subkelas Lv 3 (mis. Eldritch Knight / Arcane Trickster), fitur Spesies, atau Feat khusus.
+          Kamu belum memiliki <GlossaryTerm term="spell_slot">Spell Slot</GlossaryTerm> secara default — spell biasanya baru diperoleh lewat Subkelas Lv 3 (mis. Eldritch Knight / Arcane Trickster), fitur Spesies, atau Feat khusus.
         </div>
       )}
 
@@ -387,7 +387,7 @@ export function SpellbookTab({
               Spellbook Terkunci Selama Pertarungan Aktif
             </p>
             <p className="text-[11px] text-ink-secondary">
-              Kamu hanya bisa menambah, mengganti, atau mengubah persiapan mantra di luar Pertarungan (Combat).
+              Kamu hanya bisa menambah, mengganti, atau mengubah persiapan spell di luar Pertarungan (Combat).
             </p>
           </div>
         </div>
@@ -397,7 +397,7 @@ export function SpellbookTab({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-1">
           <h3 className="font-display text-base font-semibold text-parchment flex items-center gap-2">
-            <Sparkles className="size-4 text-gold" /> Mantra Karakter (
+            <Sparkles className="size-4 text-gold" /> Spell Karakter (
             {characterSpells.length})
           </h3>
           <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
@@ -421,7 +421,7 @@ export function SpellbookTab({
                   : "border-gold/40 bg-gold/10 text-gold-bright",
               )}
             >
-              Mantra: {currentLeveledCount}/{spellLimits.maxLeveledSpells}
+              Spell: {currentLeveledCount}/{spellLimits.maxLeveledSpells}
             </Badge>
             <Badge
               variant="outline"
@@ -440,7 +440,7 @@ export function SpellbookTab({
             title={
               isLockedByCombat
                 ? "Terkunci selama Pertarungan Aktif"
-                : "Tambah mantra dari SRD Spellbook"
+                : "Tambah spell dari SRD Spellbook"
             }
             className="bg-gold text-abyss font-semibold hover:bg-gold-bright disabled:opacity-50"
           >
@@ -449,7 +449,7 @@ export function SpellbookTab({
             ) : (
               <Plus className="size-4" />
             )}{" "}
-            {isLockedByCombat ? "Terkunci (Combat)" : "Tambah Mantra"}
+            {isLockedByCombat ? "Terkunci (Combat)" : "Tambah Spell"}
           </Button>
         )}
       </div>
@@ -502,9 +502,28 @@ export function SpellbookTab({
                       variant="outline"
                       className="border-gold/30 text-[10px] text-gold"
                     >
-                      {sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`}
+                      {sp.level === 0 ? (
+                        <GlossaryTerm term="cantrip" className="no-underline">
+                          Cantrip
+                        </GlossaryTerm>
+                      ) : (
+                        `Lv ${sp.level}`
+                      )}
                     </Badge>
-                    <span className="text-xs text-ink-muted">{sp.school}</span>
+                    <GlossaryTerm
+                      term={sp.school.toLowerCase()}
+                      className="text-xs text-ink-muted"
+                    >
+                      {sp.school}
+                    </GlossaryTerm>
+                    {sp.components && (
+                      <GlossaryTerm
+                        term="vsm"
+                        className="font-mono text-[10px] text-ink-muted"
+                      >
+                        {sp.components}
+                      </GlossaryTerm>
+                    )}
                     {sp.concentration && (
                       <GlossaryTerm term="concentration" className="no-underline">
                         <Badge
@@ -601,17 +620,31 @@ export function SpellbookTab({
                 <DialogTitle className="font-display text-xl text-gold-bright">
                   {detailSpell.name}
                 </DialogTitle>
-                <DialogDescription className="text-ink-secondary">
-                  {detailSpell.level === 0
-                    ? `${t.spells.cantripBadge} · ${t.spells.schools[detailSpell.school] ?? detailSpell.school}`
-                    : `${t.spells.levelPrefix} ${detailSpell.level} · ${t.spells.schools[detailSpell.school] ?? detailSpell.school}`}
-                  {detailSpell.ritual ? ` ${t.spells.ritualTag}` : ""}
+                <DialogDescription className="text-ink-secondary flex flex-wrap items-center gap-1">
+                  {detailSpell.level === 0 ? (
+                    <GlossaryTerm term="cantrip">{t.spells.cantripBadge}</GlossaryTerm>
+                  ) : (
+                    <span>{`${t.spells.levelPrefix} ${detailSpell.level}`}</span>
+                  )}
+                  <span>·</span>
+                  <GlossaryTerm term={detailSpell.school.toLowerCase()}>
+                    {t.spells.schools[detailSpell.school] ?? detailSpell.school}
+                  </GlossaryTerm>
+                  {detailSpell.ritual && (
+                    <>
+                      <span>·</span>
+                      <GlossaryTerm term="ritual">Ritual</GlossaryTerm>
+                    </>
+                  )}
                 </DialogDescription>
               </DialogHeader>
               <div className="grid grid-cols-2 gap-2 rounded border border-border bg-abyss p-3 text-xs">
                 <div>
                   <span className="text-ink-muted">
-                    {t.spells.castingTimeLabel}:{" "}
+                    <GlossaryTerm term="casting_time">
+                      {t.spells.castingTimeLabel}
+                    </GlossaryTerm>
+                    :{" "}
                   </span>
                   <span className="text-parchment">
                     {translateCastingTime(detailSpell.casting_time, locale)}
@@ -631,11 +664,14 @@ export function SpellbookTab({
                 </div>
                 <div>
                   <span className="text-ink-muted">
-                    {t.spells.componentsLabel}:{" "}
+                    <GlossaryTerm term="vsm">
+                      {t.spells.componentsLabel}
+                    </GlossaryTerm>
+                    :{" "}
                   </span>
-                  <span className="text-parchment">
+                  <GlossaryTerm term="vsm" className="text-parchment">
                     {detailSpell.components}
-                  </span>
+                  </GlossaryTerm>
                 </div>
                 <div>
                   <span className="text-ink-muted">
@@ -680,16 +716,16 @@ export function SpellbookTab({
         <DialogContent className="border-border bg-obsidian text-parchment sm:max-w-xl">
           <DialogHeader>
             <DialogTitle className="font-display text-xl text-parchment">
-              Tambah Mantra dari SRD Spellbook
+              Tambah Spell dari SRD Spellbook
             </DialogTitle>
             <DialogDescription className="text-ink-secondary space-y-1">
               <span className="block">
                 {hasClassSpellsInCompendium && !showAllHomebrewSpells
-                  ? `Menampilkan mantra khusus class ${character.class_name ?? character.class_slug} (Cantrip gratis · Lv 1+ pakai Spell Slot).`
-                  : `Menampilkan semua mantra SRD (Mode Homebrew) untuk ${character.name}.`}
+                  ? `Menampilkan spell khusus class ${character.class_name ?? character.class_slug} (Cantrip gratis · Lv 1+ pakai Spell Slot).`
+                  : `Menampilkan semua spell SRD (Mode Homebrew) untuk ${character.name}.`}
               </span>
               <span className="block font-mono text-[11px] text-gold-bright">
-                Cantrip: {currentCantripCount}/{spellLimits.maxCantrips} · Mantra:{" "}
+                Cantrip: {currentCantripCount}/{spellLimits.maxCantrips} · Spell:{" "}
                 {currentLeveledCount}/{spellLimits.maxLeveledSpells} · Maks Lv{" "}
                 {spellLimits.maxSpellSlotLevel}
               </span>
@@ -706,7 +742,7 @@ export function SpellbookTab({
               />
               <div className="w-36 shrink-0">
                 <FantasySelect
-                  aria-label="Filter level mantra"
+                  aria-label="Filter level spell"
                   value={learnLevel}
                   onValueChange={setLearnLevel}
                   options={[
@@ -825,14 +861,46 @@ export function SpellbookTab({
                         </GlossaryTerm>
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setDetailSpell(sp)}
-                      className="block w-full text-left text-[11px] text-ink-secondary hover:text-parchment line-clamp-1"
-                    >
-                      {quickSum.effectLabel} ·{" "}
-                      <span className="text-ink-muted">{sp.school}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1 text-[11px] text-ink-secondary">
+                      <button
+                        type="button"
+                        onClick={() => setDetailSpell(sp)}
+                        className="text-left hover:text-parchment line-clamp-1"
+                      >
+                        {quickSum.effectLabel}
+                      </button>
+                      <span className="text-ink-muted">·</span>
+                      <GlossaryTerm
+                        term={sp.school.toLowerCase()}
+                        className="text-ink-muted"
+                      >
+                        {sp.school}
+                      </GlossaryTerm>
+                      {sp.concentration && (
+                        <>
+                          <span className="text-ink-muted">·</span>
+                          <GlossaryTerm term="concentration" className="text-sky-300 text-[10px]">
+                            Concentration
+                          </GlossaryTerm>
+                        </>
+                      )}
+                      {sp.ritual && (
+                        <>
+                          <span className="text-ink-muted">·</span>
+                          <GlossaryTerm term="ritual" className="text-emerald-300 text-[10px]">
+                            Ritual
+                          </GlossaryTerm>
+                        </>
+                      )}
+                      {sp.components && (
+                        <>
+                          <span className="text-ink-muted">·</span>
+                          <GlossaryTerm term="vsm" className="font-mono text-[10px] text-ink-muted">
+                            {sp.components}
+                          </GlossaryTerm>
+                        </>
+                      )}
+                    </div>
                   </div>
                   <Button
                     type="button"
@@ -858,7 +926,7 @@ export function SpellbookTab({
             })}
             {filteredCompendium.length === 0 && (
               <p className="py-6 text-center text-xs text-ink-muted">
-                Tidak ada mantra yang cocok. Coba ubah pencarian atau aktifkan &quot;Tampilkan Semua (Homebrew)&quot;.
+                Tidak ada spell yang cocok. Coba ubah pencarian atau aktifkan &quot;Tampilkan Semua (Homebrew)&quot;.
               </p>
             )}
           </div>

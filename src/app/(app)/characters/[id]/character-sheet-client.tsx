@@ -646,7 +646,7 @@ export function CharacterSheetClient({
   async function handleDeleteCharacter() {
     const ok = await codexConfirm({
       title: `Hapus Permanen ${character.name}?`,
-      message: "Seluruh statistik, inventaris, dan mantra karakter ini akan dihapus permanen.",
+      message: "Seluruh statistik, inventaris, dan spell karakter ini akan dihapus permanen.",
       confirmLabel: "Hapus Karakter",
       variant: "danger",
     });
@@ -864,7 +864,7 @@ export function CharacterSheetClient({
             <>
               <ActionTooltip
                 title="Istirahat Panjang (Long Rest)"
-                content="Memulihkan HP hingga penuh, mereset slot mantra, dan memulihkan setengah Hit Dice (istirahat 8 jam dalam cerita)."
+                content="Memulihkan HP hingga penuh, mereset slot spell, dan memulihkan setengah Hit Dice (istirahat 8 jam dalam cerita)."
               >
                 <Button
                   type="button"
@@ -1048,7 +1048,7 @@ export function CharacterSheetClient({
 
             <Progress value={hpPct} className="h-2.5 bg-surface" />
 
-            {isOwner && (
+            {isCampaignDm ? (
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <Input
                   type="number"
@@ -1100,6 +1100,13 @@ export function CharacterSheetClient({
                   </Button>
                 </div>
               </div>
+            ) : (
+              <p className="flex items-center gap-1.5 pt-0.5 text-[11px] text-ink-muted">
+                <Lock className="size-3 shrink-0 text-gold/75" />
+                <span>
+                  HP &amp; Temp HP dikelola DM — pulihkan lewat Potion, Spell Heal, atau Short/Long Rest.
+                </span>
+              </p>
             )}
           </div>
 
@@ -1117,7 +1124,7 @@ export function CharacterSheetClient({
                     <button
                       key={n}
                       type="button"
-                      disabled={!isOwner}
+                      disabled={!isCampaignDm}
                       onClick={() =>
                         updateDeathSave(
                           "success",
@@ -1139,7 +1146,7 @@ export function CharacterSheetClient({
                     <button
                       key={n}
                       type="button"
-                      disabled={!isOwner}
+                      disabled={!isCampaignDm}
                       onClick={() =>
                         updateDeathSave(
                           "failure",
@@ -1174,7 +1181,7 @@ export function CharacterSheetClient({
                     <GlossaryTerm term={cond.toLowerCase()} className="text-[10px]">
                       {cond}
                     </GlossaryTerm>
-                    {isOwner && (
+                    {isCampaignDm && (
                       <button
                         type="button"
                         onClick={() => toggleCondition(cond)}
@@ -1565,7 +1572,7 @@ export function CharacterSheetClient({
                 📜 Riwayat Aksi Combat &amp; Pemakaian Item
               </h2>
               <p className="text-xs text-ink-secondary">
-                Catatan kronologis serangan, mantra, amunisi, konsumsi item, dan paket yang dibuka oleh{" "}
+                Catatan kronologis serangan, spell, amunisi, konsumsi item, dan paket yang dibuka oleh{" "}
                 <span className="font-semibold text-parchment">{character.name}</span>.
               </p>
             </div>
@@ -1573,7 +1580,7 @@ export function CharacterSheetClient({
               {(
                 [
                   ["all", "Semua"],
-                  ["combat", "⚔️ Combat & Mantra"],
+                  ["combat", "⚔️ Combat & Spell"],
                   ["item", "🎒 Pemakaian Item"],
                 ] as const
               ).map(([key, label]) => (
@@ -1602,7 +1609,7 @@ export function CharacterSheetClient({
               return (
                 <div className="rounded-md border border-dashed border-border bg-abyss/60 px-4 py-8 text-center text-xs text-ink-muted">
                   Belum ada riwayat {historyFilter === "item" ? "pemakaian item" : historyFilter === "combat" ? "aksi combat" : "aksi atau item"} tercatat untuk{" "}
-                  {character.name}. Riwayat tercatat otomatis setiap kali menyerang, merapal mantra, memakai amunisi/consumable, atau membuka paket perlengkapan.
+                  {character.name}. Riwayat tercatat otomatis setiap kali menyerang, merapal spell, memakai amunisi/consumable, atau membuka paket perlengkapan.
                 </div>
               );
             }

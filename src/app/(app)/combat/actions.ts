@@ -31,6 +31,23 @@ import {
   stripKoConditionsOnRevive,
 } from "@/game/combat/pity-rng";
 import {
+  formatActiveSpellEffectDuration,
+  parseSpellDurationRule,
+  readActiveSpellEffects,
+  removeConcentrationEffectsByCaster,
+  stripCombatantSystemNotes,
+  tickActiveSpellEffectsOnRoundAdvance,
+  upsertActiveSpellEffect,
+  writeActiveSpellEffects,
+  type ActiveSpellEffect,
+} from "@/game/combat/spell-duration";
+import {
+  encodePvpDuelDescription,
+  isPvpDuelEncounter,
+  resolveDuelVictory,
+  type DuelVictoryPayload,
+} from "@/game/combat/duel-rules";
+import {
   classifyCombatSpell,
   getSpellActionEconomy,
   type CombatSpellCategory,
@@ -90,6 +107,145 @@ async function broadcastEncounterUpdate(
   if (alsoCharacter) {
     await broadcastCampaignEventServer(data.campaign_id, "character", action);
   }
+}
+
+/**
+ * Removes all Concentration-bound spell effects owned by `casterId` across every
+ * combatant in the encounter (called when Concentration breaks, caster hits 0 HP,
+ * DM disables concentration, or caster casts another Concentration spell).
+ */
+async function clearConcentrationEffectsForCaster(
+  admin: ReturnType<typeof createAdminSupabaseClient>,
+  campaignId: string,
+  encounterId: string,
+  casterId: string,
+) {
+  const { data: rows } = await admin
+    .from("encounter_combatants")
+    .select("id, conditions, notes")
+    .eq("encounter_id", encounterId);
+  for (const row of rows ?? []) {
+    const existing = readActiveSpellEffects(row.notes);
+    if (existing.length === 0) continue;
+    const { remaining, removedConditions } = removeConcentrationEffectsByCaster(
+      existing,
+      casterId,
+    );
+    if (removedConditions.length === 0) continue;
+    const removedSet = new Set(
+      removedConditions.map((c) => c.trim().toLowerCase()),
+    );
+    const nextConditions = (row.conditions ?? []).filter(
+      (c) => !removedSet.has(c.trim().toLowerCase()),
+    );
+    const nextNotes = writeActiveSpellEffects(row.notes, remaining);
+    await admin
+      .from("encounter_combatants")
+      .update({ conditions: nextConditions, notes: nextNotes })
+      .eq("id", row.id);
+    await broadcastCampaignEventServer(campaignId, "combat", "fields_updated", {
+      combatantId: row.id,
+      encounterId,
+      patch: { conditions: nextConditions, notes: nextNotes },
+    });
+  }
+}
+
+/**
+ * Non-Lethal Sparring completion check for PvP / Duel 1v1 encounters.
+ * As soon as a participant reaches 0 HP, the duel ends immediately and broadcasts
+ * 🏆 Pemenang Duel without permanent death.
+ */
+async function checkAndFinalizePvpDuelIfFallen(input: {
+  admin: ReturnType<typeof createAdminSupabaseClient>;
+  encounter: {
+    id: string;
+    campaign_id: string;
+    name: string;
+    description?: string | null;
+    round_number: number;
+    status: string;
+  };
+  fallenCombatantId: string;
+  attackerCombatantId?: string | null;
+  actorUserId: string;
+}): Promise<DuelVictoryPayload | null> {
+  if (!isPvpDuelEncounter(input.encounter)) return null;
+  if (input.encounter.status === "completed") return null;
+
+  const { data: allRows } = await input.admin
+    .from("encounter_combatants")
+    .select("id, name, kind, hp_current, hp_max, character_id, conditions")
+    .eq("encounter_id", input.encounter.id);
+
+  const duelResult = resolveDuelVictory({
+    encounterId: input.encounter.id,
+    encounterName: input.encounter.name,
+    roundNumber: input.encounter.round_number,
+    combatants: (allRows ?? []).map((r) => ({
+      id: r.id,
+      name: r.name,
+      kind: r.kind,
+      hp_current: r.hp_current,
+      hp_max: r.hp_max,
+      character_id: r.character_id,
+    })),
+    fallenCombatantId: input.fallenCombatantId,
+    attackerCombatantId: input.attackerCombatantId,
+  });
+
+  if (!duelResult) return null;
+
+  // Enforce Non-Lethal Sparring: fallen duelist is Unconscious (0 failures, never dead)
+  const fallenRow = (allRows ?? []).find((r) => r.id === duelResult.loserId);
+  const nonLethalConditions = Array.from(
+    new Set([...(fallenRow?.conditions ?? []), "Unconscious"]),
+  );
+  await input.admin
+    .from("encounter_combatants")
+    .update({
+      death_save_failures: 0,
+      death_save_successes: 3,
+      conditions: nonLethalConditions,
+    })
+    .eq("id", duelResult.loserId);
+
+  if (fallenRow?.kind === "pc" && fallenRow.character_id) {
+    await syncPcCombatantToCharacter(fallenRow.character_id, {
+      death_save_failures: 0,
+      death_save_successes: 3,
+    });
+  }
+
+  await input.admin
+    .from("encounters")
+    .update({ status: "completed" })
+    .eq("id", input.encounter.id);
+
+  await input.admin.from("activity_log").insert({
+    campaign_id: input.encounter.campaign_id,
+    actor_id: input.actorUserId,
+    verb: "combat.duel_victory",
+    entity_type: "encounter",
+    entity_id: input.encounter.id,
+    summary: `🏆 Pemenang Duel 1v1: ${duelResult.winnerName} mengalahkan ${duelResult.loserName} (Non-Lethal Sparring, Ronde ${duelResult.roundNumber})!`.slice(
+      0,
+      300,
+    ),
+    visibility: "party",
+  });
+
+  await broadcastCampaignEventServer(
+    input.encounter.campaign_id,
+    "combat",
+    "duel_victory",
+    {
+      encounterId: input.encounter.id,
+      duelVictory: duelResult,
+    },
+  );
+
+  return duelResult;
 }
 import type {
   CombatantKindEnum,
@@ -882,6 +1038,13 @@ export async function updateCombatantPositionAction(input: {
       });
 
       if (opportunityAttacks.length > 0) {
+        const combKindById = new Map(
+          cachedAllCombs.map((c) => [c.id, c.kind]),
+        );
+        const enrichedTriggers = opportunityAttacks.map((t) => ({
+          ...t,
+          enemyKind: combKindById.get(t.enemyId) ?? "monster",
+        }));
         await broadcastCampaignEventServer(
           comb.campaign_id,
           "combat",
@@ -889,8 +1052,9 @@ export async function updateCombatantPositionAction(input: {
           {
             encounterId: comb.encounter_id,
             moverId: comb.id,
+            moverKind: comb.kind,
             moverName: comb.name,
-            triggers: opportunityAttacks,
+            triggers: enrichedTriggers,
           },
         );
       }
@@ -924,7 +1088,7 @@ export async function restoreCombatTurnSnapshotAction(input: {
   const [encRes, allCombsRes] = await Promise.all([
     admin
       .from("encounters")
-      .select("id, name, campaign_id, status, active_turn_index")
+      .select("id, name, description, campaign_id, status, round_number, active_turn_index")
       .eq("id", input.encounterId)
       .maybeSingle(),
     admin
@@ -1562,6 +1726,51 @@ export async function stepEncounterTurnAction(
     }
   }
 
+  // Tick round-based Spell Durations (1 Minute = 10 Rounds -> decrements each round; 1 Hour persists until Rest / Concentration break)
+  const roundDelta = nextState.roundNumber - currentState.roundNumber;
+  if (roundDelta > 0) {
+    for (const r of rawCombs) {
+      const effects = readActiveSpellEffects(r.notes);
+      if (effects.length === 0) continue;
+      const { remaining, expiredConditions } =
+        tickActiveSpellEffectsOnRoundAdvance(effects, roundDelta);
+      const nextNotes = writeActiveSpellEffects(r.notes, remaining);
+      const expiredSet = new Set(
+        expiredConditions.map((c) => c.trim().toLowerCase()),
+      );
+      const nextConds =
+        expiredConditions.length > 0
+          ? (r.conditions ?? []).filter(
+              (c) => !expiredSet.has(c.trim().toLowerCase()),
+            )
+          : (r.conditions ?? []);
+      if (nextNotes !== r.notes || expiredConditions.length > 0) {
+        await admin
+          .from("encounter_combatants")
+          .update({
+            notes: nextNotes,
+            ...(expiredConditions.length > 0 ? { conditions: nextConds } : {}),
+          })
+          .eq("id", r.id);
+        await broadcastCampaignEventServer(
+          encRes.data.campaign_id,
+          "combat",
+          "fields_updated",
+          {
+            combatantId: r.id,
+            encounterId,
+            patch: {
+              notes: nextNotes,
+              ...(expiredConditions.length > 0
+                ? { conditions: nextConds }
+                : {}),
+            },
+          },
+        );
+      }
+    }
+  }
+
   const activeTurnRow = activeComb
     ? (combRes.data ?? []).find((c) => c.id === activeComb.id) ?? null
     : null;
@@ -1672,6 +1881,34 @@ export async function applyCombatantHpAction(
     });
   }
 
+  if (computed.hpCurrent <= 0) {
+    const adminClient = createAdminSupabaseClient();
+    if (row.is_concentrating) {
+      await clearConcentrationEffectsForCaster(
+        adminClient,
+        row.campaign_id,
+        row.encounter_id,
+        row.id,
+      );
+    }
+    const { data: encRow } = await adminClient
+      .from("encounters")
+      .select("id, campaign_id, name, description, round_number, status")
+      .eq("id", row.encounter_id)
+      .maybeSingle();
+    if (encRow && isPvpDuelEncounter(encRow)) {
+      const {
+        data: { user: actorUser },
+      } = await supabase.auth.getUser();
+      await checkAndFinalizePvpDuelIfFallen({
+        admin: adminClient,
+        encounter: encRow,
+        fallenCombatantId: row.id,
+        actorUserId: actorUser?.id ?? row.campaign_id,
+      });
+    }
+  }
+
   return {
     ok: true,
     data: {
@@ -1691,15 +1928,45 @@ export async function updateCombatantFieldsAction(
   patch: Database["public"]["Tables"]["encounter_combatants"]["Update"],
 ): Promise<CombatActionResult> {
   const supabase = await createServerSupabaseClient();
+  const effectivePatch: Database["public"]["Tables"]["encounter_combatants"]["Update"] =
+    { ...patch };
+
+  // Preserve internal `[FX:...]` active spell duration metadata when DM edits plain notes
+  if (patch.notes !== undefined) {
+    const { data: existingRow } = await supabase
+      .from("encounter_combatants")
+      .select("notes")
+      .eq("id", combatantId)
+      .maybeSingle();
+    const existingEffects = readActiveSpellEffects(existingRow?.notes);
+    if (existingEffects.length > 0) {
+      effectivePatch.notes = writeActiveSpellEffects(
+        stripCombatantSystemNotes(patch.notes),
+        existingEffects,
+      );
+    }
+  }
+
   const { data: updated, error } = await supabase
     .from("encounter_combatants")
-    .update(patch)
+    .update(effectivePatch)
     .eq("id", combatantId)
     .select(
-      "campaign_id, encounter_id, kind, character_id, name, hp_current, hp_max, hp_temp, armor_class, conditions, is_concentrating, death_save_successes, death_save_failures",
+      "campaign_id, encounter_id, kind, character_id, name, hp_current, hp_max, hp_temp, armor_class, conditions, is_concentrating, death_save_successes, death_save_failures, notes",
     )
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
+
+  // If DM manually turns off Concentration, immediately clear all Concentration spell effects cast by this combatant
+  if (updated && patch.is_concentrating === false) {
+    const adminClient = createAdminSupabaseClient();
+    await clearConcentrationEffectsForCaster(
+      adminClient,
+      updated.campaign_id,
+      updated.encounter_id,
+      combatantId,
+    );
+  }
 
   if (updated?.kind === "pc" && updated.character_id) {
     if (
@@ -1999,11 +2266,18 @@ export async function resolveAttackAction(
     if (target.is_hidden) {
       return { ok: false, error: "Target tidak terlihat." };
     }
-    if (target.kind !== "monster") {
+    const isPvpDuelAttack = isPvpDuelEncounter(encounter);
+    if (target.kind !== "monster" && !isPvpDuelAttack) {
       return {
         ok: false,
         error:
           "Anti Friendly-Fire: pemain tidak dapat menyerang sesama anggota party atau sekutu.",
+      };
+    }
+    if (target.id === attacker.id) {
+      return {
+        ok: false,
+        error: "Tidak dapat menyerang diri sendiri.",
       };
     }
 
@@ -2323,6 +2597,27 @@ export async function resolveAttackAction(
         death_save_successes: computed.deathSaveSuccesses,
         death_save_failures: computed.deathSaveFailures,
         ...(appliedCondition ? { active_conditions: targetConditions } : {}),
+      });
+    }
+
+    // If a concentrating target dropped to 0 HP, break and clear their Concentration spell effects
+    if (target.is_concentrating && computed.hpCurrent <= 0) {
+      await clearConcentrationEffectsForCaster(
+        admin,
+        encounter.campaign_id,
+        encounter.id,
+        target.id,
+      );
+    }
+
+    // PvP / Duel 1v1 Non-Lethal Sparring Victory when target hits 0 HP!
+    if (computed.hpCurrent <= 0 && isPvpDuelEncounter(encounter)) {
+      await checkAndFinalizePvpDuelIfFallen({
+        admin,
+        encounter,
+        fallenCombatantId: target.id,
+        attackerCombatantId: attacker.id,
+        actorUserId: user.id,
       });
     }
   }
@@ -3379,7 +3674,7 @@ export async function performCombatBasicAction(input: {
   const [encRes, allCombsRes] = await Promise.all([
     admin
       .from("encounters")
-      .select("id, name, campaign_id, status, active_turn_index")
+      .select("id, name, description, campaign_id, status, round_number, active_turn_index")
       .eq("id", input.encounterId)
       .maybeSingle(),
     admin
@@ -3888,7 +4183,7 @@ export async function castShieldReactionAction(input: {
     return { ok: false, error: "Reaction ronde ini sudah terpakai." };
   }
   if ((comb.conditions ?? []).includes("Shield (+5 AC)")) {
-    return { ok: false, error: "Mantra Shield (+5 AC) sudah aktif!" };
+    return { ok: false, error: "Spell Shield (+5 AC) sudah aktif!" };
   }
 
   let spentSlotLevel: string | null = null;
@@ -4335,7 +4630,7 @@ export async function rollCombatDeathSaveAction(input: {
   const [encRes, allCombsRes] = await Promise.all([
     admin
       .from("encounters")
-      .select("id, name, campaign_id, status, active_turn_index")
+      .select("id, name, description, campaign_id, status, round_number, active_turn_index")
       .eq("id", input.encounterId)
       .maybeSingle(),
     admin
@@ -4578,6 +4873,12 @@ export async function rollConcentrationCheckAction(input: {
       .from("encounter_combatants")
       .update({ is_concentrating: false })
       .eq("id", comb.id);
+    await clearConcentrationEffectsForCaster(
+      admin,
+      encRes.data.campaign_id,
+      encRes.data.id,
+      comb.id,
+    );
   }
 
   const modLabel = conSaveMod >= 0 ? `+${conSaveMod}` : `${conSaveMod}`;
@@ -4748,7 +5049,7 @@ export async function castCombatSpellAction(input: {
       .maybeSingle(),
     admin
       .from("encounters")
-      .select("id, name, campaign_id, status, active_turn_index")
+      .select("id, name, description, campaign_id, status, round_number, active_turn_index")
       .eq("id", input.encounterId)
       .maybeSingle(),
     admin
@@ -4760,13 +5061,13 @@ export async function castCombatSpellAction(input: {
 
   if (!memberRes.data) return { ok: false, error: "Bukan anggota campaign ini." };
   if (!encRes.data) return { ok: false, error: "Encounter tidak ditemukan." };
-  if (!spellRes.data) return { ok: false, error: "Mantra tidak ditemukan di database." };
+  if (!spellRes.data) return { ok: false, error: "Spell tidak ditemukan di database." };
 
   const isDm = memberRes.data.role === "dm";
   const allCombs = allCombsRes.data ?? [];
   const caster = allCombs.find((c) => c.id === input.casterCombatantId);
   if (!caster || !caster.character_id) {
-    return { ok: false, error: "Perapal mantra (PC) tidak ditemukan di encounter." };
+    return { ok: false, error: "Perapal spell (PC) tidak ditemukan di encounter." };
   }
 
   const target = input.targetCombatantId
@@ -4789,7 +5090,7 @@ export async function castCombatSpellAction(input: {
 
   if (!charRes.data) return { ok: false, error: "Data karakter tidak ditemukan." };
   if (!isDm && charRes.data.owner_id !== user.id) {
-    return { ok: false, error: "Kamu hanya dapat merapal mantra karakter milikmu." };
+    return { ok: false, error: "Kamu hanya dapat merapal spell karakter milikmu." };
   }
 
   const sp = spellRes.data;
@@ -4802,7 +5103,7 @@ export async function castCombatSpellAction(input: {
     if (incap) {
       return {
         ok: false,
-        error: `Tidak bisa merapal mantra karena sedang ${incap}!`,
+        error: `Tidak bisa merapal spell karena sedang ${incap}!`,
       };
     }
     if (encRes.data.status === "active" && !isReaction) {
@@ -4812,14 +5113,14 @@ export async function castCombatSpellAction(input: {
       if (!activeTurn || activeTurn.id !== caster.id) {
         return {
           ok: false,
-          error: "Tunggu giliran aktifmu untuk merapal mantra ini (kecuali Reaction).",
+          error: "Tunggu giliran aktifmu untuk merapal spell ini (kecuali Reaction).",
         };
       }
       if (spellEconomy === "action" && caster.action_used) {
         return {
           ok: false,
           error:
-            "Action giliran ini sudah terpakai — hanya mantra Bonus Action yang bisa dirapal!",
+            "Action giliran ini sudah terpakai — hanya spell Bonus Action yang bisa dirapal!",
         };
       }
       if (spellEconomy === "bonus_action" && caster.bonus_action_used) {
@@ -4852,6 +5153,7 @@ export async function castCombatSpellAction(input: {
     profile.category === "save";
 
   // Enemy-targeted spells (including Hunter's Mark, Hex, Bane, Magic Missile) MUST target an enemy — NEVER self!
+  const isPvpDuelCast = isPvpDuelEncounter(encRes.data);
   if (isEnemyTargetedSpell) {
     if (!target || target.id === caster.id) {
       return {
@@ -4859,7 +5161,7 @@ export async function castCombatSpellAction(input: {
         error: `${sp.name} wajib menargetkan MUSUH (tidak bisa ke diri sendiri)!`,
       };
     }
-    if (!isDm && target.kind !== "monster") {
+    if (!isDm && target.kind !== "monster" && !isPvpDuelCast) {
       return {
         ok: false,
         error: `Anti Friendly-Fire: ${sp.name} hanya dapat ditujukan ke musuh (monster).`,
@@ -4891,7 +5193,7 @@ export async function castCombatSpellAction(input: {
       if (rangeCheck.disabled) {
         return {
           ok: false,
-          error: `Target terlalu jauh (di luar jangkauan mantra ${spellRangeSpec.maxSq} sq).`,
+          error: `Target terlalu jauh (di luar jangkauan spell ${spellRangeSpec.maxSq} sq).`,
         };
       }
     }
@@ -4970,6 +5272,15 @@ export async function castCombatSpellAction(input: {
         ? { bonus_action_used: true }
         : { action_used: true };
   if (sp.concentration) {
+    // Official 5e rule: casting a new Concentration spell replaces any prior Concentration spell by this caster
+    if (!isFreeMarkTransfer) {
+      await clearConcentrationEffectsForCaster(
+        admin,
+        input.campaignId,
+        input.encounterId,
+        caster.id,
+      );
+    }
     actionPatch.is_concentrating = true;
   }
   await admin
@@ -5025,6 +5336,23 @@ export async function castCombatSpellAction(input: {
         await syncPcCombatantToCharacter(target.character_id, {
           hit_points_current: hpRes.hpCurrent,
           hit_points_temp: hpRes.hpTemp,
+        });
+      }
+      if (target.is_concentrating && hpRes.hpCurrent <= 0) {
+        await clearConcentrationEffectsForCaster(
+          admin,
+          input.campaignId,
+          input.encounterId,
+          target.id,
+        );
+      }
+      if (hpRes.hpCurrent <= 0 && isPvpDuelCast) {
+        await checkAndFinalizePvpDuelIfFallen({
+          admin,
+          encounter: encRes.data,
+          fallenCombatantId: target.id,
+          attackerCombatantId: caster.id,
+          actorUserId: user.id,
         });
       }
     }
@@ -5205,6 +5533,23 @@ export async function castCombatSpellAction(input: {
         await syncPcCombatantToCharacter(target.character_id, {
           hit_points_current: hpRes.hpCurrent,
           hit_points_temp: hpRes.hpTemp,
+        });
+      }
+      if (target.is_concentrating && hpRes.hpCurrent <= 0) {
+        await clearConcentrationEffectsForCaster(
+          admin,
+          input.campaignId,
+          input.encounterId,
+          target.id,
+        );
+      }
+      if (hpRes.hpCurrent <= 0 && isPvpDuelCast) {
+        await checkAndFinalizePvpDuelIfFallen({
+          admin,
+          encounter: encRes.data,
+          fallenCombatantId: target.id,
+          attackerCombatantId: caster.id,
+          actorUserId: user.id,
         });
       }
     } else if (condMods.consumeGuidingBolt) {
@@ -5537,9 +5882,32 @@ export async function castCombatSpellAction(input: {
     nextUtilityTargetConds = (target.conditions ?? []).includes(appliedUtilCond)
       ? [...(target.conditions ?? [])]
       : [...(target.conditions ?? []), appliedUtilCond];
+
+    // Persist round-based / until-rest Spell Duration metadata inside target.notes (`[FX:...]`)
+    const parsedDur = parseSpellDurationRule(sp.duration, sp.concentration);
+    let nextTargetNotes = target.notes ?? null;
+    let formattedDurationText = sp.duration || "Konsentrasi";
+    if (parsedDur) {
+      const fxPayload: ActiveSpellEffect = {
+        condition: appliedUtilCond,
+        spellName: sp.name,
+        casterId: caster.id,
+        casterName: caster.name,
+        durationKind: parsedDur.durationKind,
+        remainingRounds: parsedDur.rounds,
+        totalRounds: parsedDur.rounds,
+        concentration: parsedDur.concentration,
+      };
+      nextTargetNotes = upsertActiveSpellEffect(target.notes, fxPayload);
+      formattedDurationText = formatActiveSpellEffectDuration(fxPayload);
+    }
+
     await admin
       .from("encounter_combatants")
-      .update({ conditions: nextUtilityTargetConds })
+      .update({
+        conditions: nextUtilityTargetConds,
+        notes: nextTargetNotes,
+      })
       .eq("id", target.id);
     await broadcastCampaignEventServer(
       input.campaignId,
@@ -5548,12 +5916,15 @@ export async function castCombatSpellAction(input: {
       {
         combatantId: target.id,
         encounterId: input.encounterId,
-        patch: { conditions: nextUtilityTargetConds },
+        patch: {
+          conditions: nextUtilityTargetConds,
+          notes: nextTargetNotes,
+        },
         conditionOrigin: {
           combatantId: target.id,
           condition: appliedUtilCond,
-          sourceName: caster.name,
-          durationText: sp.duration || "Konsentrasi",
+          sourceName: `${caster.name} (${sp.name})`,
+          durationText: formattedDurationText,
         },
       },
     );
@@ -5723,6 +6094,36 @@ export async function rollMonsterSpellSaveAction(input: {
       conditions: nextConditions,
     })
     .eq("id", target.id);
+
+  if (target.kind === "pc" && target.character_id) {
+    await syncPcCombatantToCharacter(target.character_id, {
+      hit_points_current: hpRes.hpCurrent,
+      hit_points_temp: hpRes.hpTemp,
+    });
+  }
+  if (hpRes.hpCurrent <= 0) {
+    if (target.is_concentrating) {
+      await clearConcentrationEffectsForCaster(
+        admin,
+        target.campaign_id,
+        input.encounterId,
+        target.id,
+      );
+    }
+    const { data: encRow } = await admin
+      .from("encounters")
+      .select("id, campaign_id, name, description, round_number, status")
+      .eq("id", input.encounterId)
+      .maybeSingle();
+    if (encRow && isPvpDuelEncounter(encRow)) {
+      await checkAndFinalizePvpDuelIfFallen({
+        admin,
+        encounter: encRow,
+        fallenCombatantId: target.id,
+        actorUserId: user.id,
+      });
+    }
+  }
 
   const sign = saveMod >= 0 ? "+" : "";
   const summary = `🎲 ${target.name} ${input.saveAbility.toUpperCase()} Save vs ${input.spellName} (DC ${input.spellSaveDc}): d20=${naturalD20}${sign}${saveMod}=${saveTotal} → ${
@@ -6027,4 +6428,171 @@ export async function triggerPartyGameOverAction(input: {
   );
 
   return { ok: true, data: { payload } };
+}
+
+/**
+ * DM Quick Action: Create a PvP / Duel 1v1 (Non-Lethal Sparring) Encounter!
+ * Picks Player 1 vs Player 2 + Arena Map, marks encounter `[PVP_DUEL]` to relax
+ * Anti Friendly-Fire, positions them facing off, rolls Initiative, and starts live.
+ */
+export async function createPvpDuelEncounterAction(input: {
+  campaignId: string;
+  player1CharacterId: string;
+  player2CharacterId: string;
+  mapImageUrl?: string | null;
+  arenaName?: string | null;
+}): Promise<CombatActionResult<{ id: string }>> {
+  if (
+    !input.player1CharacterId ||
+    !input.player2CharacterId ||
+    input.player1CharacterId === input.player2CharacterId
+  ) {
+    return {
+      ok: false,
+      error: "Pilih 2 pemain berbeda untuk memulai Duel 1v1.",
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", input.campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (membership?.role !== "dm") {
+    return {
+      ok: false,
+      error: "Hanya Dungeon Master yang dapat memulai Duel 1v1.",
+    };
+  }
+
+  const [charsRes, abilsRes] = await Promise.all([
+    admin
+      .from("characters")
+      .select(
+        "id, name, armor_class, hit_points_max, hit_points_current, hit_points_temp, speed, portrait_path",
+      )
+      .in("id", [input.player1CharacterId, input.player2CharacterId]),
+    admin
+      .from("character_abilities")
+      .select("character_id, dex")
+      .in("character_id", [input.player1CharacterId, input.player2CharacterId]),
+  ]);
+
+  const char1 = (charsRes.data ?? []).find(
+    (c) => c.id === input.player1CharacterId,
+  );
+  const char2 = (charsRes.data ?? []).find(
+    (c) => c.id === input.player2CharacterId,
+  );
+  if (!char1 || !char2) {
+    return { ok: false, error: "Karakter peserta duel tidak ditemukan." };
+  }
+
+  const duelTitle =
+    input.arenaName?.trim() || `⚔️ Duel 1v1: ${char1.name} vs ${char2.name}`;
+
+  const { data: encounter, error: encErr } = await admin
+    .from("encounters")
+    .insert({
+      campaign_id: input.campaignId,
+      created_by: user.id,
+      name: duelTitle.slice(0, 120),
+      description: encodePvpDuelDescription(
+        `Duel 1v1 Non-Lethal Sparring antara ${char1.name} melawan ${char2.name}.`,
+      ),
+      status: "active",
+      is_visible_to_players: true,
+      battle_map_url: input.mapImageUrl?.trim() || null,
+      round_number: 1,
+      active_turn_index: 0,
+    })
+    .select("id")
+    .single();
+
+  if (encErr || !encounter) {
+    return {
+      ok: false,
+      error: encErr?.message ?? "Gagal membuat arena Duel 1v1.",
+    };
+  }
+
+  const dexMap = new Map(
+    (abilsRes.data ?? []).map((a) => [a.character_id, a.dex]),
+  );
+
+  const duelists = [
+    { char: char1, x: 25, y: 50 },
+    { char: char2, x: 75, y: 50 },
+  ];
+
+  const inserts: Database["public"]["Tables"]["encounter_combatants"]["Insert"][] =
+    duelists.map(({ char, x, y }) => {
+      const dexMod = abilityModifier(dexMap.get(char.id) ?? 10);
+      const initRoll = roll("1d20").total + dexMod;
+      const startHp =
+        char.hit_points_current > 0
+          ? char.hit_points_current
+          : Math.max(1, char.hit_points_max);
+      return {
+        encounter_id: encounter.id,
+        campaign_id: input.campaignId,
+        kind: "pc",
+        character_id: char.id,
+        name: char.name,
+        initiative: initRoll,
+        dex_tiebreaker: dexMod,
+        armor_class: char.armor_class,
+        hp_max: char.hit_points_max,
+        hp_current: startHp,
+        hp_temp: char.hit_points_temp,
+        movement_max: char.speed,
+        token_image: char.portrait_path ?? null,
+        token_x: x,
+        token_y: y,
+      };
+    });
+
+  const { error: combErr } = await admin
+    .from("encounter_combatants")
+    .insert(inserts);
+
+  if (combErr) {
+    await admin.from("encounters").delete().eq("id", encounter.id);
+    return { ok: false, error: combErr.message };
+  }
+
+  await admin.from("activity_log").insert({
+    campaign_id: input.campaignId,
+    actor_id: user.id,
+    verb: "combat.duel_started",
+    entity_type: "encounter",
+    entity_id: encounter.id,
+    summary: `⚔️ Duel 1v1 dimulai: ${char1.name} vs ${char2.name} (Mode Non-Lethal Sparring)!`.slice(
+      0,
+      300,
+    ),
+    visibility: "party",
+  });
+
+  await broadcastCampaignEventServer(
+    input.campaignId,
+    "combat",
+    "encounter_created",
+    {
+      encounterId: encounter.id,
+      isPvpDuel: true,
+    },
+  );
+
+  revalidatePath("/combat");
+  return { ok: true, data: { id: encounter.id } };
 }

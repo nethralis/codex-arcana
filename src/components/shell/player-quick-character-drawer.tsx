@@ -231,7 +231,7 @@ export function PlayerQuickCharacterDrawer({
     });
     if (!turnCheck.allowed) {
       toast.info(
-        "⏳ Tunggu giliran aktifmu untuk merapal mantra ini (kecuali mantra Reaction seperti Shield).",
+        "⏳ Tunggu giliran aktifmu untuk merapal spell ini (kecuali spell Reaction seperti Shield).",
         { id: "combat-spell-turn-lock", duration: 4000 },
       );
       return;
@@ -249,7 +249,7 @@ export function PlayerQuickCharacterDrawer({
           spellLevel: sp.level,
         });
         if (!res.ok || !res.data) {
-          toast.error(res.error ?? "Gagal memakai mantra.");
+          toast.error(res.error ?? "Gagal memakai spell.");
           return;
         }
         toast.success(res.data.summary, { id: "combat-spell-live", duration: 4500 });
@@ -264,7 +264,7 @@ export function PlayerQuickCharacterDrawer({
           spellLevel: sp.level,
         });
         if (!res.ok) {
-          toast.error(res.error ?? "Gagal mengajukan mantra ke DM.");
+          toast.error(res.error ?? "Gagal mengajukan spell ke DM.");
           return;
         }
         toast.success(
@@ -571,9 +571,84 @@ export function PlayerQuickCharacterDrawer({
               </div>
 
               <p className="rounded border border-gold/25 bg-gold/5 px-2.5 py-1.5 text-[11px] text-ink-secondary">
-                Ketuk nama skill bergaris titik untuk melihat kegunaannya, atau klik{" "}
-                <strong className="text-gold-bright">Ajukan Pakai</strong> untuk meminta izin Cek Skill ke DM.
+                Ketuk nama skill/atribut bergaris titik untuk melihat kegunaannya, atau klik{" "}
+                <strong className="text-gold-bright">Ajukan Cek</strong> untuk meminta izin Cek Atribut/Skill ke DM.
               </p>
+
+              {/* Quick 6 Base Ability Checks Strip (STR, DEX, CON, INT, WIS, CHA) — Always 1-tap reachable! */}
+              <div className="rounded-md border border-gold/30 bg-abyss/80 p-2 space-y-1.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-gold-bright">
+                  Cek Atribut Dasar (STR · DEX · CON · INT · WIS · CHA)
+                </p>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {(
+                    [
+                      ["str", "Strength"],
+                      ["dex", "Dexterity"],
+                      ["con", "Constitution"],
+                      ["int", "Intelligence"],
+                      ["wis", "Wisdom"],
+                      ["cha", "Charisma"],
+                    ] as const
+                  ).map(([abKey, abName]) => {
+                    const abScore = character.abilities?.[abKey] ?? 10;
+                    const abMod = Math.floor((abScore - 10) / 2);
+                    const abPending = pendingBySkillKey.get(abKey);
+                    const abBusy = busyKey === `skill:${abKey}`;
+                    return (
+                      <div
+                        key={abKey}
+                        className="flex items-center justify-between gap-1 rounded border border-border/80 bg-obsidian/90 px-2 py-1"
+                      >
+                        <div className="min-w-0 flex items-center gap-1">
+                          <GlossaryTerm
+                            term={abKey}
+                            className="text-[10.5px] font-bold uppercase text-gold-bright"
+                          >
+                            {abKey.toUpperCase()}
+                          </GlossaryTerm>
+                          <span className="font-mono text-[10.5px] font-semibold text-parchment">
+                            {formatModifier(abMod)}
+                          </span>
+                        </div>
+                        {abPending ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            onClick={() => {
+                              onOpenChange(false);
+                              onTriggerPendingCheck(abPending);
+                            }}
+                            className="h-5 px-1.5 bg-gold text-abyss font-bold hover:bg-gold-bright text-[9.5px]"
+                          >
+                            <Dices className="size-2.5" /> Roll!
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={abBusy}
+                            onClick={() =>
+                              void handleProposeSkill(
+                                abKey,
+                                `Cek ${abKey.toUpperCase()} (${abName})`,
+                              )
+                            }
+                            className="h-5 px-1.5 border-gold/40 bg-abyss text-[9.5px] font-semibold text-gold-bright hover:bg-gold/15"
+                          >
+                            {abBusy ? (
+                              <Loader2 className="size-2.5 animate-spin" />
+                            ) : (
+                              "Ajukan Cek"
+                            )}
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
 
               <div className="divide-y divide-border/60 rounded-md border border-border bg-abyss/75">
                 {sortedSkills.map((item, idx) => {
@@ -583,12 +658,55 @@ export function PlayerQuickCharacterDrawer({
                     (idx === 0 || sortedSkills[idx - 1]?.ability !== ab);
                   const pendingReq = pendingBySkillKey.get(key);
                   const busy = busyKey === `skill:${key}`;
+                  const abKey = ab as "str" | "dex" | "con" | "int" | "wis" | "cha";
+                  const abMod = Math.floor(((character.abilities?.[abKey] ?? 10) - 10) / 2);
+                  const abPendingHeader = pendingBySkillKey.get(abKey);
+                  const abBusyHeader = busyKey === `skill:${abKey}`;
 
                   return (
                     <div key={key}>
                       {showAbilityGroupHeader && (
-                        <div className="bg-obsidian/90 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-gold border-b border-border/50">
-                          <GlossaryTerm term={ab}>{ab.toUpperCase()}</GlossaryTerm>
+                        <div className="flex items-center justify-between gap-2 bg-obsidian/90 px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-gold border-b border-border/50">
+                          <div className="flex items-center gap-1.5">
+                            <GlossaryTerm term={ab}>{ab.toUpperCase()}</GlossaryTerm>
+                            <span className="font-mono text-parchment">
+                              ({formatModifier(abMod)})
+                            </span>
+                          </div>
+                          {abPendingHeader ? (
+                            <Button
+                              type="button"
+                              size="xs"
+                              onClick={() => {
+                                onOpenChange(false);
+                                onTriggerPendingCheck(abPendingHeader);
+                              }}
+                              className="h-5 px-2 bg-gold text-abyss font-bold hover:bg-gold-bright text-[9.5px] normal-case"
+                            >
+                              <Dices className="size-2.5" /> Lempar!
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={abBusyHeader}
+                              onClick={() =>
+                                void handleProposeSkill(
+                                  abKey,
+                                  `Cek ${ab.toUpperCase()}`,
+                                )
+                              }
+                              className="h-5 px-2 border-gold/45 bg-abyss text-[9.5px] font-semibold text-gold-bright hover:bg-gold/15 normal-case"
+                            >
+                              {abBusyHeader ? (
+                                <Loader2 className="size-2.5 animate-spin" />
+                              ) : (
+                                <Send className="size-2.5" />
+                              )}
+                              Ajukan Cek
+                            </Button>
+                          )}
                         </div>
                       )}
                       <div className="flex items-center justify-between gap-2 px-2.5 py-2">
@@ -683,16 +801,16 @@ export function PlayerQuickCharacterDrawer({
                       </strong>{" "}
                       {isMyActiveCombatTurn
                         ? requireDmApproval
-                          ? "Klik Ajukan Pakai agar DM mengizinkan mantra & memotong Spell Slot."
+                          ? "Klik Ajukan Pakai agar DM mengizinkan spell & memotong Spell Slot."
                           : "Kamu bisa langsung Pakai Cantrip/Spell — Spell Slot terpotong otomatis!"
-                        : "Mantra terkunci di luar giliranmu, KECUALI mantra Reaction (mis. Shield / Counterspell)."}
+                        : "Spell terkunci di luar giliranmu, KECUALI spell Reaction (mis. Shield / Counterspell)."}
                     </span>
                   </p>
                 ) : (
                   <p>
                     <strong>Mode Eksplorasi / Quest:</strong> Klik{" "}
                     <strong className="text-gold-bright">Ajukan Pakai</strong>{" "}
-                    agar DM menyetujui mantra &amp; memotong{" "}
+                    agar DM menyetujui spell &amp; memotong{" "}
                     <GlossaryTerm term="spell_slot">Spell Slot</GlossaryTerm> secara resmi.
                   </p>
                 )}
@@ -819,7 +937,7 @@ export function PlayerQuickCharacterDrawer({
               {leveledSpells.length > 0 && (
                 <div className="space-y-1.5">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-gold">
-                    Mantra Level 1+ (Pakai{" "}
+                    Spell Level 1+ (Pakai{" "}
                     <GlossaryTerm term="spell_slot">Spell Slot</GlossaryTerm>)
                   </p>
                   <div className="space-y-1.5">
@@ -908,7 +1026,7 @@ export function PlayerQuickCharacterDrawer({
               {cantrips.length === 0 && leveledSpells.length === 0 && (
                 <div className="rounded-md border border-dashed border-border py-8 text-center text-ink-muted space-y-1.5">
                   <BookOpen className="mx-auto size-5 text-gold/60" />
-                  <p>Karakter ini belum memiliki daftar mantra.</p>
+                  <p>Karakter ini belum memiliki daftar spell.</p>
                 </div>
               )}
             </div>

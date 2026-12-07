@@ -579,10 +579,10 @@ const ITEM_GUIDE_CATALOG: GuidePattern[] = [
     },
   },
   {
-    keywords: ["spellbook", "kitab mantra"],
+    keywords: ["spellbook", "kitab spell"],
     guide: {
       purpose: {
-        id: "Buku catatan mantra milik Wizard — wajib untuk menyiapkan (Prepare) mantra setelah Long Rest dan menyalin mantra baru.",
+        id: "Buku catatan spell milik Wizard — wajib untuk menyiapkan (Prepare) spell setelah Long Rest dan menyalin spell baru.",
         en: "A Wizard's core tome used to prepare spells after a Long Rest and transcribe new spells.",
       },
       rule: {
@@ -595,11 +595,11 @@ const ITEM_GUIDE_CATALOG: GuidePattern[] = [
     keywords: ["arcane focus", "holy symbol", "druidic focus", "component pouch"],
     guide: {
       purpose: {
-        id: "Alat penyalur sihir yang menggantikan bahan material mantra gratis (yang tidak punya harga emas).",
+        id: "Alat penyalur sihir yang menggantikan bahan material spell gratis (yang tidak punya harga emas).",
         en: "Channeling tool that replaces free material components when casting spells.",
       },
       rule: {
-        id: "Cukup dipegang/dipakai saat merapal mantra berkomponen M (tanpa biaya GP).",
+        id: "Cukup dipegang/dipakai saat merapal spell berkomponen M (tanpa biaya GP).",
         en: "Hold or wear while casting spells with non-costly Material (M) components.",
       },
     },
@@ -625,7 +625,7 @@ const ITEM_GUIDE_CATALOG: GuidePattern[] = [
         en: "Musical instrument for Performance checks and serves as a Bard's Spellcasting Focus.",
       },
       rule: {
-        id: "Menggantikan komponen Material gratis mantra Bard; tambah Proficiency jika mahir alat musik ini.",
+        id: "Menggantikan komponen Material gratis spell Bard; tambah Proficiency jika mahir alat musik ini.",
         en: "Replaces free Material components for Bard spells; add Proficiency Bonus if proficient.",
       },
     },

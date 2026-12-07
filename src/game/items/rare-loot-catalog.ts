@@ -253,7 +253,7 @@ export const OFFICIAL_RARE_LOOT_CATALOG: OfficialRareLootItem[] = [
     armorClassBase: 17,
     magicBonus: 1,
     descriptionId:
-      "Zirah rantai berat berbalut mantra pelindung yang memberikan AC dasar 17.",
+      "Zirah rantai berat berbalut spell pelindung yang memberikan AC dasar 17.",
     descriptionEn: "Enchanted heavy chain mail armor granting AC 17.",
   },
   {

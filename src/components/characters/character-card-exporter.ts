@@ -390,7 +390,7 @@ export async function downloadCharacterCardPng(
   rightY += 28;
   ctx.fillStyle = "#5c4a28";
   ctx.font = "700 24px Georgia, serif";
-  ctx.fillText("MANTRA DIKUASAI", rightX + 28, rightY);
+  ctx.fillText("SPELL DIKUASAI", rightX + 28, rightY);
   ctx.fillStyle = "#c6a76b";
   ctx.fillRect(rightX + 28, rightY + 12, colW - 56, 2);
 
@@ -399,7 +399,7 @@ export async function downloadCharacterCardPng(
   const spellText =
     input.spellNames && input.spellNames.length > 0
       ? input.spellNames.slice(0, 14).join("  •  ")
-      : "Karakter non-penyihir atau belum menyiapkan mantra.";
+      : "Karakter non-penyihir atau belum menyiapkan spell.";
   drawWrappedText(ctx, spellText, rightX + 28, rightY + 52, colW - 56, 34, 8);
 
   // Footer

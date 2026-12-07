@@ -45,7 +45,7 @@ export const STORY_SCENE_VISUALS: Record<string, StorySceneVisuals> = {
           en: "Aged chapel parchment stamped with a cracked silver shield wax seal leaking faint violet wisps.",
         },
         dmNote: {
-          id: "Rahasia DM: Segel retak akibat mantra Necromancy murah Vexen—bukti makam dibobol dari luar, bukan Sir Aldren yang marah.",
+          id: "Rahasia DM: Segel retak akibat spell Necromancy murah Vexen—bukti makam dibobol dari luar, bukan Sir Aldren yang marah.",
           en: "DM Secret: Cracked by Vexen's cheap Necromancy—proves looters broke in rather than Aldren waking in wrath.",
         },
         imageUrl: "/items/surat-segel-perak.jpg",

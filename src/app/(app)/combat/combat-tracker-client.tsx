@@ -56,6 +56,7 @@ import {
   castCombatSpellAction,
   castShieldReactionAction,
   createEncounterAction,
+  createPvpDuelEncounterAction,
   deleteEncounterAction,
   dmAdjustCharacterSpellSlotAction,
   duplicateCombatantAction,
@@ -85,7 +86,15 @@ import {
   type ResolveAttackActionData,
 } from "./actions";
 import type { CombatConditionOrigin } from "@/game/combat/condition-meta";
+import { CombatConditionBadge } from "@/components/combat/combat-condition-badge";
+import { DuelVictoryDialog } from "@/components/combat/duel-victory-dialog";
 import { PartyGameOverDialog } from "@/components/combat/party-game-over-dialog";
+import {
+  isPvpDuelEncounter,
+  stripEncounterSystemTags,
+  type DuelVictoryPayload,
+} from "@/game/combat/duel-rules";
+import { stripCombatantSystemNotes } from "@/game/combat/spell-duration";
 import { applyHpDelta, DND_CONDITIONS } from "@/game/character/calculations";
 import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { sendCampaignClientBroadcast } from "@/lib/realtime/campaign-realtime-bus";
@@ -250,6 +259,22 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const [partyGameOver, setPartyGameOver] =
     useState<PartyGameOverPayload | null>(null);
   const [gameOverOpen, setGameOverOpen] = useState(false);
+  const [turnChangeNonce, setTurnChangeNonce] = useState(0);
+  const [duelOpen, setDuelOpen] = useState(false);
+  const [duelP1Id, setDuelP1Id] = useState<string>(
+    data.partyCharacters[0]?.id ?? "",
+  );
+  const [duelP2Id, setDuelP2Id] = useState<string>(
+    data.partyCharacters[1]?.id ?? "",
+  );
+  const [duelMapUrl, setDuelMapUrl] = useState<string>(
+    "/images/maps/kota_cobble_square.jpg",
+  );
+  const [duelArenaName, setDuelArenaName] = useState<string>("");
+  const [duelVictory, setDuelVictory] = useState<DuelVictoryPayload | null>(
+    null,
+  );
+  const [duelVictoryOpen, setDuelVictoryOpen] = useState(false);
   /** Holds target IDs whose visual HP bar drop is deferred until the player closes the HASIL DADU pop-up */
   const deferredHpTargetsRef = useRef<Set<string>>(new Set());
 
@@ -799,18 +824,36 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         const moverName =
           typeof meta.moverName === "string" ? meta.moverName : "Musuh";
         const triggers = Array.isArray(meta.triggers)
-          ? (meta.triggers as Array<{ enemyId?: string; enemyName?: string }>)
+          ? (meta.triggers as Array<{
+              enemyId?: string;
+              enemyName?: string;
+              enemyKind?: "pc" | "monster" | "npc";
+            }>)
           : [];
 
         if (data.isDm) {
-          const first = triggers[0];
-          if (encId && moverId && first?.enemyId && first?.enemyName) {
+          // DM ONLY receives Opportunity Attack modal when the REACTOR is a monster
+          // (when a player retreats out of 1 sq of a monster without Disengage).
+          // When a monster leaves a PC's 1 sq reach, ONLY that owning player rolls their OA!
+          const enc = data.encounters.find((e) => e.id === encId);
+          const monsterReactor = triggers.find((t) => {
+            if (!t.enemyId) return false;
+            if (t.enemyKind) return t.enemyKind === "monster";
+            const c = enc?.combatants.find((x) => x.id === t.enemyId);
+            return c?.kind === "monster";
+          });
+          if (
+            encId &&
+            moverId &&
+            monsterReactor?.enemyId &&
+            monsterReactor?.enemyName
+          ) {
             setPendingOpportunityAttack({
               encounterId: encId,
               moverId,
               moverName,
-              enemyId: first.enemyId,
-              enemyName: first.enemyName,
+              enemyId: monsterReactor.enemyId,
+              enemyName: monsterReactor.enemyName,
             });
           }
         } else if (encId && moverId) {
@@ -878,6 +921,19 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           setLiveEncounterPatches((prev) => ({
             ...prev,
             [go.encounterId]: { ...prev[go.encounterId], status: "completed" },
+          }));
+        }
+        return;
+      }
+
+      if (eventType === "combat" && source === "duel_victory" && meta) {
+        if (meta.duelVictory && typeof meta.duelVictory === "object") {
+          const dv = meta.duelVictory as DuelVictoryPayload;
+          setDuelVictory(dv);
+          setDuelVictoryOpen(true);
+          setLiveEncounterPatches((prev) => ({
+            ...prev,
+            [dv.encounterId]: { ...prev[dv.encounterId], status: "completed" },
           }));
         }
         return;
@@ -1022,7 +1078,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             ...prev,
             [key]: {
               sourceName:
-                typeof meta.casterName === "string" ? meta.casterName : "Mantra",
+                typeof meta.casterName === "string" ? meta.casterName : "Spell",
               durationText:
                 typeof meta.durationText === "string"
                   ? meta.durationText
@@ -1255,6 +1311,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       if (eventType === "combat" && source.startsWith("turn_") && meta) {
         setPlayerOpportunityAttack(null);
         setPendingShieldPrompt(null);
+        setTurnChangeNonce((n) => n + 1);
         const encId = typeof meta.encounterId === "string" ? meta.encounterId : null;
         if (encId && typeof meta.roundNumber === "number" && typeof meta.activeTurnIndex === "number") {
           setLiveEncounterPatches((prev) => ({
@@ -1627,7 +1684,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     setEditTokenSize(
       sz === "small" || sz === "large" || sz === "huge" ? sz : "medium",
     );
-    setEditNotes(comb.notes ?? "");
+    setEditNotes(stripCombatantSystemNotes(comb.notes));
   }
 
   function handleSaveCombatantEdit(e: React.FormEvent) {
@@ -1899,15 +1956,23 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         res.data?.opportunityAttacks &&
         res.data.opportunityAttacks.length > 0
       ) {
-        const mover = activeEncounter.combatants.find((c) => c.id === combatantId);
-        const first = res.data.opportunityAttacks[0]!;
-        setPendingOpportunityAttack({
-          encounterId: activeEncounter.id,
-          moverId: combatantId,
-          moverName: mover?.name ?? "Pemain",
-          enemyId: first.enemyId,
-          enemyName: first.enemyName,
+        // DM ONLY receives the Opportunity Attack modal when the REACTOR is a monster
+        // (i.e. a player moved away from a monster). If a monster moved away from a PC,
+        // ONLY the owning player rolls their Opportunity Attack!
+        const monsterReactor = res.data.opportunityAttacks.find((t) => {
+          const c = activeEncounter.combatants.find((x) => x.id === t.enemyId);
+          return c?.kind === "monster";
         });
+        if (monsterReactor) {
+          const mover = activeEncounter.combatants.find((c) => c.id === combatantId);
+          setPendingOpportunityAttack({
+            encounterId: activeEncounter.id,
+            moverId: combatantId,
+            moverName: mover?.name ?? "Pemain",
+            enemyId: monsterReactor.enemyId,
+            enemyName: monsterReactor.enemyName,
+          });
+        }
       }
     });
   }
@@ -2132,8 +2197,36 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     });
   }
 
+  function handleCreatePvpDuel(e: React.FormEvent) {
+    e.preventDefault();
+    if (!data.activeCampaignId) return;
+    if (!duelP1Id || !duelP2Id || duelP1Id === duelP2Id) {
+      toast.error("Pilih 2 pemain berbeda untuk memulai Duel 1v1.");
+      return;
+    }
+    startTransition(async () => {
+      const res = await createPvpDuelEncounterAction({
+        campaignId: data.activeCampaignId!,
+        player1CharacterId: duelP1Id,
+        player2CharacterId: duelP2Id,
+        mapImageUrl: duelMapUrl.trim() || null,
+        arenaName: duelArenaName.trim() || null,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal memulai Duel 1v1.");
+        return;
+      }
+      toast.success("⚔️ Arena Duel 1v1 (Non-Lethal Sparring) siap!");
+      setDuelOpen(false);
+      setDuelArenaName("");
+      if (res.data?.id) setSelectedEncId(res.data.id);
+      router.refresh();
+    });
+  }
+
   function handleStepTurn(direction: "next" | "prev" | "next_round") {
     if (!activeEncounter || activeEncounter.combatants.length === 0) return;
+    setTurnChangeNonce((n) => n + 1);
     const count = activeEncounter.combatants.length;
     const curIdx = Math.min(activeEncounter.active_turn_index, count - 1);
     let nextRound = activeEncounter.round_number;
@@ -2419,7 +2512,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     const { targets, defaultTarget } = getFilteredAttackTargets(
       attacker,
       activeEncounter.combatants,
-      data.isDm,
+      data.isDm || isPvpDuelEncounter(activeEncounter),
     );
     const chosenTargetId =
       preselectedTargetId && targets.some((t) => t.id === preselectedTargetId)
@@ -2851,7 +2944,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         outcomeLabel: d.passed ? "KONSENTRASI BERTAHAN!" : "KONSENTRASI PUTUS!",
         outcomeTone: d.passed ? "success" : "fail",
         extraLine: d.passed
-          ? "Mantra konsentrasi tetap aktif"
+          ? "Spell konsentrasi tetap aktif"
           : "Status Konsentrasi otomatis dilepas",
       });
       if (useLandscapePortalStore.getState().isFullscreen) {
@@ -2956,7 +3049,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     if (!activeEncounter || !caster.character_id) return;
     const pc = partyCharMap.get(caster.character_id);
     if (!pc || pc.spells.length === 0) {
-      toast.info(`${caster.name} belum memiliki mantra di Spellbook.`);
+      toast.info(`${caster.name} belum memiliki spell di Spellbook.`);
       return;
     }
     const firstSpell =
@@ -2984,7 +3077,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     const { defaultTarget } = getFilteredAttackTargets(
       caster,
       activeEncounter.combatants,
-      data.isDm,
+      data.isDm || isPvpDuelEncounter(activeEncounter),
     );
     setSpellCaster(caster);
     setSelectedSpellId(firstSpell.spellId);
@@ -3307,12 +3400,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           encounterId: activeEncounter.id,
           attackerCombatantId: opts.caster.id,
           targetCombatantId: effectiveTarget.id,
-          weaponName: chosenSpell ? `✨ ${chosenSpell.name}` : "✨ Mantra",
+          weaponName: chosenSpell ? `✨ ${chosenSpell.name}` : "✨ Spell",
           inventoryItemId: null,
           spellId: opts.spellId,
         });
         if (!res.ok) {
-          const msg = res.error ?? "Gagal mengajukan mantra ke DM.";
+          const msg = res.error ?? "Gagal mengajukan spell ke DM.";
           if (useLandscapePortalStore.getState().isFullscreen) {
             useLandscapePortalStore.getState().showInStageToast(msg, "error");
           } else {
@@ -3321,7 +3414,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           return;
         }
         setSpellCaster(null);
-        const okMsg = `✨ Ajuan mantra (${chosenSpell?.name ?? "Mantra"} → ${effectiveTarget.name}) terkirim ke DM!`;
+        const okMsg = `✨ Ajuan spell (${chosenSpell?.name ?? "Spell"} → ${effectiveTarget.name}) terkirim ke DM!`;
         if (useLandscapePortalStore.getState().isFullscreen) {
           useLandscapePortalStore.getState().showInStageToast(okMsg, "info");
         } else {
@@ -3331,7 +3424,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       return;
     }
 
-    recordTurnUndoPoint(`Mantra (${opts.caster.name})`);
+    recordTurnUndoPoint(`Spell (${opts.caster.name})`);
     startTransition(async () => {
       const res = await castCombatSpellAction({
         campaignId: data.activeCampaignId!,
@@ -3342,7 +3435,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         rollMode: opts.rollMode ?? "normal",
       });
       if (!res.ok || !res.data) {
-        const msg = res.error ?? "Gagal merapal mantra.";
+        const msg = res.error ?? "Gagal merapal spell.";
         if (useLandscapePortalStore.getState().isFullscreen) {
           useLandscapePortalStore.getState().showInStageToast(msg, "error");
         } else {
@@ -3747,6 +3840,32 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   </Button>
                 </ActionTooltip>
                 <ActionTooltip
+                  title="Duel 1v1 (PvP Sparring)"
+                  content="Buat arena Duel 1v1 Non-Lethal antar 2 pemain party — Anti Friendly-Fire otomatis dibuka & pemenang diumumkan saat lawan 0 HP."
+                >
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={data.partyCharacters.length < 2}
+                    onClick={() => {
+                      if (!duelP1Id && data.partyCharacters[0]) {
+                        setDuelP1Id(data.partyCharacters[0].id);
+                      }
+                      if (
+                        (!duelP2Id || duelP2Id === duelP1Id) &&
+                        data.partyCharacters[1]
+                      ) {
+                        setDuelP2Id(data.partyCharacters[1].id);
+                      }
+                      setDuelOpen(true);
+                    }}
+                    className="border-amber-400/60 bg-amber-500/15 text-amber-200 font-semibold hover:bg-amber-500/25 disabled:opacity-45"
+                  >
+                    <Swords className="size-4" /> Duel 1v1
+                  </Button>
+                </ActionTooltip>
+                <ActionTooltip
                   title="Susun Pertarungan Baru"
                   content="Pilih monster & hero party untuk membuat encounter baru dengan kalkulasi tingkat kesulitan otomatis."
                 >
@@ -3920,7 +4039,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   </div>
                   {activeEncounter.description && (
                     <p className="text-xs text-ink-secondary">
-                      {activeEncounter.description}
+                      {stripEncounterSystemTags(activeEncounter.description)}
                     </p>
                   )}
                 </div>
@@ -4511,7 +4630,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <p className="font-display text-sm font-bold text-amber-300">
-                          🔥 Saving Throw Mantra: {pendingSpellSave.spellName} (DC{" "}
+                          🔥 Saving Throw Spell: {pendingSpellSave.spellName} (DC{" "}
                           {pendingSpellSave.spellSaveDc} ·{" "}
                           {pendingSpellSave.saveAbility.toUpperCase()})
                         </p>
@@ -4629,6 +4748,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 onUndoTurn={handleFullTurnUndo}
                 onRedoTurn={handleFullTurnRedo}
                 activeRangeOverlay={activeRangeOverlay}
+                turnChangeNonce={turnChangeNonce}
               />
 
               {/* Initiative Order Combatant List */}
@@ -4793,15 +4913,16 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                   </GlossaryTerm>
                                 )}
                                 {comb.conditions.map((cond) => (
-                                  <GlossaryTerm
+                                  <CombatConditionBadge
                                     key={cond}
-                                    term={cond}
-                                    className="no-underline"
-                                  >
-                                    <Badge className="border border-crimson-soft bg-crimson-rpg/25 px-1.5 py-0 text-[10px] font-semibold text-parchment hover:bg-crimson-rpg/40">
-                                      {cond}
-                                    </Badge>
-                                  </GlossaryTerm>
+                                    condition={cond}
+                                    combatantNotes={comb.notes}
+                                    origin={
+                                      conditionOrigins[
+                                        `${comb.id}:${cond.trim().toLowerCase()}`
+                                      ]
+                                    }
+                                  />
                                 ))}
                               </div>
 
@@ -4871,7 +4992,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                   onClick={() => openSpellDialog(comb)}
                                   className="border border-sky-400/60 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35 font-semibold"
                                 >
-                                  <Sparkles className="size-3.5" /> Mantra
+                                  <Sparkles className="size-3.5" /> Spell
                                 </Button>
                               )}
                             <Button
@@ -5165,7 +5286,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                   {pc.spells.length > 0 && (
                                     <div className="flex flex-wrap items-center gap-1.5">
                                       <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase text-gold shrink-0">
-                                        <Sparkles className="size-3" /> Mantra:
+                                        <Sparkles className="size-3" /> Spell:
                                       </span>
                                       {pc.spells.slice(0, 8).map((sp) => (
                                         <SpellDetailTooltip
@@ -5971,10 +6092,11 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       weaponName: weaponNameForRange,
                       isRanged: activeWeaponForRange?.ranged,
                     });
+                    const isPvpDuelActive = isPvpDuelEncounter(activeEncounter);
                     const targetOptions = getFilteredAttackTargets(
                       attackAttacker,
                       activeEncounter.combatants,
-                      data.isDm,
+                      data.isDm || isPvpDuelActive,
                     ).targets.map((c) => {
                       const baseLabel =
                         !data.isDm && c.kind === "monster"
@@ -6106,7 +6228,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
                     <div className="space-y-1">
                       <Label htmlFor="atk-weapon" className="text-xs">
-                        Nama Senjata / Mantra (opsional)
+                        Nama Senjata / Spell (opsional)
                       </Label>
                       <Input
                         id="atk-weapon"
@@ -6290,7 +6412,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                         }).disabled,
                     );
                     const blockedByFriendlyFire = Boolean(
-                      !data.isDm && chosenTarget && chosenTarget.kind !== "monster",
+                      !data.isDm &&
+                        !isPvpDuelEncounter(activeEncounter) &&
+                        chosenTarget &&
+                        chosenTarget.kind !== "monster",
                     );
                     return (
                       <Button
@@ -6344,7 +6469,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 </DialogTitle>
                 <DialogDescription className="text-xs text-ink-secondary">
                   {isEditablePcToken
-                    ? "Edit Combat & Token, Inventori, Mantra & Slot, serta Stats & Koin pemain secara real-time."
+                    ? "Edit Combat & Token, Inventori, Spell & Slot, serta Stats & Koin pemain secara real-time."
                     : "Sesuaikan nama, HP, AC, Inisiatif, gambar token dari galeri aset, dan ukuran token di Battle Map."}
                 </DialogDescription>
               </DialogHeader>
@@ -6356,7 +6481,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                     [
                       ["combat", "⚔️ Combat & Token"],
                       ["bag", "🎒 Inventori"],
-                      ["spells", "✨ Mantra & Slot"],
+                      ["spells", "✨ Spell & Slot"],
                       ["stats", "📊 Stats & Koin"],
                     ] as const
                   ).map(([key, label]) => (
@@ -6770,8 +6895,14 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   : activeEncounter.combatants.filter((c) => {
                       if (c.id === spellCaster.id) return false;
                       if (!data.isDm && c.is_hidden) return false;
-                      // Anti Friendly-Fire: Players cannot target fellow PCs or allied NPCs with offensive spells
-                      if (!data.isDm && c.kind !== "monster") return false;
+                      // Anti Friendly-Fire: Players cannot target fellow PCs or allied NPCs with offensive spells (relaxed in PvP Duel 1v1!)
+                      if (
+                        !data.isDm &&
+                        !isPvpDuelEncounter(activeEncounter) &&
+                        c.kind !== "monster"
+                      ) {
+                        return false;
+                      }
                       return true;
                     });
               const spellRangeSpec = getSpellRangeSquares(chosenSpell?.rangeText);
@@ -6823,10 +6954,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       )}
                     >
                       <Sparkles className="size-4 text-sky-400" />
-                      Rapal Mantra — {spellCaster.name}
+                      Rapal Spell — {spellCaster.name}
                     </DialogTitle>
                     <DialogDescription className="text-xs text-ink-secondary">
-                      Pilih mantra &amp; target: dadu serangan, heal, damage, dan efek kondisi otomatis diproses sesuai aturan D&amp;D 5e.
+                      Pilih spell &amp; target: dadu serangan, heal, damage, dan efek kondisi otomatis diproses sesuai aturan D&amp;D 5e.
                     </DialogDescription>
                   </DialogHeader>
 
@@ -6836,9 +6967,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   >
                     <div className="min-w-0 space-y-3">
                       <div className="space-y-1">
-                        <Label className="text-xs text-parchment">Pilih Mantra</Label>
+                        <Label className="text-xs text-parchment">Pilih Spell</Label>
                         <FantasySelect
-                          aria-label="Pilih mantra combat"
+                          aria-label="Pilih spell combat"
                           value={chosenSpell?.spellId ?? ""}
                           onValueChange={(nextId) => {
                             setSelectedSpellId(nextId);
@@ -6918,14 +7049,14 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                               : "Target Musuh"}
                           </Label>
                           <FantasySelect
-                            aria-label="Target mantra"
+                            aria-label="Target spell"
                             value={spellTargetId}
                             onValueChange={setSpellTargetId}
                             options={spellTargetOptions}
                           />
                           {blockedSpellTarget && (
                             <p className="text-[10.5px] font-medium text-crimson-soft">
-                              🔴 Target di luar jangkauan mantra ({spellRangeSpec.label}).
+                              🔴 Target di luar jangkauan spell ({spellRangeSpec.label}).
                             </p>
                           )}
                         </div>
@@ -6975,12 +7106,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           {isPending && <Loader2 className="size-3.5 animate-spin" />}
                           <Sparkles className="size-3.5" />
                           {profile?.category === "attack"
-                            ? "Lempar Serangan Mantra!"
+                            ? "Lempar Serangan Spell!"
                             : profile?.category === "heal"
                               ? "Roll Heal & Pulihkan HP!"
                               : profile?.category === "save"
                                 ? "Rapal & Roll Damage!"
-                                : "Aktifkan Mantra"}
+                                : "Aktifkan Spell"}
                         </Button>
                       </DialogFooter>
                     </div>
@@ -7093,6 +7224,115 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         onOpenChange={setGameOverOpen}
         onResetEncounter={handleResetEncounter}
       />
+
+      {/* Non-Lethal PvP Duel 1v1 Victory Modal */}
+      <DuelVictoryDialog
+        payload={duelVictory}
+        open={duelVictoryOpen}
+        isDm={data.isDm}
+        isPending={isPending}
+        onOpenChange={setDuelVictoryOpen}
+        onResetDuel={handleResetEncounter}
+      />
+
+      {/* DM Modal: Create Duel 1v1 (PvP Non-Lethal Sparring) */}
+      {data.isDm && data.activeCampaignId && (
+        <Dialog open={duelOpen} onOpenChange={setDuelOpen}>
+          <DialogContent className="border-gold/55 bg-obsidian text-parchment sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="font-display text-lg text-gold-bright flex items-center gap-2">
+                <Swords className="size-4 text-gold" /> Mulai Duel 1v1 (PvP Sparring)
+              </DialogTitle>
+              <DialogDescription className="text-xs text-ink-secondary">
+                Pilih 2 pemain dari party dan peta arena. Anti Friendly-Fire dibuka khusus untuk arena ini — saat salah satu mencapai 0 HP, duel langsung selesai secara <strong className="text-amber-300">Non-Lethal</strong> (pingsan, bukan mati permanen).
+              </DialogDescription>
+            </DialogHeader>
+            <form onSubmit={handleCreatePvpDuel} className="space-y-3">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs text-parchment">Pemain 1 (Sisi Kiri)</Label>
+                  <FantasySelect
+                    size="sm"
+                    value={duelP1Id}
+                    onValueChange={setDuelP1Id}
+                    options={data.partyCharacters.map((c) => ({
+                      value: c.id,
+                      label: `${c.name} (Lv ${c.level} · HP ${c.hit_points_current}/${c.hit_points_max})`,
+                    }))}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs text-parchment">Pemain 2 (Sisi Kanan)</Label>
+                  <FantasySelect
+                    size="sm"
+                    value={duelP2Id}
+                    onValueChange={setDuelP2Id}
+                    options={data.partyCharacters.map((c) => ({
+                      value: c.id,
+                      label: `${c.name} (Lv ${c.level} · HP ${c.hit_points_current}/${c.hit_points_max})`,
+                      disabled: c.id === duelP1Id,
+                    }))}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="duel-arena-name" className="text-xs text-parchment">
+                  Nama Arena (opsional)
+                </Label>
+                <Input
+                  id="duel-arena-name"
+                  value={duelArenaName}
+                  onChange={(e) => setDuelArenaName(e.target.value)}
+                  placeholder="cth. Arena Latih Tanding Alun-Alun"
+                  className="bg-surface border-border text-xs h-8"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs text-parchment">Peta Arena Battle Map</Label>
+                <StoryAssetPicker
+                  kind="battle_map"
+                  value={duelMapUrl}
+                  onChange={setDuelMapUrl}
+                  userId={data.userId}
+                  compact
+                />
+              </div>
+
+              <DialogFooter className="pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setDuelOpen(false)}
+                  className="border-border bg-abyss text-parchment"
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={
+                    isPending ||
+                    !duelP1Id ||
+                    !duelP2Id ||
+                    duelP1Id === duelP2Id
+                  }
+                  className="bg-gold text-abyss font-bold hover:bg-gold-bright"
+                >
+                  {isPending ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Swords className="size-4" />
+                  )}
+                  Mulai Duel 1v1!
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

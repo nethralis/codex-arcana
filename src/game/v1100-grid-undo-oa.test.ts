@@ -130,7 +130,7 @@ describe("v1.10.0 — 1 sq = 10 ft Balance, Full Turn Undo & Opportunity Attack"
 
   it("Full Turn Undo & Redo restores token position, Dash/action economy, target HP, and spell slots together", () => {
     const beforeSnap: FullTurnUndoSnapshot = {
-      label: "Mantra (Qeifry)",
+      label: "Spell (Qeifry)",
       combatants: [
         {
           combatantId: "pc-1",

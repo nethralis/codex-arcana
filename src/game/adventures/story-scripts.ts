@@ -176,7 +176,7 @@ export const MERCUSUAR_KABUT_IMPROV: DmImprovCheatSheet = {
         en: "Wavers if the party shows genuine empathy for his lost family.",
       },
       ifSuspicious: {
-        id: "Tetap berlindung di belakang Penjaga Kubur sambil menjaga jarak mantra.",
+        id: "Tetap berlindung di belakang Penjaga Kubur sambil menjaga jarak spell.",
         en: "Holds behind his Armored Tomb Guard at spellcasting range.",
       },
       ifThreatened: {

@@ -484,7 +484,7 @@ export function PrintableCharacterSheet({
             {spells.length > 0 && (
               <section className="rounded border border-[#c6a76b] bg-white p-3 space-y-1.5 text-xs">
                 <h2 className="border-b border-[#e5d9be] pb-1 font-display text-xs font-bold uppercase tracking-wider text-[#7a5d29]">
-                  Kitab Mantra ({spells.length})
+                  Kitab Spell ({spells.length})
                 </h2>
                 <div className="flex flex-wrap gap-1.5">
                   {spells.map((sp) => (

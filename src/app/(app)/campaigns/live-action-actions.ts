@@ -277,8 +277,13 @@ export async function resolvePlayerActionProposalAction(
       getRuleset("dnd5e-2024").skills.map((s) => s.key),
     );
     const isKnownSkill = Boolean(rawKey && knownSkillKeys.has(rawKey));
+    const validAbilityKeys = new Set(["str", "dex", "con", "int", "wis", "cha"]);
     const checkType = isKnownSkill ? ("skill" as const) : ("ability" as const);
-    const skillKey = isKnownSkill ? rawKey : "wis";
+    const skillKey = isKnownSkill
+      ? rawKey
+      : validAbilityKeys.has(rawKey)
+        ? rawKey
+        : "wis";
     const checkLabel =
       d.label || resolveSkillCheckLabel(checkType, skillKey, "dnd5e-2024");
 
@@ -432,7 +437,7 @@ export async function castCharacterSpellInCombatAction(
   if (!parsed.success) {
     return {
       ok: false,
-      error: parsed.error.issues[0]?.message ?? "Data mantra tidak valid.",
+      error: parsed.error.issues[0]?.message ?? "Data spell tidak valid.",
     };
   }
 

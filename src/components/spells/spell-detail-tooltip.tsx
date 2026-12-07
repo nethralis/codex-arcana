@@ -101,7 +101,7 @@ export function SpellDetailTooltip({
           aria-label={
             locale === "en"
               ? `Spell details for ${spell.name}`
-              : `Detail mantra ${spell.name}`
+              : `Detail spell ${spell.name}`
           }
           className={cn(
             "inline underline decoration-dotted decoration-gold/55 underline-offset-4 cursor-help hover:decoration-gold-bright transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-gold rounded-xs",
@@ -129,17 +129,25 @@ export function SpellDetailTooltip({
               variant="outline"
               className="border-gold/40 bg-gold/10 text-[9.5px] text-gold-bright shrink-0"
             >
-              {spell.level === 0 ? "Cantrip" : `Lv ${spell.level}`}
+              {spell.level === 0 ? (
+                <GlossaryTerm term="cantrip">Cantrip</GlossaryTerm>
+              ) : (
+                `Lv ${spell.level}`
+              )}
             </Badge>
           </div>
           <div className="flex flex-wrap items-center gap-1 text-[10px] text-ink-muted">
-            {spell.school && <span>{spell.school}</span>}
+            {spell.school && (
+              <GlossaryTerm term={spell.school.toLowerCase()}>
+                {spell.school}
+              </GlossaryTerm>
+            )}
             {spell.concentration && (
               <Badge
                 variant="outline"
                 className="border-sky-400/40 bg-sky-500/10 px-1 py-0 text-[9px] text-sky-200"
               >
-                Concentration
+                <GlossaryTerm term="concentration">Concentration</GlossaryTerm>
               </Badge>
             )}
             {spell.ritual && (
@@ -147,7 +155,7 @@ export function SpellDetailTooltip({
                 variant="outline"
                 className="border-emerald-400/40 bg-emerald-500/10 px-1 py-0 text-[9px] text-emerald-200"
               >
-                Ritual
+                <GlossaryTerm term="ritual">Ritual</GlossaryTerm>
               </Badge>
             )}
           </div>

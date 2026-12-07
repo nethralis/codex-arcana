@@ -74,6 +74,10 @@ import {
   formatSpellQuickSummary,
   hasAnyEligibleSpellForTurn,
 } from "@/game/combat/spell-mechanics";
+import {
+  isOffensiveOpponent,
+  isPvpDuelEncounter,
+} from "@/game/combat/duel-rules";
 import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
@@ -193,6 +197,8 @@ interface BattleMapPanelProps {
     label: string;
     range: TacticalRangeSpec;
   } | null;
+  /** Incremented whenever DM/Player advances or rewinds turns so the 10s turn timer resets reliably */
+  turnChangeNonce?: number;
 }
 
 /** Formats a compact token label (max 12 chars by default) for mobile & fullscreen readability. */
@@ -381,9 +387,16 @@ export function BattleMapPanel({
   onExecuteOpportunityAttack,
   onDismissOpportunityAttack,
   activeRangeOverlay = null,
+  turnChangeNonce = 0,
 }: BattleMapPanelProps) {
   // Grid 16×9 is always enabled automatically on Battle Map
   const showGrid = true;
+  const isPvpDuel = isPvpDuelEncounter(encounter);
+  const TURN_TIMER_SECONDS = 10;
+  const [turnTimerState, setTurnTimerState] = useState<{
+    key: string;
+    seconds: number;
+  }>({ key: "", seconds: TURN_TIMER_SECONDS });
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [isLandscape, setIsLandscape] = useState(false);
@@ -431,7 +444,7 @@ export function BattleMapPanel({
     Record<string, { x: number; y: number }>
   >({});
 
-  // Toggle Targeting Mode (⚔️ Serang / ✨ Mantra) — direct map targeting without blocking modal!
+  // Toggle Targeting Mode (⚔️ Serang / ✨ Spell) — direct map targeting without blocking modal!
   const [targetingMode, setTargetingMode] = useState<{
     kind: "attack" | "spell";
     actorId: string;
@@ -795,6 +808,53 @@ export function BattleMapPanel({
       ? activeTurnCombatant
       : null;
 
+  const myOwnedCombatant = useMemo(() => {
+    if (isDm) return null;
+    if (myActiveTurnCombatant) return myActiveTurnCombatant;
+    return (
+      visibleCombatants.find(
+        (c) =>
+          c.kind === "pc" &&
+          c.character_id !== null &&
+          ownedCharSet.has(c.character_id),
+      ) ?? null
+    );
+  }, [isDm, myActiveTurnCombatant, visibleCombatants, ownedCharSet]);
+
+  const isPlayerWaitingTurn =
+    !isDm &&
+    encounter.status === "active" &&
+    !myActiveTurnCombatant &&
+    Boolean(myOwnedCombatant);
+
+  // 10-Second Turn Timer: derives clean 10s reset whenever activeTurnId, round, or DM turn-step nonce changes!
+  const turnTimerKey = `${encounter.id}:${encounter.round_number}:${activeTurnId ?? ""}:${encounter.status}:${turnChangeNonce}`;
+  const turnSecondsLeft =
+    turnTimerState.key === turnTimerKey
+      ? turnTimerState.seconds
+      : TURN_TIMER_SECONDS;
+
+  const isPcTurnActiveForTimer =
+    encounter.status === "active" &&
+    Boolean(activeTurnId) &&
+    activeTurnCombatant?.kind === "pc" &&
+    (activeTurnCombatant.hp_current ?? 0) > 0;
+
+  useEffect(() => {
+    if (!isPcTurnActiveForTimer) return;
+    const timerId = window.setInterval(() => {
+      setTurnTimerState((prev) => {
+        const current =
+          prev.key === turnTimerKey ? prev.seconds : TURN_TIMER_SECONDS;
+        return {
+          key: turnTimerKey,
+          seconds: current > 0 ? current - 1 : 0,
+        };
+      });
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [isPcTurnActiveForTimer, turnTimerKey]);
+
   // Compute remaining movement (sq) & reachable 16x9 cells for Chess/Fire Emblem highlight (0% server load)
   const movementHighlightCombatant = isDm
     ? activeTurnCombatant
@@ -873,7 +933,17 @@ export function BattleMapPanel({
     );
     const originCell = percentToGridCell(originPos.x, originPos.y);
     const enemyCells = visibleCombatants
-      .filter((c) => c.kind === "monster" && c.hp_current > 0)
+      .filter(
+        (c) =>
+          c.hp_current > 0 &&
+          isOffensiveOpponent({
+            attackerKind: myActiveTurnCombatant.kind,
+            attackerId: myActiveTurnCombatant.id,
+            targetKind: c.kind,
+            targetId: c.id,
+            isPvpDuel,
+          }),
+      )
       .map((c) => {
         const p = computeDefaultTokenPos(c, visibleCombatants);
         return percentToGridCell(p.x, p.y);
@@ -900,13 +970,15 @@ export function BattleMapPanel({
     myActiveTurnCombatant,
     targetingMode,
     visibleCombatants,
+    isPvpDuel,
   ]);
 
-  // Active Quick-Weapon metadata + Auto 1-Tap Direct Attack emerald targets (when player's turn & Action ready)
+  // Active Quick-Weapon metadata + Auto 1-Tap Direct Attack emerald targets (also available in read/preview mode while waiting turn!)
+  const quickWeaponOwnerCombatant = myActiveTurnCombatant ?? myOwnedCombatant;
   const activeQuickWeaponMeta = useMemo(() => {
-    if (!myActiveTurnCombatant) return null;
-    const pc = myActiveTurnCombatant.character_id
-      ? partyCharMap.get(myActiveTurnCombatant.character_id) ?? null
+    if (!quickWeaponOwnerCombatant) return null;
+    const pc = quickWeaponOwnerCombatant.character_id
+      ? partyCharMap.get(quickWeaponOwnerCombatant.character_id) ?? null
       : null;
     const weapons = pc?.weapons ?? [];
     const matchedSelected =
@@ -928,6 +1000,7 @@ export function BattleMapPanel({
     if (
       !isDm &&
       encounter.status === "active" &&
+      myActiveTurnCombatant &&
       myActiveTurnCombatant.hp_current > 0 &&
       !myActiveTurnCombatant.action_used &&
       !targetingMode
@@ -938,7 +1011,18 @@ export function BattleMapPanel({
       );
       const originCell = percentToGridCell(originPos.x, originPos.y);
       for (const c of visibleCombatants) {
-        if (c.kind !== "monster" || c.hp_current <= 0) continue;
+        if (
+          c.hp_current <= 0 ||
+          !isOffensiveOpponent({
+            attackerKind: myActiveTurnCombatant.kind,
+            attackerId: myActiveTurnCombatant.id,
+            targetKind: c.kind,
+            targetId: c.id,
+            isPvpDuel: isPvpDuelEncounter({ description: encounter.description }),
+          })
+        ) {
+          continue;
+        }
         const cPos = computeDefaultTokenPos(c, visibleCombatants);
         const distSq = chebyshevGridDistance(
           originCell,
@@ -985,7 +1069,9 @@ export function BattleMapPanel({
       autoInRangeEnemyIds,
     };
   }, [
+    quickWeaponOwnerCombatant,
     myActiveTurnCombatant,
+    encounter.description,
     partyCharMap,
     selectedWeaponId,
     isDm,
@@ -1098,7 +1184,15 @@ export function BattleMapPanel({
       const inRangeTargetIds = new Set<string>();
       for (const c of visibleCombatants) {
         if (c.id === actor.id || c.hp_current <= 0) continue;
-        const isValidEnemy = isDm ? true : c.kind === "monster";
+        const isValidEnemy = isDm
+          ? true
+          : isOffensiveOpponent({
+              attackerKind: actor.kind,
+              attackerId: actor.id,
+              targetKind: c.kind,
+              targetId: c.id,
+              isPvpDuel,
+            });
         if (!isValidEnemy) continue;
         validTargetIds.add(c.id);
         const cPos = computeDefaultTokenPos(c, visibleCombatants);
@@ -1161,7 +1255,18 @@ export function BattleMapPanel({
 
       if (isOffensive) {
         if (c.id === actor.id || c.hp_current <= 0) continue;
-        if (!isDm && c.kind !== "monster") continue;
+        if (
+          !isDm &&
+          !isOffensiveOpponent({
+            attackerKind: actor.kind,
+            attackerId: actor.id,
+            targetKind: c.kind,
+            targetId: c.id,
+            isPvpDuel,
+          })
+        ) {
+          continue;
+        }
       } else if (isHeal) {
         if (!isDm && c.kind === "monster") continue;
       } else {
@@ -1197,7 +1302,7 @@ export function BattleMapPanel({
       spellProfile,
       spellSummary,
     };
-  }, [targetingMode, visibleCombatants, partyCharMap, isDm]);
+  }, [targetingMode, visibleCombatants, partyCharMap, isDm, isPvpDuel]);
 
   const effectiveRangeOverlay = useMemo(() => {
     if (targetingMeta) {
@@ -1293,7 +1398,7 @@ export function BattleMapPanel({
     }
     const pc = actor.character_id ? partyCharMap.get(actor.character_id) : null;
     if (!pc || pc.spells.length === 0) {
-      notifyMap(`${actor.name} belum memiliki mantra di Spellbook.`, "info");
+      notifyMap(`${actor.name} belum memiliki spell di Spellbook.`, "info");
       return;
     }
     const firstEligible = pc.spells.find(
@@ -1312,8 +1417,8 @@ export function BattleMapPanel({
     if (!firstEligible) {
       notifyMap(
         actor.action_used
-          ? "Action sudah terpakai dan tidak ada mantra Bonus Action yang tersedia."
-          : "Tidak ada mantra yang dapat dirapal saat ini (Slot habis).",
+          ? "Action sudah terpakai dan tidak ada spell Bonus Action yang tersedia."
+          : "Tidak ada spell yang dapat dirapal saat ini (Slot habis).",
         "info",
       );
       return;
@@ -1436,7 +1541,7 @@ export function BattleMapPanel({
       targetingMeta.spellProfile?.targetKind === "enemy";
     if (targetComb.id === actor.id && isEnemySpell) {
       notifyMap(
-        "Mantra/serangan ini wajib menargetkan MUSUH (bukan diri sendiri)!",
+        "Spell/serangan ini wajib menargetkan MUSUH (bukan diri sendiri)!",
         "info",
       );
       return true;
@@ -1450,7 +1555,7 @@ export function BattleMapPanel({
           "info",
         );
       } else {
-        notifyMap("Pilih dirimu atau rekan satu party untuk mantra ini.", "info");
+        notifyMap("Pilih dirimu atau rekan satu party untuk spell ini.", "info");
       }
       return true;
     }
@@ -1608,7 +1713,7 @@ export function BattleMapPanel({
     e.stopPropagation();
     suppressStageClickRef.current = true;
 
-    // Intercept token tap when Mode Bidik (⚔️ Serang / ✨ Mantra) is active!
+    // Intercept token tap when Mode Bidik (⚔️ Serang / ✨ Spell) is active!
     if (targetingMode && handleTargetingTokenTap(comb)) {
       window.setTimeout(() => {
         suppressStageClickRef.current = false;
@@ -1968,6 +2073,32 @@ export function BattleMapPanel({
           >
             {visibleCombatants.length}
           </Badge>
+          {isPvpDuel && (
+            <Badge className="border border-amber-400/60 bg-amber-500/20 text-[10px] font-bold text-amber-200">
+              ⚔️ Duel 1v1
+            </Badge>
+          )}
+          {encounter.status === "active" && isPcTurnActiveForTimer && (
+            <Badge
+              className={cn(
+                "font-mono text-[10px] font-bold border px-2 py-0.5 transition-colors",
+                turnSecondsLeft === 0
+                  ? "animate-pulse border-crimson-soft bg-crimson-rpg/90 text-parchment"
+                  : turnSecondsLeft <= 3
+                    ? "border-amber-400/80 bg-amber-500/25 text-amber-200"
+                    : "border-emerald-400/60 bg-emerald-950/75 text-emerald-200",
+              )}
+            >
+              {turnSecondsLeft === 0
+                ? "⏱️ Waktu Habis!"
+                : `⏱️ ${turnSecondsLeft} dtk`}
+            </Badge>
+          )}
+          {isPlayerWaitingTurn && (
+            <Badge className="border border-gold/45 bg-abyss/90 text-[10px] font-semibold text-amber-200 px-2 py-0.5">
+              ⏳ Tunggu giliranmu...
+            </Badge>
+          )}
           {isDm && (
             <div className="inline-flex items-center rounded border border-border bg-abyss p-0.5 text-[10px]">
               {(
@@ -2278,6 +2409,34 @@ export function BattleMapPanel({
                   })}
                 </div>
               </div>
+            )}
+
+            {/* Pill Timer Giliran (⏱️ 10 dtk / Waktu Habis!) & Pill Tunggu Giliranmu di Bar Atas Fullscreen */}
+            {isPvpDuel && (
+              <span className="pointer-events-auto shrink-0 rounded-full border border-amber-400/65 bg-amber-500/20 px-2 py-0.5 text-[9.5px] font-bold text-amber-200 backdrop-blur-md shadow">
+                ⚔️ Duel
+              </span>
+            )}
+            {encounter.status === "active" && isPcTurnActiveForTimer && (
+              <span
+                className={cn(
+                  "pointer-events-auto shrink-0 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-bold backdrop-blur-md shadow-lg whitespace-nowrap",
+                  turnSecondsLeft === 0
+                    ? "animate-pulse border-crimson-soft bg-crimson-rpg/95 text-parchment"
+                    : turnSecondsLeft <= 3
+                      ? "border-amber-400/80 bg-amber-950/90 text-amber-200"
+                      : "border-emerald-400/65 bg-emerald-950/88 text-emerald-200",
+                )}
+              >
+                {turnSecondsLeft === 0
+                  ? "⏱️ Waktu Habis!"
+                  : `⏱️ ${turnSecondsLeft} dtk`}
+              </span>
+            )}
+            {isPlayerWaitingTurn && (
+              <span className="pointer-events-auto shrink-0 rounded-full border border-gold/45 bg-obsidian/88 px-2 py-0.5 text-[9.5px] font-semibold text-amber-200 backdrop-blur-md shadow-lg whitespace-nowrap">
+                ⏳ Tunggu giliranmu...
+              </span>
             )}
 
             {/* Ultra-Compact Mode Bidik Pill moved into Top Bar (zero clutter at bottom of Battle Map!) */}
@@ -3077,7 +3236,11 @@ export function BattleMapPanel({
                 ),
               );
               const isEnemyForPlayer =
-                !isDm && selectedCombatant.kind === "monster";
+                !isDm &&
+                (selectedCombatant.kind === "monster" ||
+                  (isPvpDuel &&
+                    Boolean(myOwnedCombatant) &&
+                    selectedCombatant.id !== myOwnedCombatant?.id));
               const enemyHealth = formatEnemyHealthForPlayer(
                 selectedCombatant.hp_current,
                 selectedCombatant.hp_max,
@@ -3200,6 +3363,7 @@ export function BattleMapPanel({
                         <CombatConditionBadge
                           key={cond}
                           condition={cond}
+                          combatantNotes={selectedCombatant.notes}
                           compact
                           origin={
                             conditionOrigins?.[
@@ -3325,14 +3489,14 @@ export function BattleMapPanel({
                                     )}
                                   >
                                     {actionUsed && canCastAnySpell
-                                      ? "🟡 Mantra"
-                                      : "✨ Mantra"}
+                                      ? "🟡 Spell"
+                                      : "✨ Spell"}
                                   </Button>
                                 </div>
                                 {actionUsed && (
                                   <p className="text-center text-[10px] font-medium text-amber-300/90">
                                     {canCastAnySpell
-                                      ? "Action terpakai · Tersedia mantra Bonus Action"
+                                      ? "Action terpakai · Tersedia spell Bonus Action"
                                       : "Action giliran ini sudah terpakai"}
                                   </p>
                                 )}
@@ -3341,9 +3505,94 @@ export function BattleMapPanel({
                           })()}
                         </>
                       ) : (
-                        <p className="text-center text-[10px] text-ink-muted">
-                          Tombol Serang &amp; Mantra aktif saat giliranmu.
-                        </p>
+                        (() => {
+                          // Mode Preview/Baca saat bukan giliran pemain: tampilkan jarak & senjata/spell mana yang masuk jarak + kunci tombol eksekusi!
+                          const previewActor = myOwnedCombatant;
+                          const previewPc = previewActor?.character_id
+                            ? partyCharMap.get(previewActor.character_id) ?? null
+                            : null;
+                          const previewDistSq = previewActor
+                            ? chebyshevGridDistance(
+                                percentToGridCell(
+                                  computeDefaultTokenPos(previewActor, visibleCombatants).x,
+                                  computeDefaultTokenPos(previewActor, visibleCombatants).y,
+                                ),
+                                percentToGridCell(selPos.x, selPos.y),
+                              )
+                            : null;
+                          const inRangeWeapons =
+                            previewPc && previewDistSq !== null
+                              ? previewPc.weapons.filter(
+                                  (w) =>
+                                    previewDistSq <=
+                                    getWeaponRangeSquares(w.name, w.ranged).maxSq,
+                                )
+                              : [];
+                          const inRangeSpells =
+                            previewPc && previewDistSq !== null
+                              ? previewPc.spells.filter((sp) => {
+                                  const spRange = getSpellRangeSquares(sp.rangeText);
+                                  return spRange.maxSq > 0 && previewDistSq <= spRange.maxSq;
+                                })
+                              : [];
+                          return (
+                            <div className="space-y-1.5">
+                              {previewDistSq !== null && (
+                                <div className="rounded border border-border/75 bg-abyss/85 px-2 py-1 text-[10px] space-y-0.5">
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span className="text-ink-muted">Jarak darimu</span>
+                                    <span className="font-mono font-bold text-gold-bright">
+                                      {previewDistSq} sq
+                                    </span>
+                                  </div>
+                                  <p className="text-[9.5px] leading-snug text-ink-secondary">
+                                    {inRangeWeapons.length > 0 ? (
+                                      <span className="text-emerald-300">
+                                        ✓ Senjata masuk jarak:{" "}
+                                        {inRangeWeapons
+                                          .slice(0, 2)
+                                          .map((w) => w.name)
+                                          .join(", ")}
+                                      </span>
+                                    ) : (
+                                      <span className="text-amber-300/90">
+                                        ✗ Senjata belum masuk jarak
+                                      </span>
+                                    )}
+                                  </p>
+                                  {previewPc && previewPc.spells.length > 0 && (
+                                    <p className="text-[9.5px] leading-snug text-ink-secondary">
+                                      {inRangeSpells.length > 0 ? (
+                                        <span className="text-sky-300">
+                                          ✨ Spell masuk jarak:{" "}
+                                          {inRangeSpells
+                                            .slice(0, 2)
+                                            .map((s) => s.name)
+                                            .join(", ")}
+                                          {inRangeSpells.length > 2
+                                            ? ` +${inRangeSpells.length - 2}`
+                                            : ""}
+                                        </span>
+                                      ) : (
+                                        <span className="text-ink-muted">
+                                          Spell belum masuk jarak
+                                        </span>
+                                      )}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                              <Button
+                                type="button"
+                                size="xs"
+                                disabled
+                                className="w-full h-7 bg-abyss/80 border border-border/70 text-amber-200/85 text-[10.5px] font-semibold opacity-80 cursor-not-allowed"
+                              >
+                                ⏳ Tunggu giliranmu
+                              </Button>
+                            </div>
+                          );
+                        })()
                       )}
                     </div>
                   ) : isMyOwnActiveToken && myActiveTurnCombatant ? (
@@ -3421,8 +3670,8 @@ export function BattleMapPanel({
             !(
               !isDm &&
               encounter.status === "active" &&
-              myActiveTurnCombatant &&
-              myActiveTurnCombatant.hp_current > 0 &&
+              (myActiveTurnCombatant || myOwnedCombatant) &&
+              (myActiveTurnCombatant ?? myOwnedCombatant)!.hp_current > 0 &&
               activeQuickWeaponMeta
             )
           ) {
@@ -3430,16 +3679,22 @@ export function BattleMapPanel({
           }
 
           const portraitConsumables = activeQuickWeaponMeta?.pc?.consumables ?? [];
+          const portraitOwner = myActiveTurnCombatant ?? myOwnedCombatant;
 
           return (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gold/30 bg-obsidian/95 px-3 py-2 text-xs">
-              {/* Portrait Quick Weapon & Consumable Controls for Active Player */}
+              {/* Portrait Quick Weapon & Consumable Controls (Active Turn OR Read/Preview Mode while waiting) */}
               {!isDm &&
                 encounter.status === "active" &&
-                myActiveTurnCombatant &&
-                myActiveTurnCombatant.hp_current > 0 &&
+                portraitOwner &&
+                portraitOwner.hp_current > 0 &&
                 activeQuickWeaponMeta && (
-                  <div className="relative flex flex-wrap items-center gap-1.5">
+                  <div
+                    className={cn(
+                      "relative flex flex-wrap items-center gap-1.5",
+                      isPlayerWaitingTurn && "opacity-80",
+                    )}
+                  >
                     <div className="relative">
                       <button
                         type="button"
@@ -3530,7 +3785,9 @@ export function BattleMapPanel({
                       )}
                     </div>
 
-                    {onUseConsumable && portraitConsumables.length > 0 && (
+                    {onUseConsumable &&
+                      myActiveTurnCombatant &&
+                      portraitConsumables.length > 0 && (
                       <div className="relative">
                         <button
                           type="button"
@@ -3861,7 +4118,10 @@ export function BattleMapPanel({
       {/* Fullscreen Compact Non-Overlapping Bottom HUD: Left Active-Turn Pill + Right Targeting Bar / Swipeable Dock */}
       {expanded &&
         (() => {
-          const controlled = isDm ? activeTurnCombatant : myActiveTurnCombatant;
+          const controlled = isDm
+            ? activeTurnCombatant
+            : (myActiveTurnCombatant ?? (isPlayerWaitingTurn ? myOwnedCombatant : null));
+          const isPreviewDock = !isDm && isPlayerWaitingTurn && Boolean(controlled);
           const controlledPc = controlled?.character_id
             ? partyCharMap.get(controlled.character_id) ?? null
             : null;
@@ -3941,11 +4201,16 @@ export function BattleMapPanel({
               >
                 {!isDm &&
                   encounter.status === "active" &&
-                  myActiveTurnCombatant &&
-                  myActiveTurnCombatant.hp_current > 0 &&
+                  (myActiveTurnCombatant || myOwnedCombatant) &&
+                  (myActiveTurnCombatant ?? myOwnedCombatant)!.hp_current > 0 &&
                   activeQuickWeaponMeta &&
                   !targetingMode && (
-                    <div className="pointer-events-auto relative flex items-center gap-1">
+                    <div
+                      className={cn(
+                        "pointer-events-auto relative flex items-center gap-1",
+                        isPlayerWaitingTurn && "opacity-75",
+                      )}
+                    >
                       {/* Weapon Drop-Up Trigger & List (max 3 visible items + smooth hidden-scrollbar scroll!) */}
                       <div className="relative">
                         <button
@@ -4048,6 +4313,7 @@ export function BattleMapPanel({
 
                       {/* Quick Consumable (Potion) Drop-Up Trigger with 🟠 Bonus dot */}
                       {onUseConsumable &&
+                        myActiveTurnCombatant &&
                         (controlledPc?.consumables.length ?? 0) > 0 && (
                           <div className="relative">
                             <button
@@ -4485,9 +4751,14 @@ export function BattleMapPanel({
                 )}
 
                 {/* Single-Row Horizontally Swipeable Compact Game Dock */}
-                <div className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-gold/45 bg-obsidian/82 px-1.5 py-0.5 backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div
+                  className={cn(
+                    "pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-gold/45 bg-obsidian/82 px-1.5 py-0.5 backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden transition-opacity",
+                    isPreviewDock && "opacity-75",
+                  )}
+                >
                   {controlled ? (
-                    needsDeathSave && onRollDeathSave ? (
+                    needsDeathSave && onRollDeathSave && !isPreviewDock ? (
                       <Button
                         type="button"
                         size="xs"
@@ -4504,16 +4775,28 @@ export function BattleMapPanel({
                             type="button"
                             size="xs"
                             disabled={isPending}
+                            title={
+                              isPreviewDock
+                                ? "Mode preview: ketuk musuh untuk cek jarak senjata · aktif saat giliranmu"
+                                : undefined
+                            }
                             onClick={() => {
                               setClassTrayOpen(false);
+                              if (isPreviewDock) {
+                                notifyMap(
+                                  "⏳ Mode Preview — ketuk token musuh di peta untuk cek jarak senjata & spell!",
+                                  "info",
+                                );
+                                return;
+                              }
                               enterAttackTargeting(controlled);
                             }}
                             className={cn(
                               "relative shrink-0 h-6 px-2 text-[10px] font-bold whitespace-nowrap",
                               targetingMode?.kind === "attack"
                                 ? "bg-emerald-rpg text-parchment ring-1 ring-emerald-300"
-                                : !isDm && controlled.action_used
-                                  ? "border border-border bg-abyss/70 text-ink-muted opacity-60"
+                                : isPreviewDock || (!isDm && controlled.action_used)
+                                  ? "border border-border bg-abyss/70 text-ink-muted opacity-70"
                                   : "bg-gold text-abyss hover:bg-gold-bright",
                             )}
                           >
@@ -4528,28 +4811,39 @@ export function BattleMapPanel({
                           <Button
                             type="button"
                             size="xs"
-                            disabled={isPending || (!isDm && !hasEligibleSpell)}
+                            disabled={isPending || (!isDm && !isPreviewDock && !hasEligibleSpell)}
                             title={
-                              !isDm && !hasEligibleSpell
-                                ? controlled.action_used
-                                  ? "Action terpakai & tidak ada mantra Bonus Action"
-                                  : "Tidak ada mantra / slot tersisa"
-                                : undefined
+                              isPreviewDock
+                                ? "Mode preview: ketuk musuh untuk cek jarak spell · aktif saat giliranmu"
+                                : !isDm && !hasEligibleSpell
+                                  ? controlled.action_used
+                                    ? "Action terpakai & tidak ada spell Bonus Action"
+                                    : "Tidak ada spell / slot tersisa"
+                                  : undefined
                             }
                             onClick={() => {
                               setClassTrayOpen(false);
+                              if (isPreviewDock) {
+                                notifyMap(
+                                  "⏳ Mode Preview — ketuk token musuh di peta untuk cek jarak spell!",
+                                  "info",
+                                );
+                                return;
+                              }
                               enterSpellTargeting(controlled);
                             }}
                             className={cn(
                               "relative shrink-0 font-semibold h-6 px-2 text-[10px] whitespace-nowrap disabled:opacity-45",
                               targetingMode?.kind === "spell"
                                 ? "bg-sky-400 text-abyss ring-1 ring-sky-200"
-                                : onlyBonusSpellsLeft
-                                  ? "border border-orange-400/70 bg-orange-500/20 text-orange-200 hover:bg-orange-500/35"
-                                  : "border border-sky-400/60 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35",
+                                : isPreviewDock
+                                  ? "border border-sky-400/40 bg-sky-500/10 text-sky-200/80"
+                                  : onlyBonusSpellsLeft
+                                    ? "border border-orange-400/70 bg-orange-500/20 text-orange-200 hover:bg-orange-500/35"
+                                    : "border border-sky-400/60 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35",
                             )}
                           >
-                            {onlyBonusSpellsLeft ? "🟠 Mantra" : "✨ Mantra"}
+                            {onlyBonusSpellsLeft ? "🟠 Spell" : "✨ Spell"}
                             <span
                               aria-hidden="true"
                               className={cn(
@@ -4561,11 +4855,12 @@ export function BattleMapPanel({
                             />
                           </Button>
                         )}
-                        {/* 4 Basic Actions: Icon-Only (🏃 🛡️ 🌀 🤝) with 🟢 Action dot -> Opens ~260px Mini Confirmation Popup */}
+                        {/* 4 Basic Actions: Icon-Only (🏃 🛡️ 🌀 🤝) — Always tappable to read explanation even while waiting turn! */}
                         {onBasicAction &&
                           COMBAT_BASIC_ACTIONS.map((act) => {
                             const mini = BASIC_ACTION_MINI_CONFIRM_COPY[act.type];
-                            const disabledAction = !isDm && controlled.action_used;
+                            const disabledAction =
+                              !isDm && !isPreviewDock && controlled.action_used;
                             return (
                               <button
                                 key={act.type}
@@ -4597,7 +4892,9 @@ export function BattleMapPanel({
                                     ? "border-gold-bright bg-gold/25 text-gold-bright ring-1 ring-gold/60"
                                     : disabledAction
                                       ? "border-border/60 bg-abyss/50 text-ink-muted opacity-50"
-                                      : "border-border/85 bg-abyss/85 text-parchment hover:border-gold/60 hover:bg-gold/15",
+                                      : isPreviewDock
+                                        ? "border-border/70 bg-abyss/70 text-parchment/85 hover:border-gold/50"
+                                        : "border-border/85 bg-abyss/85 text-parchment hover:border-gold/60 hover:bg-gold/15",
                                 )}
                               >
                                 {mini.emoji}
@@ -4653,7 +4950,7 @@ export function BattleMapPanel({
                       </div>
                     ) : (
                       <span className="px-2.5 py-1 text-[10.5px] font-semibold text-amber-200 whitespace-nowrap">
-                        🛡️ Fase Formasi — Geser tokenmu untuk atur posisi
+                        🛡️ Fase Formasi — Menunggu DM mengatur posisi
                       </span>
                     )
                   ) : encounter.status === "completed" ? (
@@ -4662,7 +4959,7 @@ export function BattleMapPanel({
                     </span>
                   ) : (
                     <span className="px-2 py-1 text-[10.5px] text-ink-secondary whitespace-nowrap">
-                      ⏳ Tunggu giliranmu…
+                      👁️ Mode Preview
                     </span>
                   )}
                 </div>
@@ -4766,8 +5063,9 @@ export function BattleMapPanel({
                 <Button
                   type="button"
                   size="xs"
-                  disabled={isPending}
+                  disabled={isPending || (!isDm && !myActiveTurnCombatant)}
                   onClick={() => {
+                    if (!isDm && !myActiveTurnCombatant) return;
                     const pending = basicActionConfirm;
                     setBasicActionConfirm(null);
                     handleBasicActionTap(
@@ -4776,9 +5074,16 @@ export function BattleMapPanel({
                       pending.selectedHelpAllyId,
                     );
                   }}
-                  className="h-7 bg-gold px-3 text-[11px] font-bold text-abyss hover:bg-gold-bright"
+                  className={cn(
+                    "h-7 px-3 text-[11px] font-bold",
+                    !isDm && !myActiveTurnCombatant
+                      ? "bg-abyss border border-border text-amber-200/85 opacity-75 cursor-not-allowed"
+                      : "bg-gold text-abyss hover:bg-gold-bright",
+                  )}
                 >
-                  Pakai
+                  {!isDm && !myActiveTurnCombatant
+                    ? "⏳ Tunggu giliranmu"
+                    : "Pakai"}
                 </Button>
               </div>
             </div>

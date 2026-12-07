@@ -414,17 +414,17 @@ export function DmTokenPlayerTabs({
     );
   }
 
-  // TAB: ✨ MANTRA & SLOT
+  // TAB: ✨ SPELL & SLOT
   if (activeTab === "spells") {
     return (
       <div className="space-y-3 text-xs">
         <div className="rounded-md border border-purple-500/35 bg-abyss/80 p-2.5 space-y-2">
           <p className="font-semibold text-purple-200 flex items-center gap-1.5">
-            <Sparkles className="size-3.5 text-purple-300" /> Kontrol Slot Mantra (Real-Time)
+            <Sparkles className="size-3.5 text-purple-300" /> Kontrol Slot Spell (Real-Time)
           </p>
           {slotLevels.length === 0 ? (
             <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
-              <span>Karakter belum memiliki slot mantra aktif.</span>
+              <span>Karakter belum memiliki slot spell aktif.</span>
               <Button
                 type="button"
                 size="xs"
@@ -485,11 +485,11 @@ export function DmTokenPlayerTabs({
 
         <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
           <p className="text-[10.5px] font-semibold uppercase tracking-wider text-ink-muted">
-            Daftar Mantra ({detail.spells.length})
+            Daftar Spell ({detail.spells.length})
           </p>
           {detail.spells.length === 0 ? (
             <p className="rounded border border-dashed border-border py-4 text-center text-[11px] text-ink-muted">
-              Karakter ini belum mencatat mantra di Spellbook.
+              Karakter ini belum mencatat spell di Spellbook.
             </p>
           ) : (
             <div className="flex flex-wrap gap-1.5">

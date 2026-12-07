@@ -438,7 +438,7 @@ export function PlayerActionHub({
                 : "DM menolak ajuan aksimu.";
           if (source === "approved") {
             const pKind = typeof meta.kind === "string" ? meta.kind : "";
-            const pLabel = typeof meta.label === "string" ? meta.label : "Mantra";
+            const pLabel = typeof meta.label === "string" ? meta.label : "Spell";
             const pId =
               typeof meta.id === "string" ? meta.id : `spell-ok-${Date.now()}`;
             if (pKind === "spell" || pKind === "cantrip") {
@@ -449,7 +449,7 @@ export function PlayerActionHub({
                 encounterId: null,
                 attackerId: null,
                 targetId: null,
-                targetName: "Target Mantra",
+                targetName: "Target Spell",
                 actionLabel: pLabel,
                 inventoryItemId: null,
                 rollMode: "normal",
@@ -1039,7 +1039,7 @@ export function PlayerActionHub({
           rollMode: prompt.rollMode,
         });
         if (!res.ok || !res.data) {
-          toast.error(res.error ?? "Gagal merapal mantra.");
+          toast.error(res.error ?? "Gagal merapal spell.");
           return;
         }
         removeApprovedPrompt(prompt.requestId);
@@ -1104,7 +1104,7 @@ export function PlayerActionHub({
           mode: prompt.rollMode,
           modifier: 0,
           total: picked,
-          outcomeLabel: picked === 20 ? "NAT 20!" : picked === 1 ? "NAT 1!" : "MANTRA DIRAPAL!",
+          outcomeLabel: picked === 20 ? "NAT 20!" : picked === 1 ? "NAT 1!" : "SPELL DIRAPAL!",
           outcomeTone: picked === 20 ? "crit" : picked === 1 ? "fumble" : "success",
         });
         toast.success(`✨ ${prompt.actionLabel} berhasil dilempar (${picked})!`);
@@ -1561,7 +1561,7 @@ export function PlayerActionHub({
                             : "/spells"
                         }
                       >
-                        <Sparkles className="size-3.5" /> Siapkan Mantra
+                        <Sparkles className="size-3.5" /> Siapkan Spell
                       </Link>
                     </Button>
                     <Button
@@ -1987,14 +1987,14 @@ export function PlayerActionHub({
                 ⚔️ DM Mengizinkan!
               </DialogTitle>
               <DialogDescription className="sr-only">
-                Konfirmasi lempar dadu serangan atau mantra yang telah diizinkan DM.
+                Konfirmasi lempar dadu serangan atau spell yang telah diizinkan DM.
               </DialogDescription>
             </DialogHeader>
 
             <div className="rounded-md border border-gold/40 bg-abyss/85 px-2.5 py-1.5 space-y-1 text-[11px]">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-muted shrink-0">
-                  {activeApprovedPrompt.kind === "spell" ? "Mantra" : "Senjata"}
+                  {activeApprovedPrompt.kind === "spell" ? "Spell" : "Senjata"}
                 </span>
                 <span className="font-bold text-gold-bright truncate">
                   {activeApprovedPrompt.actionLabel}

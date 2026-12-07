@@ -18,6 +18,22 @@ export function parseDevAdminEmailWhitelist(
 }
 
 /**
+ * Checks whether an email belongs to a permanent Master Dev listed in `DEV_ADMIN_EMAILS`.
+ * Master Dev accounts are locked permanently and can NEVER have Dev access revoked.
+ */
+export function isMasterDevEmail(
+  email?: string | null,
+  envWhitelist?: string | null,
+): boolean {
+  const normalizedEmail = (email ?? "").trim().toLowerCase();
+  if (!normalizedEmail) return false;
+  const whitelist = parseDevAdminEmailWhitelist(
+    envWhitelist !== undefined ? envWhitelist : process.env.DEV_ADMIN_EMAILS,
+  );
+  return whitelist.includes(normalizedEmail);
+}
+
+/**
  * Pure dual-layer Dev Admin check:
  * Grants Dev access if EITHER:
  * 1. User's email is listed in `DEV_ADMIN_EMAILS` env whitelist (master failsafe), OR

@@ -477,7 +477,7 @@ export function DmActionHub({
         const summary =
           typeof meta.summary === "string"
             ? meta.summary
-            : "Mantra digunakan dalam pertarungan!";
+            : "Spell digunakan dalam pertarungan!";
         const actor =
           typeof meta.characterName === "string" ? meta.characterName : "Pemain";
         pushLog({

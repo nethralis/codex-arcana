@@ -578,6 +578,11 @@ export async function adjustCharacterHpAction(
   delta: number,
 ): Promise<CharacterActionResult> {
   const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
   const { data: char } = await supabase
     .from("characters")
     .select("campaign_id, hit_points_current, hit_points_max, hit_points_temp")
@@ -585,6 +590,22 @@ export async function adjustCharacterHpAction(
     .maybeSingle();
 
   if (!char) return { ok: false, error: "Character not found." };
+
+  // Anti-cheat: only DM can manually edit HP on a campaign character
+  if (char.campaign_id) {
+    const { data: membership } = await supabase
+      .from("campaign_members")
+      .select("role")
+      .eq("campaign_id", char.campaign_id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (membership?.role !== "dm") {
+      return {
+        ok: false,
+        error: "Hanya DM yang dapat mengubah HP secara manual. Gunakan Potion, Spell Heal, atau Rest.",
+      };
+    }
+  }
 
   const next = applyHpDelta(
     {
@@ -628,6 +649,31 @@ export async function setCharacterTempHpAction(
 ): Promise<CharacterActionResult> {
   const clamped = Math.min(Math.max(Math.trunc(tempHp), 0), 500);
   const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const { data: charMeta } = await supabase
+    .from("characters")
+    .select("campaign_id")
+    .eq("id", characterId)
+    .maybeSingle();
+  if (charMeta?.campaign_id) {
+    const { data: membership } = await supabase
+      .from("campaign_members")
+      .select("role")
+      .eq("campaign_id", charMeta.campaign_id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (membership?.role !== "dm") {
+      return {
+        ok: false,
+        error: "Hanya DM yang dapat mengatur Temp HP secara manual.",
+      };
+    }
+  }
+
   const { data: updated, error } = await supabase
     .from("characters")
     .update({ hit_points_temp: clamped })
@@ -1010,6 +1056,31 @@ export async function updateConditionsAndDeathSavesAction(
   },
 ): Promise<CharacterActionResult> {
   const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const { data: charMeta } = await supabase
+    .from("characters")
+    .select("campaign_id")
+    .eq("id", characterId)
+    .maybeSingle();
+  if (charMeta?.campaign_id) {
+    const { data: membership } = await supabase
+      .from("campaign_members")
+      .select("role")
+      .eq("campaign_id", charMeta.campaign_id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (membership?.role !== "dm") {
+      return {
+        ok: false,
+        error: "Hanya DM yang dapat mengubah kondisi atau Death Saves secara manual.",
+      };
+    }
+  }
+
   const { error } = await supabase
     .from("characters")
     .update({

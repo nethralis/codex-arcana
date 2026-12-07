@@ -147,7 +147,7 @@ export function getClassStarterPackItems(
       weight: 1,
       properties: ["Spellcasting Focus"],
       description:
-        "Amulet/emblem suci yang berfungsi sebagai Spellcasting Focus untuk Cleric & Paladin (menggantikan komponen material mantra biasa).",
+        "Amulet/emblem suci yang berfungsi sebagai Spellcasting Focus untuk Cleric & Paladin (menggantikan komponen material spell biasa).",
     });
   }
 
@@ -160,20 +160,20 @@ export function getClassStarterPackItems(
       weight: 1,
       properties: ["Spellcasting Focus"],
       description:
-        "Tongkat sihir, kristal, atau orb sebagai Spellcasting Focus untuk Wizard, Sorcerer, dan Warlock (menggantikan bahan mantra biasa).",
+        "Tongkat sihir, kristal, atau orb sebagai Spellcasting Focus untuk Wizard, Sorcerer, dan Warlock (menggantikan bahan spell biasa).",
     });
   }
 
   if (slug === "wizard") {
     items.push({
       key: "spellbook",
-      name: "Spellbook (Buku Mantra)",
+      name: "Spellbook (Buku Spell)",
       category: "gear",
       quantity: 1,
       weight: 3,
       properties: ["Wizard Essential"],
       description:
-        "Buku kulit berisi catatan mantra Wizard milikmu. Digunakan setiap selesai Long Rest untuk menyiapkan daftar mantra harian.",
+        "Buku kulit berisi catatan spell Wizard milikmu. Digunakan setiap selesai Long Rest untuk menyiapkan daftar spell harian.",
     });
   }
 
@@ -186,7 +186,7 @@ export function getClassStarterPackItems(
       weight: 1,
       properties: ["Spellcasting Focus"],
       description:
-        "Ranting mistletoe, totem kayu, atau tongkat yew yang menjadi Spellcasting Focus mantra alam Druid.",
+        "Ranting mistletoe, totem kayu, atau tongkat yew yang menjadi Spellcasting Focus spell alam Druid.",
     });
   }
 

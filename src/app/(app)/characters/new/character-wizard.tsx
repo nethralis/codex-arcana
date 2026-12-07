@@ -111,7 +111,7 @@ const STEPS = [
   { num: 5, title: "Abilities", labelId: "Atribut" },
   { num: 6, title: "Skills", labelId: "Skill" },
   { num: 7, title: "Equipment", labelId: "🎒 Perlengkapan" },
-  { num: 8, title: "Spells", labelId: "✨ Mantra" },
+  { num: 8, title: "Spells", labelId: "✨ Spell" },
   { num: 9, title: "Review", labelId: "Tinjau" },
 ] as const;
 
@@ -676,7 +676,7 @@ export function CharacterWizard({
             ).length;
             if (curLeveled >= officialSpellLimits.maxLeveledSpells) {
               toast.info(
-                `Kuota Mantra Lv 1+ resmi sudah penuh (${curLeveled}/${officialSpellLimits.maxLeveledSpells}). Lepas 1 mantra dulu atau aktifkan Mode Homebrew DM.`,
+                `Kuota Spell Lv 1+ resmi sudah penuh (${curLeveled}/${officialSpellLimits.maxLeveledSpells}). Lepas 1 spell dulu atau aktifkan Mode Homebrew DM.`,
               );
               return prev;
             }
@@ -1340,8 +1340,8 @@ export function CharacterWizard({
                           )}
                         >
                           {prof.isSpellcaster
-                            ? "✨ Pengguna Mantra"
-                            : "⚔️ Non-Mantra (Fisik)"}
+                            ? "✨ Pengguna Spell"
+                            : "⚔️ Non-Spell (Fisik)"}
                         </Badge>
                         <Badge
                           variant="outline"
@@ -1384,8 +1384,8 @@ export function CharacterWizard({
                         )}
                       >
                         {selectedClassProfile.isSpellcaster
-                          ? "✨ Pengguna Mantra"
-                          : "⚔️ Non-Mantra (Fisik)"}
+                          ? "✨ Pengguna Spell"
+                          : "⚔️ Non-Spell (Fisik)"}
                       </Badge>
                     </div>
                     <p className="text-xs text-ink-muted">
@@ -2236,12 +2236,12 @@ export function CharacterWizard({
               <div>
                 <h2 className="font-display text-xl font-semibold text-parchment flex items-center gap-2">
                   <Sparkles className="size-5 text-gold" />
-                  {t.builder.stepPrefix} 8 · ✨ Mantra ({selectedClass?.name ?? ""})
+                  {t.builder.stepPrefix} 8 · ✨ Spell ({selectedClass?.name ?? ""})
                 </h2>
                 <p className="text-xs text-ink-secondary">
                   {officialSpellLimits.isSpellcaster
-                    ? "Aturan resmi D&D 5e 2024: hanya mantra kelas ini yang ditampilkan sesuai kuota Cantrip & Mantra Lv 1+ pada level saat ini."
-                    : `${selectedClass?.name ?? "Kelas ini"} adalah kelas tempur fisik (Non-Mantra) yang mengandalkan kekuatan senjata & fitur kelas aktif.`}
+                    ? "Aturan resmi D&D 5e 2024: hanya spell kelas ini yang ditampilkan sesuai kuota Cantrip & Spell Lv 1+ pada level saat ini."
+                    : `${selectedClass?.name ?? "Kelas ini"} adalah kelas tempur fisik (Non-Spell) yang mengandalkan kekuatan senjata & fitur kelas aktif.`}
                 </p>
               </div>
 
@@ -2290,7 +2290,7 @@ export function CharacterWizard({
               <div className="rounded-lg border border-gold/40 bg-gradient-to-br from-[#231b0e] via-obsidian to-[#141a24] p-5 space-y-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge className="bg-amber-500/20 border border-amber-400/50 text-amber-200 text-xs">
-                    ⚔️ Non-Mantra (Kelas Fisik)
+                    ⚔️ Non-Spell (Kelas Fisik)
                   </Badge>
                   <span className="text-xs font-semibold text-gold-bright">
                     {selectedClassProfile.roleTag}
@@ -2373,7 +2373,7 @@ export function CharacterWizard({
                       )}
                     >
                       <GlossaryTerm term="spell_slot" className="no-underline">
-                        Mantra Lv 1+
+                        Spell Lv 1+
                       </GlossaryTerm>{" "}
                       {selectedLeveledSpellCount}/
                       {officialSpellLimits.maxLeveledSpells}
@@ -2385,7 +2385,7 @@ export function CharacterWizard({
                   <Input
                     value={spellSearch}
                     onChange={(e) => setSpellSearch(e.target.value)}
-                    placeholder="Cari mantra…"
+                    placeholder="Cari spell…"
                     className="h-7 w-48 bg-obsidian border-border text-xs"
                   />
                 </div>
@@ -2460,26 +2460,63 @@ export function CharacterWizard({
                               >
                                 {sp.name}
                               </SpellDetailTooltip>
-                              <span className="text-[10px] text-ink-muted">
-                                ·{" "}
-                                {sp.level === 0
-                                  ? t.builder.cantripLabel
-                                  : `Lv ${sp.level}`}
+                              <span
+                                onClick={(e) => e.stopPropagation()}
+                                className="text-[10px] text-ink-muted flex items-center gap-1"
+                              >
+                                <span>·</span>
+                                {sp.level === 0 ? (
+                                  <GlossaryTerm term="cantrip">
+                                    {t.builder.cantripLabel}
+                                  </GlossaryTerm>
+                                ) : (
+                                  <span>{`Lv ${sp.level}`}</span>
+                                )}
+                                <span>·</span>
+                                <GlossaryTerm term={sp.school.toLowerCase()}>
+                                  {sp.school}
+                                </GlossaryTerm>
                               </span>
                             </div>
-                            <div className="flex flex-wrap items-center gap-1">
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="flex flex-wrap items-center gap-1"
+                            >
                               <SpellActionBadge
                                 castingTime={sp.casting_time}
                                 spellName={sp.name}
                               />
                               <span
-                                onClick={(e) => e.stopPropagation()}
                                 className="inline-flex items-center rounded-full border border-border/80 bg-abyss/80 px-1.5 py-0.5 font-mono text-[9.5px] leading-none text-gold-bright"
                               >
                                 <GlossaryTerm term="sq" className="no-underline">
                                   📏 {rangeSqLabel}
                                 </GlossaryTerm>
                               </span>
+                              {sp.concentration && (
+                                <GlossaryTerm
+                                  term="concentration"
+                                  className="text-[9.5px] text-sky-300"
+                                >
+                                  Conc.
+                                </GlossaryTerm>
+                              )}
+                              {sp.ritual && (
+                                <GlossaryTerm
+                                  term="ritual"
+                                  className="text-[9.5px] text-emerald-300"
+                                >
+                                  Ritual
+                                </GlossaryTerm>
+                              )}
+                              {sp.components && (
+                                <GlossaryTerm
+                                  term="vsm"
+                                  className="font-mono text-[9.5px] text-ink-muted"
+                                >
+                                  {sp.components}
+                                </GlossaryTerm>
+                              )}
                             </div>
                           </div>
                           {picked ? (

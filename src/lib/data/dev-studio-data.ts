@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminSupabaseClient } from "@/lib/supabase/server";
+import { isMasterDevEmail } from "@/lib/auth/dev-admin";
 import {
   buildBuiltinGlobalAssetSeedRows,
   buildBuiltinRacePortraitSeedRows,
@@ -46,6 +47,15 @@ export async function getGlobalAssetsCatalog(): Promise<GlobalAssetRow[]> {
   }
 }
 
+export interface DevAccessUserRow {
+  id: string;
+  email: string | null;
+  displayName: string;
+  isDev: boolean;
+  isMasterDev: boolean;
+  createdAt: string;
+}
+
 export interface DevStudioWorkspaceData {
   racePortraits: GlobalRacePortraitRow[];
   globalAssets: GlobalAssetRow[];
@@ -53,6 +63,7 @@ export interface DevStudioWorkspaceData {
   monsters: MonsterRow[];
   spells: SpellRow[];
   species: Pick<SpeciesRow, "slug" | "name">[];
+  devUsers: DevAccessUserRow[];
   defaultRulesetId: string;
 }
 
@@ -155,6 +166,46 @@ export async function getDevStudioWorkspaceData(): Promise<DevStudioWorkspaceDat
     }
   }
 
+  // Load profiles + auth emails for the "👥 Kelola Akses Dev" tab
+  const [profilesRes, authUsersRes] = await Promise.all([
+    admin
+      .from("profiles")
+      .select("id, display_name, is_dev, created_at")
+      .order("created_at", { ascending: true })
+      .limit(300),
+    admin.auth.admin.listUsers({ page: 1, perPage: 300 }).catch(() => ({
+      data: { users: [] as Array<{ id: string; email?: string | null; created_at?: string }> },
+      error: null,
+    })),
+  ]);
+
+  const emailByUserId = new Map<string, string | null>();
+  for (const u of authUsersRes.data?.users ?? []) {
+    emailByUserId.set(u.id, u.email ?? null);
+  }
+
+  const devUsers: DevAccessUserRow[] = (profilesRes.data ?? [])
+    .map((p) => {
+      const email = emailByUserId.get(p.id) ?? null;
+      const isMaster = isMasterDevEmail(email);
+      return {
+        id: p.id,
+        email,
+        displayName:
+          (p.display_name && p.display_name.trim()) ||
+          email?.split("@")[0] ||
+          "Pengguna",
+        isDev: isMaster || Boolean((p as { is_dev?: boolean | null }).is_dev),
+        isMasterDev: isMaster,
+        createdAt: p.created_at,
+      };
+    })
+    .sort((a, b) => {
+      if (a.isMasterDev !== b.isMasterDev) return a.isMasterDev ? -1 : 1;
+      if (a.isDev !== b.isDev) return a.isDev ? -1 : 1;
+      return a.displayName.localeCompare(b.displayName);
+    });
+
   return {
     racePortraits,
     globalAssets,
@@ -162,6 +213,7 @@ export async function getDevStudioWorkspaceData(): Promise<DevStudioWorkspaceDat
     monsters: monstersRes.data ?? [],
     spells: spellsRes.data ?? [],
     species: speciesList,
+    devUsers,
     defaultRulesetId: "dnd5e-2024",
   };
 }

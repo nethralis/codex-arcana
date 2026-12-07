@@ -216,7 +216,7 @@ export const MAKAM_KSATRIA_SCENES: StoryScene[] = [
             dc: 10,
             classTags: ["Wizard", "Sorcerer", "Warlock"],
             onSuccess: {
-              id: "Kalian mengenali benang Necromancy pasar gelap—mantra pemecah segel ini pasti dirapal oleh pencuri makam yang membawa lilin ritual ungu.",
+              id: "Kalian mengenali benang Necromancy pasar gelap—spell pemecah segel ini pasti dirapal oleh pencuri makam yang membawa lilin ritual ungu.",
               en: "You recognize black-market Necromancy—this ward-breaker was cast by looters using purple ritual candles.",
             },
             onFailure: {

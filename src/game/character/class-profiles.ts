@@ -26,7 +26,7 @@ export const CLASS_PROFILES_5E2024: Record<string, ClassProfile5e2024> = {
     ],
     cons: [
       "Jangkauan jarak jauh terbatas dan rentan terhadap Saving Throw mental (WIS/INT)",
-      "Tidak bisa merapal mantra selama Rage aktif",
+      "Tidak bisa merapal spell selama Rage aktif",
     ],
     martialSpotlight:
       "Tanpa Spell Slot pun Barbarian adalah monster garis depan! Rage memangkas setengah damage fisik musuh sambil menambah bonus damage di tiap ayunan senjata, membuatmu hampir mustahil dijatuhkan di awal hingga akhir pertarungan.",
@@ -37,7 +37,7 @@ export const CLASS_PROFILES_5E2024: Record<string, ClassProfile5e2024> = {
     spellcasterKind: "full",
     roleTag: "Support, Kontrol & Master Skill",
     pros: [
-      "Full Spellcaster serbaguna dengan mantra kontrol, buff, dan healing",
+      "Full Spellcaster serbaguna dengan spell kontrol, buff, dan healing",
       "Bardic Inspiration menyelamatkan serangan & saving throw kritis teman",
       "Jack of All Trades & Expertise membuatmu unggul di hampir semua Skill Check",
     ],
@@ -52,12 +52,12 @@ export const CLASS_PROFILES_5E2024: Record<string, ClassProfile5e2024> = {
     spellcasterKind: "full",
     roleTag: "Healer Utama, Buffer & Pejuang Suci",
     pros: [
-      "Full Spellcaster dengan healing terbaik & mantra Radiant (Guiding Bolt, Spirit Guardians)",
+      "Full Spellcaster dengan healing terbaik & spell Radiant (Guiding Bolt, Spirit Guardians)",
       "Bisa memakai Armor sedang/berat + Perisai sehingga jauh lebih tangguh dari penyihir biasa",
       "Channel Divinity memberi efek pemulihan atau pengusir Undead tanpa habiskan Spell Slot",
     ],
     cons: [
-      "Banyak mantra kuat membutuhkan Concentration sehingga harus jaga posisi",
+      "Banyak spell kuat membutuhkan Concentration sehingga harus jaga posisi",
       "Ketergantungan tinggi pada Wisdom dan manajemen Spell Slot",
     ],
   },
@@ -68,12 +68,12 @@ export const CLASS_PROFILES_5E2024: Record<string, ClassProfile5e2024> = {
     roleTag: "Pengendali Alam & Shapeshifter",
     pros: [
       "Wild Shape mengubahmu menjadi satwa dengan tambahan Temp HP & utilitas eksplorasi",
-      "Mantra kontrol medan (Entangle, Spike Growth) & healing sangat fleksibel",
-      "Bisa mengganti daftar mantra yang disiapkan setiap selesai Long Rest",
+      "Spell kontrol medan (Entangle, Spike Growth) & healing sangat fleksibel",
+      "Bisa mengganti daftar spell yang disiapkan setiap selesai Long Rest",
     ],
     cons: [
-      "Banyak mantra andalan menggunakan Concentration",
-      "Kurva belajar lebih tinggi karena mengelola mantra sekaligus bentuk Wild Shape",
+      "Banyak spell andalan menggunakan Concentration",
+      "Kurva belajar lebih tinggi karena mengelola spell sekaligus bentuk Wild Shape",
     ],
   },
   fighter: {
@@ -88,7 +88,7 @@ export const CLASS_PROFILES_5E2024: Record<string, ClassProfile5e2024> = {
     ],
     cons: [
       "Utilitas di luar pertarungan (sihir/investigasi) lebih terbatas",
-      "Tidak punya mantra area (AoE) kecuali memilih subkelas Eldritch Knight",
+      "Tidak punya spell area (AoE) kecuali memilih subkelas Eldritch Knight",
     ],
     martialSpotlight:
       "Fighter tidak butuh Spell Slot untuk mendominasi Battle Map! Dengan zirah penuh, Second Wind untuk bertahan hidup, dan Action Surge untuk menggandakan serangan dalam 1 giliran, Fighter tetap stabil 100% kuat bahkan saat para penyihir sudah kehabisan slot sihir.",
@@ -121,7 +121,7 @@ export const CLASS_PROFILES_5E2024: Record<string, ClassProfile5e2024> = {
       "Aura of Protection (Lv 6+) melindungi seluruh party dari Saving Throw musuh",
     ],
     cons: [
-      "Half-caster dengan jumlah Spell Slot terbatas — harus bijak antara Smite dan mantra",
+      "Half-caster dengan jumlah Spell Slot terbatas — harus bijak antara Smite dan spell",
       "Mobilitas & serangan jarak jauh lemah",
     ],
   },
@@ -133,7 +133,7 @@ export const CLASS_PROFILES_5E2024: Record<string, ClassProfile5e2024> = {
     pros: [
       "Damage jarak jauh/melee tajam dengan Hunter's Mark + Weapon Mastery",
       "Unggul dalam eksplorasi, Perception, Stealth, dan melacak jejak musuh",
-      "Half-caster dengan mantra utilitas & healing darurat (Cure Wounds, Goodberry)",
+      "Half-caster dengan spell utilitas & healing darurat (Cure Wounds, Goodberry)",
     ],
     cons: [
       "Banyak kemampuan inti bersaing memakai Bonus Action & Concentration",
@@ -163,13 +163,13 @@ export const CLASS_PROFILES_5E2024: Record<string, ClassProfile5e2024> = {
     spellcasterKind: "full",
     roleTag: "Perapal Sihir Bawaan & Metamagic Burst",
     pros: [
-      "Innate Sorcery & Metamagic memperkuat, menggandakan, atau mempercepat mantra",
+      "Innate Sorcery & Metamagic memperkuat, menggandakan, atau mempercepat spell",
       "Jumlah Cantrip awal terbanyak (4 Cantrip di Lv 1) + CON Saving Throw bawaan",
       "Potensi damage area (AoE) dan burst sihir sangat tinggi",
     ],
     cons: [
       "HP terkecil (d6) dan tanpa profisiensi zirah",
-      "Pilihan mantra yang disiapkan lebih ketat daripada Wizard",
+      "Pilihan spell yang disiapkan lebih ketat daripada Wizard",
     ],
   },
   warlock: {
@@ -191,11 +191,11 @@ export const CLASS_PROFILES_5E2024: Record<string, ClassProfile5e2024> = {
     slug: "wizard",
     isSpellcaster: true,
     spellcasterKind: "full",
-    roleTag: "Sarjana Sihir & Kolektor Mantra Terluas",
+    roleTag: "Sarjana Sihir & Kolektor Spell Terluas",
     pros: [
-      "Daftar mantra paling luas dan kuat di seluruh D&D (damage, kontrol, utilitas, Ritual)",
+      "Daftar spell paling luas dan kuat di seluruh D&D (damage, kontrol, utilitas, Ritual)",
       "Arcane Recovery memulihkan Spell Slot terpakai saat istirahat singkat",
-      "Bisa menyalin mantra baru dari gulungan ke Spellbook sepanjang campaign",
+      "Bisa menyalin spell baru dari gulungan ke Spellbook sepanjang campaign",
     ],
     cons: [
       "HP paling rapuh (d6) dan tanpa profisiensi zirah — sangat butuh perlindungan tank",
@@ -242,7 +242,7 @@ export const SUBCLASS_MECHANIC_SUMMARIES: Record<
   "eldritch-knight": {
     headline: "Ksatria Pedang & Sihir Pelindung",
     features: [
-      "Spellcasting (Lv 3): Membuka mantra Wizard (Shield, Absorb Elements, Booming Blade) yang bisa dipakai bersama zirah berat.",
+      "Spellcasting (Lv 3): Membuka spell Wizard (Shield, Absorb Elements, Booming Blade) yang bisa dipakai bersama zirah berat.",
       "War Bond (Lv 3): Mengikat senjata agar tak bisa dilucuti dan bisa dipanggil ke tangan via Bonus Action.",
     ],
   },
@@ -276,25 +276,25 @@ export const SUBCLASS_MECHANIC_SUMMARIES: Record<
   "arcane-trickster": {
     headline: "Ilusi, Tipu Daya & Mage Hand",
     features: [
-      "Spellcasting (Lv 3): Membuka mantra Ilusi & Enchantment Wizard + Mage Hand tak terlihat untuk mencopet & membuka kunci dari jauh.",
+      "Spellcasting (Lv 3): Membuka spell Ilusi & Enchantment Wizard + Mage Hand tak terlihat untuk mencopet & membuka kunci dari jauh.",
     ],
   },
   evoker: {
     headline: "Ahli Ledakan Elemen Aman Party",
     features: [
-      "Evocation Savant & Potent Cantrip (Lv 3): Cantrip tetap memberi setengah damage meski musuh sukses Saving Throw; mantra AoE bisa dibentuk agar tak melukai sekutu.",
+      "Evocation Savant & Potent Cantrip (Lv 3): Cantrip tetap memberi setengah damage meski musuh sukses Saving Throw; spell AoE bisa dibentuk agar tak melukai sekutu.",
     ],
   },
   abjurer: {
     headline: "Pelindung Arcane Ward",
     features: [
-      "Arcane Ward (Lv 3): Perisai sihir pelindung yang menyerap damage sebelum HP aslimu berkurang dan terisi ulang saat merapal mantra Abjuration.",
+      "Arcane Ward (Lv 3): Perisai sihir pelindung yang menyerap damage sebelum HP aslimu berkurang dan terisi ulang saat merapal spell Abjuration.",
     ],
   },
   "life-domain": {
     headline: "Penyembuh Utama Party",
     features: [
-      "Disciple of Life (Lv 3): Semua mantra healing memulihkan tambahan +2 + level mantra HP!",
+      "Disciple of Life (Lv 3): Semua spell healing memulihkan tambahan +2 + level spell HP!",
       "Preserve Life (Lv 3): Channel Divinity untuk memulihkan HP banyak sekutu sekaligus dalam radius 30 ft.",
     ],
   },
@@ -375,7 +375,7 @@ export const SUBCLASS_MECHANIC_SUMMARIES: Record<
     ],
   },
   fiend: {
-    headline: "Daya Tahan Iblis & Mantra Api",
+    headline: "Daya Tahan Iblis & Spell Api",
     features: [
       "Dark One's Blessing (Lv 3): Setiap kali musuh di dekatmu tumbang, kamu langsung mendapat Temporary HP (CHA mod + Level Warlock).",
     ],
@@ -389,13 +389,13 @@ export const SUBCLASS_MECHANIC_SUMMARIES: Record<
   moon: {
     headline: "Shapeshifter Tempur Utama",
     features: [
-      "Circle Forms (Lv 3): Berubah menjadi satwa tempur lebih kuat dengan AC tinggi, Temp HP besar (3 × Level Druid), dan tetap bisa merapal mantra tertentu.",
+      "Circle Forms (Lv 3): Berubah menjadi satwa tempur lebih kuat dengan AC tinggi, Temp HP besar (3 × Level Druid), dan tetap bisa merapal spell tertentu.",
     ],
   },
   land: {
     headline: "Perapal Sihir Alam & Recovery",
     features: [
-      "Circle Spells & Land's Aid (Lv 3): Mantra bioma selalu siap + aksi penyembuhan/damage area berbasis Wild Shape.",
+      "Circle Spells & Land's Aid (Lv 3): Spell bioma selalu siap + aksi penyembuhan/damage area berbasis Wild Shape.",
     ],
   },
 };

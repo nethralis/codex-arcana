@@ -231,7 +231,7 @@ export const MERCUSUAR_KABUT_SCENES: StoryScene[] = [
       {
         kind: "read_aloud",
         text: {
-          id: "Di ujung dermaga, cahaya hangat memancar dari pondok herbal milik [[tabib_elowen|Tabib Elowen]], seorang wanita berambut gelap dengan jubah hijau lumut yang sedang menggerus daun mint laut. “Jangan sentuh kristal ungu itu dengan tangan kosong!” serunya ramah namun sigap begitu melihat kalian mengamati kapal. “Dua puluh tahun lalu menara karang itu dibangun di atas makam pelaut karam—jika seseorang memanggil arwah mereka dengan garam mantra, kabut ini akan menyedot kesadaran siapa saja yang menatap apinya!”",
+          id: "Di ujung dermaga, cahaya hangat memancar dari pondok herbal milik [[tabib_elowen|Tabib Elowen]], seorang wanita berambut gelap dengan jubah hijau lumut yang sedang menggerus daun mint laut. “Jangan sentuh kristal ungu itu dengan tangan kosong!” serunya ramah namun sigap begitu melihat kalian mengamati kapal. “Dua puluh tahun lalu menara karang itu dibangun di atas makam pelaut karam—jika seseorang memanggil arwah mereka dengan garam spell, kabut ini akan menyedot kesadaran siapa saja yang menatap apinya!”",
           en: "At pier's end, warm light spills from the apothecary shack of [[tabib_elowen|Healer Elowen]], a dark-haired herbalist in moss-green robes grinding sea-mint. “Don't touch those violet crystals bare-handed!” she calls briskly as she spots you inspecting the hull. “Twenty years ago that reef tower was raised over a sunken sailors' graveyard—if someone is binding those spirits with spell-salt, the fog will drain the wits of anyone who stares into its lantern!”",
         },
       },
@@ -788,7 +788,7 @@ export const MERCUSUAR_KABUT_SCENES: StoryScene[] = [
             skillLabel: { id: "Intimidation", en: "Intimidation" },
             dc: 14,
             onSuccess: {
-              id: "Teriakan lantang kalian menggoyahkan kendali mantra garam di tubuh Vane—ia memulai pertempuran di /combat dalam keadaan ragu (Disadvantage inisiatif)!",
+              id: "Teriakan lantang kalian menggoyahkan kendali spell garam di tubuh Vane—ia memulai pertempuran di /combat dalam keadaan ragu (Disadvantage inisiatif)!",
               en: "Your bold challenge rattles the salt-spell binding Vane—he starts /combat with Disadvantage on Initiative!",
             },
             onFailure: {
@@ -889,7 +889,7 @@ export const MERCUSUAR_KABUT_SCENES: StoryScene[] = [
             },
           },
           {
-            id: "jurnal-wizard-mantra",
+            id: "jurnal-wizard-spell",
             label: { id: "Hafalkan Kata Pembalik Segel Lentera Malrik", en: "Memorize Malrik's Reverse-Seal Incantation" },
             rollMode: "check",
             checkType: "skill",
@@ -973,7 +973,7 @@ export const MERCUSUAR_KABUT_SCENES: StoryScene[] = [
         phrase: { id: "Lentera Arwah Hijau", en: "Green Soul Lantern" },
         category: "object",
         contextHint: {
-          id: "Mekanik kunci arena Boss: AC 12, HP 20, atau bisa dimatikan lewat tuas cermin / mantra pembalik.",
+          id: "Mekanik kunci arena Boss: AC 12, HP 20, atau bisa dimatikan lewat tuas cermin / spell pembalik.",
           en: "Key Boss arena mechanic: AC 12, 20 HP, or disable via mirror lever / reverse incantation.",
         },
         actions: [
@@ -996,7 +996,7 @@ export const MERCUSUAR_KABUT_SCENES: StoryScene[] = [
           },
           {
             id: "lentera-arcane-murni",
-            label: { id: "Ucapkan Mantra Pembalik dari Jurnal Malrik", en: "Cast the Reverse-Seal Chant from Malrik's Journal" },
+            label: { id: "Ucapkan Spell Pembalik dari Jurnal Malrik", en: "Cast the Reverse-Seal Chant from Malrik's Journal" },
             rollMode: "check",
             checkType: "skill",
             skillKey: "arcana",
@@ -1008,7 +1008,7 @@ export const MERCUSUAR_KABUT_SCENES: StoryScene[] = [
               en: "Green fire flashes gold instantly—Malrik eats 3d6 Radiant backlash and the Lantern of Revealing survives intact!",
             },
             onFailure: {
-              id: "Mantra melemahkan sinarnya setengah kekuatan, mengurangi aura kabut di arena.",
+              id: "Spell melemahkan sinarnya setengah kekuatan, mengurangi aura kabut di arena.",
               en: "The chant dims the beam by half, weakening the arena mist.",
             },
           },
@@ -1023,7 +1023,7 @@ export const MERCUSUAR_KABUT_SCENES: StoryScene[] = [
           en: "“The Salt Lantern Cult does not end in this tower—but you won't live to see what comes next!”",
         },
         contextHint: {
-          id: "BOSS perapal mantra Necromancy; lemah bila didekati petarung jarak dekat setelah Lentera padam.",
+          id: "BOSS perapal spell Necromancy; lemah bila didekati petarung jarak dekat setelah Lentera padam.",
           en: "Necromancer BOSS; vulnerable in melee once the Soul Lantern is disabled.",
         },
         actions: [

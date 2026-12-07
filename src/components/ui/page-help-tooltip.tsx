@@ -206,7 +206,7 @@ const PAGE_HELP_CONTENT: Record<PageHelpKey, Record<AppViewerRole, HelpCopy>> = 
       bullets: {
         id: [
           "Klik angka atribut, saving throw, atau skill mana pun untuk langsung melempar dadu 1d20.",
-          "Gunakan tombol Long Rest untuk memulihkan HP penuh dan mereset slot mantra.",
+          "Gunakan tombol Long Rest untuk memulihkan HP penuh dan mereset slot spell.",
           "Cetak lembar A4/PDF atau unduh Kartu PNG lewat menu di kanan atas.",
         ],
         en: [
@@ -222,7 +222,7 @@ const PAGE_HELP_CONTENT: Record<PageHelpKey, Record<AppViewerRole, HelpCopy>> = 
         id: [
           "Klik angka Inisiatif, Atribut, atau Skill untuk langsung melempar dadu 1d20 + bonus karaktermu.",
           "Catat Damage / Heal di kotak HP, dan klik Long Rest saat party beristirahat 8 jam.",
-          "Gunakan tab Serangan, Inventaris, dan Mantra untuk mengecek senjata & sihir selama bermain.",
+          "Gunakan tab Serangan, Inventaris, dan Spell untuk mengecek senjata & sihir selama bermain.",
         ],
         en: [
           "Click Initiative, Ability, or Skill numbers to roll 1d20 + your character's modifier.",
@@ -365,9 +365,9 @@ const PAGE_HELP_CONTENT: Record<PageHelpKey, Record<AppViewerRole, HelpCopy>> = 
       title: { id: "Kompendium Aturan (DM)", en: "Rules Compendium (DM)" },
       bullets: {
         id: [
-          "Cari cepat referensi Mantra, Bestiarium Monster, Senjata/Zirah, dan aturan dasar D&D 5e.",
+          "Cari cepat referensi Spell, Bestiarium Monster, Senjata/Zirah, dan aturan dasar D&D 5e.",
           "Tambahkan monster langsung ke encounter aktif atau buat monster kustom dari tab Monster.",
-          "Cocok dibuka di tengah sesi saat perlu cek efek mantra, harga item, atau stat monster.",
+          "Cocok dibuka di tengah sesi saat perlu cek efek spell, harga item, atau stat monster.",
         ],
         en: [
           "Look up Spells, Monster statblocks, Equipment, and core D&D 5e rules in seconds.",
@@ -380,9 +380,9 @@ const PAGE_HELP_CONTENT: Record<PageHelpKey, Record<AppViewerRole, HelpCopy>> = 
       title: { id: "Ensiklopedia D&D 5e", en: "D&D 5e Encyclopedia" },
       bullets: {
         id: [
-          "Pelajari daftar Mantra (Cantrip hingga Level 5) dan langsung tambahkan ke karaktermu.",
+          "Pelajari daftar Spell (Cantrip hingga Level 5) dan langsung tambahkan ke karaktermu.",
           "Cek daftar senjata, zirah, berat barang, dan daftar 18 Skill dasar D&D di tab Aturan.",
-          "Gunakan kotak pencarian dan tombol Filter untuk menemukan mantra sesuai kelasmu.",
+          "Gunakan kotak pencarian dan tombol Filter untuk menemukan spell sesuai kelasmu.",
         ],
         en: [
           "Browse Spells (Cantrips to Level 5) and add them straight to your character.",
@@ -394,12 +394,12 @@ const PAGE_HELP_CONTENT: Record<PageHelpKey, Record<AppViewerRole, HelpCopy>> = 
   },
   spells: {
     dm: {
-      title: { id: "Kitab Mantra (DM)", en: "Spellbook Reference (DM)" },
+      title: { id: "Kitab Spell (DM)", en: "Spellbook Reference (DM)" },
       bullets: {
         id: [
-          "Filter mantra berdasarkan kelas, level, aliran sihir, waktu cast, dan status Konsentrasi.",
-          "Tandai bintang Favorit pada mantra yang sering dipakai NPC penyihir atau Boss.",
-          "Klik kartu mantra untuk membaca jangkauan, durasi, dan efek di slot level tinggi.",
+          "Filter spell berdasarkan kelas, level, aliran sihir, waktu cast, dan status Konsentrasi.",
+          "Tandai bintang Favorit pada spell yang sering dipakai NPC penyihir atau Boss.",
+          "Klik kartu spell untuk membaca jangkauan, durasi, dan efek di slot level tinggi.",
         ],
         en: [
           "Filter spells by class, level, school, casting time, and Concentration.",
@@ -409,12 +409,12 @@ const PAGE_HELP_CONTENT: Record<PageHelpKey, Record<AppViewerRole, HelpCopy>> = 
       },
     },
     player: {
-      title: { id: "Kitab Mantra Pemain", en: "Player Spellbook" },
+      title: { id: "Kitab Spell Pemain", en: "Player Spellbook" },
       bullets: {
         id: [
-          "Pilih karaktermu di dropdown 'Tambahkan ke', lalu klik '+' untuk memasukkan mantra ke lembar karakter.",
-          "Cantrip (Level 0) bebas dipakai berkali-kali; mantra Level 1+ membutuhkan Slot Mantra.",
-          "Tandai bintang Favorit agar mantra andalanmu mudah ditemukan saat bertarung.",
+          "Pilih karaktermu di dropdown 'Tambahkan ke', lalu klik '+' untuk memasukkan spell ke lembar karakter.",
+          "Cantrip (Level 0) bebas dipakai berkali-kali; spell Level 1+ membutuhkan Slot Spell.",
+          "Tandai bintang Favorit agar spell andalanmu mudah ditemukan saat bertarung.",
         ],
         en: [
           "Select your hero in 'Assign to', then click '+' to add spells straight to your sheet.",
@@ -508,8 +508,8 @@ const PAGE_HELP_CONTENT: Record<PageHelpKey, Record<AppViewerRole, HelpCopy>> = 
       title: { id: "Bengkel Homebrew", en: "Homebrew Workshop" },
       bullets: {
         id: [
-          "Lihat item sihir, mantra, atau aturan rumah khusus yang dibagikan DM untuk campaign-mu.",
-          "Rancang ide mantra, senjata unik, atau latar belakang kustom lalu simpan untuk didiskusikan dengan DM.",
+          "Lihat item sihir, spell, atau aturan rumah khusus yang dibagikan DM untuk campaign-mu.",
+          "Rancang ide spell, senjata unik, atau latar belakang kustom lalu simpan untuk didiskusikan dengan DM.",
           "Gunakan filter kategori untuk menemukan konten buatan meja bermainmu dengan cepat.",
         ],
         en: [

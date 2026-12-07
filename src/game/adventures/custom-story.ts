@@ -198,7 +198,7 @@ export const BUILTIN_ASSETS = {
     { label: "Peti Harta Boss", url: "/items/srd/boss-treasure-chest.png" },
     { label: "Permata Amethyst", url: "/items/srd/amethyst-gem.png" },
     { label: "Kunci Emas", url: "/items/srd/gold-key.png" },
-    { label: "Gulungan Mantra", url: "/items/srd/spell-scroll.png" },
+    { label: "Gulungan Spell", url: "/items/srd/spell-scroll.png" },
   ],
 };
 

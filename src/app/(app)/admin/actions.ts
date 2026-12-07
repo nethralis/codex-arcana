@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requireDevAdminAction } from "@/lib/auth/dev-admin";
+import { isMasterDevEmail, requireDevAdminAction } from "@/lib/auth/dev-admin";
 import { createAdminSupabaseClient } from "@/lib/supabase/server";
 import {
   broadcastSystemAnnouncementServer,
@@ -651,7 +651,7 @@ export async function devSeedBuiltinAssetsAction(): Promise<
 }
 
 // =============================================================================
-// 4. TAB 4: Katalog Monster & Mantra Global CRUD
+// 4. TAB 4: Katalog Monster & Spell Global CRUD
 // =============================================================================
 
 const globalMonsterSchema = z.object({
@@ -807,7 +807,7 @@ const SPELL_SCHOOLS = [
 const globalSpellSchema = z.object({
   id: z.string().uuid().optional(),
   rulesetId: z.string().trim().default("dnd5e-2024"),
-  name: z.string().trim().min(1, "Nama mantra wajib diisi").max(140),
+  name: z.string().trim().min(1, "Nama spell wajib diisi").max(140),
   level: z.number().int().min(0).max(9).default(0),
   school: z.enum(SPELL_SCHOOLS).default("Evocation"),
   castingTime: z.string().trim().min(1).max(80).default("1 Action"),
@@ -817,7 +817,7 @@ const globalSpellSchema = z.object({
   concentration: z.boolean().default(false),
   ritual: z.boolean().default(false),
   classes: z.array(z.string().trim().min(1)).default(["wizard"]),
-  description: z.string().trim().min(1, "Deskripsi mantra wajib diisi").max(8000),
+  description: z.string().trim().min(1, "Deskripsi spell wajib diisi").max(8000),
   higherLevel: z.string().trim().max(2000).nullable().optional(),
 });
 
@@ -831,7 +831,7 @@ export async function devUpsertGlobalSpellAction(
   if (!parsed.success) {
     return {
       ok: false,
-      error: parsed.error.issues[0]?.message ?? "Data mantra tidak valid.",
+      error: parsed.error.issues[0]?.message ?? "Data spell tidak valid.",
     };
   }
   const d = parsed.data;
@@ -859,7 +859,7 @@ export async function devUpsertGlobalSpellAction(
       .single();
 
     if (error || !data) {
-      return { ok: false, error: error?.message ?? "Gagal memperbarui mantra." };
+      return { ok: false, error: error?.message ?? "Gagal memperbarui spell." };
     }
     revalidateGlobalCatalogPaths();
     return { ok: true, data };
@@ -897,7 +897,7 @@ export async function devUpsertGlobalSpellAction(
     .single();
 
   if (error || !data) {
-    return { ok: false, error: error?.message ?? "Gagal membuat mantra global." };
+    return { ok: false, error: error?.message ?? "Gagal membuat spell global." };
   }
   revalidateGlobalCatalogPaths();
   return { ok: true, data };
@@ -977,4 +977,67 @@ export async function devClearSystemAnnouncementAction(): Promise<DevActionResul
   }
 
   return { ok: true };
+}
+
+// =============================================================================
+// 7. KELOLA AKSES DEV (GRANT / REVOKE `profiles.is_dev` WITH MASTER DEV LOCK)
+// =============================================================================
+
+const setDevRoleSchema = z.object({
+  targetUserId: z.string().uuid("User ID tidak valid."),
+  isDev: z.boolean(),
+});
+
+export async function devSetUserDevRoleAction(input: {
+  targetUserId: string;
+  isDev: boolean;
+}): Promise<DevActionResult<{ targetUserId: string; isDev: boolean }>> {
+  const auth = await requireDevAdminAction();
+  if (!auth.ok) return { ok: false, status: auth.status, error: auth.error };
+
+  const parsed = setDevRoleSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Permintaan tidak valid.",
+    };
+  }
+
+  const admin = createAdminSupabaseClient();
+  const targetAuthRes = await admin.auth.admin
+    .getUserById(parsed.data.targetUserId)
+    .catch(() => ({ data: { user: null }, error: null }));
+
+  const targetEmail = targetAuthRes.data?.user?.email ?? null;
+
+  // Permanent Master Dev Protection: DEV_ADMIN_EMAILS accounts can NEVER be revoked!
+  if (isMasterDevEmail(targetEmail) && !parsed.data.isDev) {
+    return {
+      ok: false,
+      status: 403,
+      error:
+        "👑 Master Dev terkunci permanen (DEV_ADMIN_EMAILS) dan tidak dapat dicabut aksesnya oleh siapa pun.",
+    };
+  }
+
+  const { error } = await admin
+    .from("profiles")
+    .update({ is_dev: parsed.data.isDev })
+    .eq("id", parsed.data.targetUserId);
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message ?? "Gagal memperbarui akses Dev akun tersebut.",
+    };
+  }
+
+  revalidatePath("/admin");
+  return {
+    ok: true,
+    data: {
+      targetUserId: parsed.data.targetUserId,
+      isDev: parsed.data.isDev,
+    },
+  };
 }

@@ -398,12 +398,19 @@ export function calculateWeaponAttack(
         ? `1d20+${toHitModifier}`
         : `1d20${toHitModifier}`;
 
+  // Audit Level 1 Damage Fix: strip any pre-baked flat modifier (e.g. "1d8+3" -> "1d8")
+  // before applying `dmgMod` so ability modifiers are NEVER double-counted!
+  const rawDice = weapon.damageDice.trim();
+  const baseDamageDice = /^\d+d\d+/i.test(rawDice)
+    ? rawDice.replace(/\s*[+-]\s*\d+\s*$/, "").trim()
+    : rawDice;
+
   const damageNotation =
     dmgMod === 0
-      ? weapon.damageDice
+      ? baseDamageDice
       : dmgMod > 0
-        ? `${weapon.damageDice}+${dmgMod}`
-        : `${weapon.damageDice}${dmgMod}`;
+        ? `${baseDamageDice}+${dmgMod}`
+        : `${baseDamageDice}${dmgMod}`;
 
   return {
     name: weapon.name,

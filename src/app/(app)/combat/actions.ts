@@ -34,13 +34,16 @@ import {
   formatActiveSpellEffectDuration,
   parseSpellDurationRule,
   readActiveSpellEffects,
+  readFavoredEnemyUsed,
   removeConcentrationEffectsByCaster,
   stripCombatantSystemNotes,
   tickActiveSpellEffectsOnRoundAdvance,
   upsertActiveSpellEffect,
   writeActiveSpellEffects,
+  writeFavoredEnemyUsed,
   type ActiveSpellEffect,
 } from "@/game/combat/spell-duration";
+import { getRangerFavoredEnemyFreeCasts } from "@/game/character/class-progression";
 import {
   encodePvpDuelDescription,
   isPvpDuelEncounter,
@@ -5078,7 +5081,7 @@ export async function castCombatSpellAction(input: {
   const [charRes, abilRes] = await Promise.all([
     admin
       .from("characters")
-      .select("id, owner_id, name, level, spellcasting_ability, spell_slots")
+      .select("id, owner_id, name, level, class_slug, spellcasting_ability, spell_slots")
       .eq("id", caster.character_id)
       .maybeSingle(),
     admin
@@ -5214,12 +5217,29 @@ export async function castCombatSpellAction(input: {
     isMarkTransferSpell && caster.is_concentrating && deadMarkedEnemy,
   );
 
-  // Spend 1 Spell Slot if level > 0 (unless this is a free Hunter's Mark / Hex transfer!)
+  // Official D&D 5e 2024 Ranger Favored Enemy: 2× free casts of Hunter's Mark (3× at Lv 5, 4× at Lv 9) WITHOUT spending a Spell Slot!
+  const isHuntersMarkSpell =
+    profile.appliesCondition === "Hunter's Mark" ||
+    /hunter'?s\s*mark/i.test(sp.name);
+  const favoredEnemyQuota = isHuntersMarkSpell
+    ? getRangerFavoredEnemyFreeCasts(charRes.data.class_slug, charRes.data.level)
+    : 0;
+  const favoredEnemyUsedBefore = isHuntersMarkSpell
+    ? readFavoredEnemyUsed(caster.notes)
+    : 0;
+  const isFreeFavoredEnemyCast = Boolean(
+    isHuntersMarkSpell &&
+      !isFreeMarkTransfer &&
+      favoredEnemyQuota > 0 &&
+      favoredEnemyUsedBefore < favoredEnemyQuota,
+  );
+
+  // Spend 1 Spell Slot if level > 0 (unless this is a free Hunter's Mark transfer OR Ranger Favored Enemy free cast!)
   const effectiveSlotLevel = Math.max(
     sp.level,
     Number(input.castSlotLevel ?? sp.level) || sp.level,
   );
-  if (sp.level > 0 && !isFreeMarkTransfer) {
+  if (sp.level > 0 && !isFreeMarkTransfer && !isFreeFavoredEnemyCast) {
     const slots = {
       ...((charRes.data.spell_slots ?? {}) as Record<
         string,
@@ -5283,10 +5303,34 @@ export async function castCombatSpellAction(input: {
     }
     actionPatch.is_concentrating = true;
   }
+  let nextCasterNotes = caster.notes ?? null;
+  if (isFreeFavoredEnemyCast) {
+    nextCasterNotes = writeFavoredEnemyUsed(
+      caster.notes,
+      favoredEnemyUsedBefore + 1,
+    );
+    actionPatch.notes = nextCasterNotes;
+  }
   await admin
     .from("encounter_combatants")
     .update(actionPatch)
     .eq("id", caster.id);
+  if (isFreeFavoredEnemyCast) {
+    await broadcastCampaignEventServer(
+      input.campaignId,
+      "combat",
+      "fields_updated",
+      {
+        combatantId: caster.id,
+        encounterId: input.encounterId,
+        patch: {
+          notes: nextCasterNotes,
+          is_concentrating: true,
+          bonus_action_used: isBonus ? true : caster.bonus_action_used,
+        },
+      },
+    );
+  }
 
   // ── 1a. AUTO-HIT MULTI-DART SPELL (e.g. Magic Missile: 3× 1d4+1 Force, NO d20 vs AC!) ──
   if (profile.category === "attack" && profile.autoHitDarts) {
@@ -5931,9 +5975,15 @@ export async function castCombatSpellAction(input: {
   }
 
   const targetPart = target ? ` pada ${target.name}` : "";
+  const favoredEnemyRemaining = Math.max(
+    0,
+    favoredEnemyQuota - (favoredEnemyUsedBefore + 1),
+  );
   const summary = isFreeMarkTransfer
     ? `🎯 ${caster.name} memindahkan ${sp.name} (Gratis · Bonus Action)${targetPart}!`
-    : `✨ ${caster.name} mengaktifkan ${sp.name}${targetPart}!`;
+    : isFreeFavoredEnemyCast
+      ? `🎯 ${caster.name} menandai ${target?.name ?? "musuh"} dengan ${sp.name} (Favored Enemy Gratis — sisa ${favoredEnemyRemaining}/${favoredEnemyQuota}×)!`
+      : `✨ ${caster.name} mengaktifkan ${sp.name}${targetPart}!`;
 
   await admin.from("activity_log").insert([
     {
@@ -6595,4 +6645,43 @@ export async function createPvpDuelEncounterAction(input: {
 
   revalidatePath("/combat");
   return { ok: true, data: { id: encounter.id } };
+}
+
+/**
+ * DM 1-Click Action: Reset active player's 30-second combat turn timer without
+ * stepping backwards/forwards in turn order. Broadcasts `turn_timer_reset` live.
+ */
+export async function resetCombatTurnTimerAction(input: {
+  campaignId: string;
+  encounterId: string;
+}): Promise<CombatActionResult> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", input.campaignId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (membership?.role !== "dm") {
+    return { ok: false, error: "Hanya DM yang dapat mereset timer giliran." };
+  }
+
+  await broadcastCampaignEventServer(
+    input.campaignId,
+    "combat",
+    "turn_timer_reset",
+    {
+      encounterId: input.encounterId,
+      resetAt: Date.now(),
+    },
+  );
+
+  return { ok: true };
 }

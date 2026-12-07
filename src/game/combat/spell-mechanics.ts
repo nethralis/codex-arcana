@@ -53,6 +53,8 @@ export function evaluateSpellCastEligibility(opts: {
   reactionUsed?: boolean;
   spellSlots?: Record<string, { max: number; used: number }>;
   isDm?: boolean;
+  /** True for free casts such as Ranger Favored Enemy Hunter's Mark or free mark transfer */
+  isFreeCast?: boolean;
 }): {
   allowed: boolean;
   economy: SpellActionEconomy;
@@ -62,7 +64,7 @@ export function evaluateSpellCastEligibility(opts: {
   if (opts.isDm) {
     return { allowed: true, economy };
   }
-  if (opts.spellLevel > 0 && opts.spellSlots) {
+  if (!opts.isFreeCast && opts.spellLevel > 0 && opts.spellSlots) {
     const pool = opts.spellSlots[String(opts.spellLevel)];
     if (pool && pool.used >= pool.max) {
       return {

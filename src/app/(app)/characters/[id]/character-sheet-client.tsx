@@ -89,6 +89,10 @@ import { PageHelpTooltip } from "@/components/ui/page-help-tooltip";
 import {
   getNewlyUnlockedSkillsAtLevel,
 } from "@/game/character/class-profiles";
+import {
+  getClassProgressionTimeline,
+  getRangerFavoredEnemyFreeCasts,
+} from "@/game/character/class-progression";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { FactionReputationBadges } from "@/components/world/faction-reputation-badges";
 import type { CampaignFactionReputationSummary } from "@/game/world/faction-reputation";
@@ -1214,6 +1218,9 @@ export function CharacterSheetClient({
           <TabsTrigger value="features" className="shrink-0 text-xs">
             Fitur &amp; Catatan
           </TabsTrigger>
+          <TabsTrigger value="progression" className="shrink-0 text-xs">
+            📈 Progres Kelas
+          </TabsTrigger>
           <TabsTrigger value="history" className="shrink-0 text-xs">
             📜 Riwayat Aksi &amp; Item ({sheet.activityLogs.length})
           </TabsTrigger>
@@ -1661,6 +1668,128 @@ export function CharacterSheetClient({
                   );
                 })}
               </div>
+            );
+          })()}
+        </TabsContent>
+
+        {/* TAB: PROGRES KELAS PER LEVEL (Timeline + GlossaryTerm) */}
+        <TabsContent value="progression" className="space-y-4">
+          {(() => {
+            const timeline = getClassProgressionTimeline(character.class_slug);
+            const rangerFreeMarks = getRangerFavoredEnemyFreeCasts(
+              character.class_slug,
+              character.level,
+            );
+            const nextMilestone = timeline.find(
+              (f) => f.level > character.level,
+            );
+            return (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gold/35 bg-abyss/80 px-3.5 py-3">
+                  <div className="space-y-0.5">
+                    <h2 className="font-display text-base font-bold text-gold-bright">
+                      📈 Progres Kelas: {character.class_name ?? "Petualang"} (Level{" "}
+                      {character.level})
+                    </h2>
+                    <p className="text-xs text-ink-secondary">
+                      Ketuk nama fitur bergaris titik untuk melihat penjelasan ramah pemula.
+                      {nextMilestone && (
+                        <>
+                          {" "}
+                          Target terdekat:{" "}
+                          <strong className="text-gold-bright">
+                            Level {nextMilestone.level} ({nextMilestone.name})
+                          </strong>
+                          .
+                        </>
+                      )}
+                    </p>
+                  </div>
+                  {rangerFreeMarks > 0 && (
+                    <Badge className="border border-emerald-400/60 bg-emerald-500/15 text-emerald-200 text-xs font-semibold">
+                      🎯 Favored Enemy: {rangerFreeMarks}× Hunter&apos;s Mark Gratis
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  {timeline.map((feat, idx) => {
+                    const isUnlocked = feat.level <= character.level;
+                    const isNextLevel = feat.level === character.level + 1;
+                    return (
+                      <div
+                        key={`${feat.level}-${feat.name}-${idx}`}
+                        className={cn(
+                          "flex flex-col gap-1.5 rounded-md border px-3.5 py-2.5 sm:flex-row sm:items-start sm:justify-between transition-colors",
+                          isUnlocked
+                            ? "border-emerald-400/45 bg-emerald-950/15"
+                            : isNextLevel
+                              ? "border-gold/55 bg-gold/10"
+                              : "border-border/60 bg-abyss/50 opacity-65",
+                        )}
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={cn(
+                                "rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase",
+                                isUnlocked
+                                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
+                                  : isNextLevel
+                                    ? "bg-gold/25 text-gold-bright border border-gold/50"
+                                    : "bg-obsidian text-ink-muted border border-border",
+                              )}
+                            >
+                              Lv {feat.level}
+                            </span>
+                            <GlossaryTerm
+                              term={feat.glossaryKey}
+                              className={cn(
+                                "font-display text-sm font-bold",
+                                isUnlocked
+                                  ? "text-parchment"
+                                  : isNextLevel
+                                    ? "text-gold-bright"
+                                    : "text-ink-secondary",
+                              )}
+                            >
+                              {feat.name}
+                            </GlossaryTerm>
+                            <Badge
+                              variant="outline"
+                              className="border-border bg-obsidian px-1.5 py-0 text-[9.5px] text-ink-secondary"
+                            >
+                              {feat.tag}
+                            </Badge>
+                          </div>
+                          <p className="text-xs leading-relaxed text-ink-secondary">
+                            {feat.summary}
+                          </p>
+                        </div>
+
+                        <div className="shrink-0 pt-0.5">
+                          {isUnlocked ? (
+                            <Badge className="border border-emerald-400/55 bg-emerald-500/20 text-emerald-200 text-[10px] font-bold">
+                              ✓ Aktif di Level Saat Ini
+                            </Badge>
+                          ) : isNextLevel ? (
+                            <Badge className="border border-gold/60 bg-gold/20 text-gold-bright text-[10px] font-bold">
+                              🔓 Next Level (Lv {feat.level})
+                            </Badge>
+                          ) : (
+                            <Badge
+                              variant="outline"
+                              className="border-border bg-obsidian text-ink-muted text-[10px]"
+                            >
+                              🔒 Terkunci (Lv {feat.level})
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
             );
           })()}
         </TabsContent>

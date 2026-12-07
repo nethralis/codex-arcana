@@ -26,6 +26,7 @@ export interface ParsedSpellDurationRule {
 }
 
 const FX_TAG_REGEX = /\n?\[FX:([\s\S]*?)\]\s*$/;
+const FE_TAG_REGEX = /\n?\[FE:(\d+)\]/g;
 
 /**
  * Parses an SRD spell duration string into a combat duration rule:
@@ -80,7 +81,30 @@ export function stripCombatantSystemNotes(
   notes: string | null | undefined,
 ): string {
   if (!notes) return "";
-  return notes.replace(FX_TAG_REGEX, "").trim();
+  return notes.replace(FX_TAG_REGEX, "").replace(FE_TAG_REGEX, "").trim();
+}
+
+/** Reads Ranger Favored Enemy free Hunter's Mark casts already spent on this combatant. */
+export function readFavoredEnemyUsed(
+  notes: string | null | undefined,
+): number {
+  if (!notes) return 0;
+  const match = notes.match(/\[FE:(\d+)\]/);
+  return match?.[1] ? Math.max(0, Number.parseInt(match[1], 10) || 0) : 0;
+}
+
+/** Writes Ranger Favored Enemy free cast count into combatant notes while preserving DM notes & `[FX:...]`. */
+export function writeFavoredEnemyUsed(
+  notes: string | null | undefined,
+  usedCount: number,
+): string | null {
+  const existingFx = readActiveSpellEffects(notes);
+  const cleanUser = stripCombatantSystemNotes(notes);
+  const parts: string[] = [];
+  if (cleanUser) parts.push(cleanUser);
+  if (usedCount > 0) parts.push(`[FE:${Math.max(0, Math.trunc(usedCount))}]`);
+  if (existingFx.length > 0) parts.push(`[FX:${JSON.stringify(existingFx)}]`);
+  return parts.length > 0 ? parts.join("\n") : null;
 }
 
 /**
@@ -116,13 +140,12 @@ export function writeActiveSpellEffects(
   effects: ActiveSpellEffect[],
 ): string | null {
   const cleanUserNotes = stripCombatantSystemNotes(notes);
-  if (effects.length === 0) {
-    return cleanUserNotes.length > 0 ? cleanUserNotes : null;
-  }
-  const serialized = `[FX:${JSON.stringify(effects)}]`;
-  return cleanUserNotes.length > 0
-    ? `${cleanUserNotes}\n${serialized}`
-    : serialized;
+  const feUsed = readFavoredEnemyUsed(notes);
+  const parts: string[] = [];
+  if (cleanUserNotes.length > 0) parts.push(cleanUserNotes);
+  if (feUsed > 0) parts.push(`[FE:${feUsed}]`);
+  if (effects.length > 0) parts.push(`[FX:${JSON.stringify(effects)}]`);
+  return parts.length > 0 ? parts.join("\n") : null;
 }
 
 /**

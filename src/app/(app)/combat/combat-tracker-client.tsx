@@ -66,6 +66,7 @@ import {
   requestPartyInitiativeAction,
   requestPlayerAttackApprovalAction,
   rerollMonsterInitiativesAction,
+  resetCombatTurnTimerAction,
   resetEncounterAction,
   resolveAttackAction,
   restoreCombatTurnSnapshotAction,
@@ -95,6 +96,7 @@ import {
   type DuelVictoryPayload,
 } from "@/game/combat/duel-rules";
 import { stripCombatantSystemNotes } from "@/game/combat/spell-duration";
+import type { MonsterCombatWeaponOption } from "@/game/items/srd-equipment-catalog";
 import { applyHpDelta, DND_CONDITIONS } from "@/game/character/calculations";
 import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { sendCampaignClientBroadcast } from "@/lib/realtime/campaign-realtime-bus";
@@ -936,6 +938,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             [dv.encounterId]: { ...prev[dv.encounterId], status: "completed" },
           }));
         }
+        return;
+      }
+
+      if (eventType === "combat" && source === "turn_timer_reset") {
+        setTurnChangeNonce((n) => n + 1);
+        toast.info("⏱️ DM mereset timer giliran ke 30 detik!", {
+          id: "combat-turn-timer-reset",
+          duration: 3000,
+        });
         return;
       }
 
@@ -2221,6 +2232,85 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       setDuelArenaName("");
       if (res.data?.id) setSelectedEncId(res.data.id);
       router.refresh();
+    });
+  }
+
+  function handleResetTurnTimer() {
+    if (!data.isDm || !data.activeCampaignId || !activeEncounter) return;
+    setTurnChangeNonce((n) => n + 1);
+    startTransition(async () => {
+      const res = await resetCombatTurnTimerAction({
+        campaignId: data.activeCampaignId!,
+        encounterId: activeEncounter.id,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal mereset timer giliran.");
+      } else {
+        toast.success("⏱️ Timer giliran direset ke 30 detik!");
+      }
+    });
+  }
+
+  function handleDmMonsterWeaponAttack(opts: {
+    attacker: EncounterCombatantRow;
+    target: EncounterCombatantRow;
+    weapon: MonsterCombatWeaponOption;
+  }) {
+    if (!data.isDm || !activeEncounter) return;
+    startTransition(async () => {
+      const res = await resolveAttackAction({
+        encounterId: activeEncounter.id,
+        attackerCombatantId: opts.attacker.id,
+        targetCombatantId: opts.target.id,
+        attackBonus: opts.weapon.attackBonus,
+        damageDice: opts.weapon.damageDice,
+        weaponName: opts.weapon.name,
+        mode: "normal",
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal melancarkan serangan monster.");
+        return;
+      }
+      const d = res.data;
+      const r = d.resolution;
+      setLiveCombatantPatches((prev) => ({
+        ...prev,
+        [opts.attacker.id]: { ...prev[opts.attacker.id], action_used: true },
+        [opts.target.id]: {
+          ...prev[opts.target.id],
+          hp_current: d.targetHpAfter,
+          conditions: d.targetConditions,
+        },
+      }));
+      useDiceOverlayStore.getState().triggerRoll({
+        title: `Serangan (${opts.weapon.name})`,
+        subtitle: `${d.attackerName} → ${d.targetName} (AC ${r.targetAc})`,
+        naturalD20: r.naturalD20,
+        d20Rolls: r.d20Rolls,
+        mode: r.mode,
+        modifier: r.attackBonus,
+        total: r.attackTotal,
+        outcomeLabel:
+          r.outcome === "critical_hit"
+            ? "CRITICAL HIT!"
+            : r.outcome === "hit"
+              ? "HIT!"
+              : r.outcome === "critical_miss"
+                ? "CRITICAL MISS!"
+                : "MISS / DIHINDARI",
+        outcomeTone:
+          r.outcome === "critical_hit"
+            ? "crit"
+            : r.outcome === "hit"
+              ? "success"
+              : r.outcome === "critical_miss"
+                ? "fumble"
+                : "fail",
+        extraLine:
+          r.outcome === "critical_hit" || r.outcome === "hit"
+            ? `Damage: ${r.damageTotal} (${r.damageBreakdown})`
+            : `vs AC ${r.targetAc}`,
+      });
     });
   }
 
@@ -4749,6 +4839,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 onRedoTurn={handleFullTurnRedo}
                 activeRangeOverlay={activeRangeOverlay}
                 turnChangeNonce={turnChangeNonce}
+                onResetTurnTimer={handleResetTurnTimer}
+                monsters={data.monsters}
+                onDmMonsterWeaponAttack={handleDmMonsterWeaponAttack}
               />
 
               {/* Initiative Order Combatant List */}

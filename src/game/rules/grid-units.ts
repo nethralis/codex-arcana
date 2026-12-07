@@ -714,20 +714,22 @@ export function willMoveTriggerOpportunityAttack(params: {
 
 /**
  * Chess King 1-step Tap-to-Move reachable squares (`ring 1`, strictly 8 surrounding cells).
- * - Blocks stepping onto cells occupied by living enemies.
+ * - Blocks stepping onto ANY occupied cell (both enemies AND allies so tokens never stack!).
  * - Flags any cell that leaves an adjacent enemy's reach without Disengage with `triggersOpportunityAttack: true` (⚠️).
  */
 export function computeKingStepCells(params: {
   originCell: { col: number; row: number };
   enemyCells: Array<{ col: number; row: number }>;
+  /** Optional list of ALL occupied cells (enemies + allies). If omitted, defaults to `enemyCells`. */
+  occupiedCells?: Array<{ col: number; row: number }>;
   isDisengaged: boolean;
   cols?: number;
   rows?: number;
 }): KingStepCell[] {
   const cols = params.cols ?? BATTLE_MAP_GRID_COLS;
   const rows = params.rows ?? BATTLE_MAP_GRID_ROWS;
-  const blockedEnemyKeys = new Set(
-    params.enemyCells.map((e) => `${e.col}:${e.row}`),
+  const blockedKeys = new Set(
+    (params.occupiedCells ?? params.enemyCells).map((e) => `${e.col}:${e.row}`),
   );
 
   const cells: KingStepCell[] = [];
@@ -737,7 +739,7 @@ export function computeKingStepCells(params: {
       const col = params.originCell.col + dCol;
       const row = params.originCell.row + dRow;
       if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
-      if (blockedEnemyKeys.has(`${col}:${row}`)) continue;
+      if (blockedKeys.has(`${col}:${row}`)) continue;
 
       const centerX = ((col + 0.5) / cols) * 100;
       const centerY = ((row + 0.5) / rows) * 100;

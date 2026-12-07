@@ -23,6 +23,10 @@ import {
 } from "@/app/(app)/combat/actions";
 import { formatChallengeRating } from "@/game/combat/engine";
 import { abilityModifier, formatModifier } from "@/game/rules/core";
+import {
+  buildMonsterActionFromSrdWeapon,
+  SRD_WEAPONS_CATALOG,
+} from "@/game/items/srd-equipment-catalog";
 import { FantasySelect } from "@/components/ui/fantasy-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -802,6 +806,30 @@ export function MonsterCompendium({
                   className="bg-surface border-border font-mono"
                 />
               </div>
+            </div>
+
+            <div className="space-y-1.5 rounded-md border border-gold/30 bg-abyss/60 p-2.5">
+              <Label className="text-xs text-gold-bright">
+                ⚔️ Isi Cepat dari Katalog Senjata SRD (opsional)
+              </Label>
+              <FantasySelect
+                size="sm"
+                value=""
+                onValueChange={(weaponId) => {
+                  const picked = SRD_WEAPONS_CATALOG.find(
+                    (w) => w.id === weaponId,
+                  );
+                  if (!picked) return;
+                  const built = buildMonsterActionFromSrdWeapon(picked, 4, 2);
+                  setMActName(built.name);
+                  setMActDesc(built.description);
+                }}
+                placeholder="Pilih senjata SRD (Longbow 6 sq, Shortsword 1 sq, Spear…)"
+                options={SRD_WEAPONS_CATALOG.map((w) => ({
+                  value: w.id,
+                  label: `${w.isRanged ? "🏹" : "🗡️"} ${w.name} (${w.damageDice} · ${w.rangeSq} sq)`,
+                }))}
+              />
             </div>
 
             <div className="grid grid-cols-3 gap-2">

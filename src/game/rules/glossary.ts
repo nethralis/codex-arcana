@@ -851,6 +851,228 @@ export const DND_GLOSSARY: Record<string, GlossaryEntry> = {
       en: "Drops Prone and incapacitated, auto-fails STR/DEX saves, and hits within 5 ft are automatic Critical Hits!",
     },
   },
+
+  // ── CLASS FEATURES & WEAPON PROPERTIES (D&D 5e 2024) ───────────────────────
+  favored_enemy: {
+    key: "favored_enemy",
+    title: { id: "Favored Enemy (Ranger 2024)", en: "Favored Enemy" },
+    summary: {
+      id: "Fitur khas Ranger sejak Level 1: kamu selalu menyiapkan Hunter's Mark dan mendapat 2× cast GRATIS tanpa menghabiskan Spell Slot setiap Long Rest (naik jadi 3× di Lv 5, 4× di Lv 9).",
+      en: "Signature Level 1 Ranger feature: Hunter's Mark is always prepared and you can cast it 2× for FREE without spending a Spell Slot per Long Rest (scales at Lv 5/9).",
+    },
+    rule: {
+      id: "Target musuh dengan Hunter's Mark -> +1d6 damage tiap serangan senjata kena!",
+      en: "Mark an enemy with Hunter's Mark -> +1d6 extra damage on every weapon hit!",
+    },
+  },
+  weapon_mastery: {
+    key: "weapon_mastery",
+    title: { id: "Weapon Mastery (2024)", en: "Weapon Mastery" },
+    summary: {
+      id: "Keahlian khusus senjata martial/ranger/fighter yang membuka efek taktis gratis di setiap serangan kena — seperti Slow (-1 sq gerak), Vex (Advantage serangan berikut), atau Push.",
+      en: "Class weapon mastery unlocking free tactical riders on weapon hits — such as Slow, Vex, Nick, Sap, or Push.",
+    },
+  },
+  deft_explorer: {
+    key: "deft_explorer",
+    title: { id: "Deft Explorer (Ranger Lv 2)", en: "Deft Explorer" },
+    summary: {
+      id: "Pengalaman jelajah alam Ranger: memberikan Expertise (2× Proficiency Bonus) pada 1 skill pilihan serta 2 bahasa baru.",
+      en: "Ranger exploration mastery granting Expertise (2× PB) in 1 chosen skill plus 2 extra languages.",
+    },
+  },
+  fighting_style: {
+    key: "fighting_style",
+    title: { id: "Fighting Style (Gaya Bertarung)", en: "Fighting Style" },
+    summary: {
+      id: "Spesialisasi tempur pasif untuk Fighter, Ranger, dan Paladin — mis. Archery (+2 Attack Roll jarak jauh), Defense (+1 AC), Dueling (+2 damage senjata satu tangan).",
+      en: "Passive combat specialization such as Archery (+2 ranged attack), Defense (+1 AC), or Dueling (+2 one-handed damage).",
+    },
+  },
+  extra_attack: {
+    key: "extra_attack",
+    title: { id: "Extra Attack (Serangan Ganda Lv 5)", en: "Extra Attack" },
+    summary: {
+      id: "Setiap kali kamu mengambil aksi Attack di giliranmu, kamu bisa menyerang 2× sekaligus dalam 1 Action!",
+      en: "Whenever you take the Attack action on your turn, you can make two weapon attacks instead of one!",
+    },
+  },
+  roving: {
+    key: "roving",
+    title: { id: "Roving (Ranger Lv 6)", en: "Roving" },
+    summary: {
+      id: "Kecepatan gerakmu bertambah +1 sq (+10 ft) selama tidak memakai Heavy Armor, ditambah kecepatan memanjat dan berenang penuh.",
+      en: "Increases your movement speed by +10 ft (+1 sq) while not in Heavy Armor, plus full Climb and Swim speeds.",
+    },
+  },
+  second_wind: {
+    key: "second_wind",
+    title: { id: "Second Wind (Fighter)", en: "Second Wind" },
+    summary: {
+      id: "Gunakan Bonus Action untuk menarik napas tempur dan memulihkan 1d10 + Level Fighter HP secara instan.",
+      en: "Spend a Bonus Action to regain 1d10 + Fighter Level HP instantly.",
+    },
+  },
+  action_surge: {
+    key: "action_surge",
+    title: { id: "Action Surge (Fighter Lv 2)", en: "Action Surge" },
+    summary: {
+      id: "Dorong batas fisikmu untuk mendapatkan +1 Action penuh ekstra pada giliran ini (pulih saat Short Rest).",
+      en: "Push beyond your limits to gain one extra full Action on your turn (recharges on Short Rest).",
+    },
+  },
+  rage: {
+    key: "rage",
+    title: { id: "Rage (Barbarian)", en: "Rage" },
+    summary: {
+      id: "Aktifkan lewat Bonus Action: serangan melee dapat +2 damage ekstra dan kamu kebal ½ damage fisik (Bludgeoning, Piercing, Slashing).",
+      en: "Bonus Action fury granting +2 melee damage and Resistance (half damage) to Bludgeoning, Piercing, and Slashing damage.",
+    },
+  },
+  reckless_attack: {
+    key: "reckless_attack",
+    title: { id: "Reckless Attack (Barbarian Lv 2)", en: "Reckless Attack" },
+    summary: {
+      id: "Menyerang habis-habisan untuk mendapat Advantage pada serangan melee giliran ini, namun serangan musuh padamu juga mendapat Advantage hingga giliran berikutnya.",
+      en: "Gain Advantage on melee attacks this turn, while attacks against you also gain Advantage until your next turn.",
+    },
+  },
+  sneak_attack: {
+    key: "sneak_attack",
+    title: { id: "Sneak Attack (Rogue)", en: "Sneak Attack" },
+    summary: {
+      id: "Sekali per giliran, tambahkan +1d6 damage ekstra (naik tiap 2 level) saat menyerang dengan senjata Finesse/Ranged dan kamu punya Advantage atau ada teman di sebelah musuh.",
+      en: "Once per turn deal +1d6 extra damage (scales every 2 levels) with a Finesse/Ranged weapon when you have Advantage or an ally is adjacent to the target.",
+    },
+  },
+  cunning_action: {
+    key: "cunning_action",
+    title: { id: "Cunning Action (Rogue Lv 2)", en: "Cunning Action" },
+    summary: {
+      id: "Kelincahan khas Rogue: gunakan Dash, Disengage, atau Hide sebagai Bonus Action setiap giliran!",
+      en: "Use Dash, Disengage, or Hide as a Bonus Action on every turn!",
+    },
+  },
+  lay_on_hands: {
+    key: "lay_on_hands",
+    title: { id: "Lay on Hands (Paladin)", en: "Lay on Hands" },
+    summary: {
+      id: "Sentuhan penyembuh suci dengan total cadangan 5 × Level HP untuk memulihkan diri sendiri atau teman dalam jarak 1 sq.",
+      en: "Divine healing pool equal to 5 × Paladin Level HP to heal yourself or an adjacent ally.",
+    },
+  },
+  divine_smite: {
+    key: "divine_smite",
+    title: { id: "Divine Smite (Paladin Lv 2)", en: "Divine Smite" },
+    summary: {
+      id: "Saat serangan melee mengenai musuh, salurkan 1 Spell Slot untuk menambah +2d8 Radiant damage (+1d8 ekstra vs Undead/Fiend)!",
+      en: "Spend a Spell Slot on a melee hit to add +2d8 Radiant damage (+1d8 more vs Undead/Fiends)!",
+    },
+  },
+  channel_divinity: {
+    key: "channel_divinity",
+    title: { id: "Channel Divinity (Cleric / Paladin)", en: "Channel Divinity" },
+    summary: {
+      id: "Menyalurkan kuasa ilahi langsung dari dewa/sumpah untuk efek seperti Divine Spark (heal/damage) atau Turn Undead.",
+      en: "Channel divine power directly for sacred effects such as Divine Spark or Turn Undead.",
+    },
+  },
+  bardic_inspiration: {
+    key: "bardic_inspiration",
+    title: { id: "Bardic Inspiration (Bard)", en: "Bardic Inspiration" },
+    summary: {
+      id: "Beri 1 dadu inspirasi (d6, naik jadi d8 di Lv 5) ke seorang sekutu lewat Bonus Action untuk ditambah ke Attack, Save, atau Ability Check.",
+      en: "Grant an ally an inspiration die (d6, d8 at Lv 5) as a Bonus Action to add to an attack, save, or check.",
+    },
+  },
+  wild_shape: {
+    key: "wild_shape",
+    title: { id: "Wild Shape (Druid Lv 2)", en: "Wild Shape" },
+    summary: {
+      id: "Berubah wujud menjadi hewan (serigala, beruang, elang, dll.) lewat Bonus Action dengan tambahan Temporary HP.",
+      en: "Transform into a beast as a Bonus Action while gaining Temporary HP.",
+    },
+  },
+  martial_arts: {
+    key: "martial_arts",
+    title: { id: "Martial Arts (Monk)", en: "Martial Arts" },
+    summary: {
+      id: "Gunakan DEX untuk serangan tanpa senjata (dadu d6+) dan lakukan 1 pukulan tambahan sebagai Bonus Action gratis setiap giliran.",
+      en: "Use DEX for unarmed strikes (d6+ die) and make an extra unarmed strike as a Bonus Action.",
+    },
+  },
+  flurry_of_blows: {
+    key: "flurry_of_blows",
+    title: { id: "Flurry of Blows (Monk Lv 2)", en: "Flurry of Blows" },
+    summary: {
+      id: "Habiskan 1 Focus Point lewat Bonus Action untuk melepaskan 2 pukulan tanpa senjata bertubi-tubi!",
+      en: "Spend 1 Focus Point as a Bonus Action to unleash 2 rapid unarmed strikes!",
+    },
+  },
+  metamagic: {
+    key: "metamagic",
+    title: { id: "Metamagic (Sorcerer Lv 2)", en: "Metamagic" },
+    summary: {
+      id: "Gunakan Sorcery Points untuk memodifikasi Spell — seperti Quickened Spell (cast jadi Bonus Action) atau Careful Spell.",
+      en: "Spend Sorcery Points to reshape spells (Quickened, Twinned, Careful, Distant).",
+    },
+  },
+  eldritch_invocations: {
+    key: "eldritch_invocations",
+    title: { id: "Eldritch Invocations (Warlock)", en: "Eldritch Invocations" },
+    summary: {
+      id: "Hadiah gaib permanen dari Patron Warlock (seperti Agonizing Blast, Devil's Sight, atau Pact of the Blade).",
+      en: "Permanent eldritch gifts from your Patron such as Agonizing Blast or Pact of the Blade.",
+    },
+  },
+  arcane_recovery: {
+    key: "arcane_recovery",
+    title: { id: "Arcane Recovery (Wizard)", en: "Arcane Recovery" },
+    summary: {
+      id: "Sekali sehari saat Short Rest, pulihkan Spell Slot yang telah terpakai hingga total setengah Level Wizard (dibulatkan ke atas).",
+      en: "Once per day on a Short Rest, recover spent Spell Slots up to half your Wizard level (rounded up).",
+    },
+  },
+  finesse: {
+    key: "finesse",
+    title: { id: "Finesse (Sifat Senjata)", en: "Finesse Property" },
+    summary: {
+      id: "Senjata ini boleh memakai DEX atau STR (mana yang lebih tinggi) untuk Attack Roll maupun Damage!",
+      en: "Allows using either DEX or STR (whichever is higher) for Attack and Damage rolls.",
+    },
+  },
+  light: {
+    key: "light",
+    title: { id: "Light (Senjata Ringan)", en: "Light Property" },
+    summary: {
+      id: "Senjata ringan dan seimbang yang cocok dipakai dua tangan (Dual Wielding) untuk serangan ekstra Bonus Action.",
+      en: "Small, nimble weapon ideal for two-weapon fighting (Dual Wielding).",
+    },
+  },
+  heavy: {
+    key: "heavy",
+    title: { id: "Heavy (Senjata Berat)", en: "Heavy Property" },
+    summary: {
+      id: "Senjata berukuran besar ber-damage tinggi; butuh STR 13+ (melee) atau DEX 13+ (ranged) agar tidak terkena Disadvantage.",
+      en: "Large high-damage weapon requiring STR 13+ (melee) or DEX 13+ (ranged) to avoid Disadvantage.",
+    },
+  },
+  versatile: {
+    key: "versatile",
+    title: { id: "Versatile (1 atau 2 Tangan)", en: "Versatile Property" },
+    summary: {
+      id: "Bisa dipakai 1 tangan bersama Perisai, atau dipegang 2 tangan untuk dadu damage 1 tingkat lebih besar (mis. 1d8 → 1d10).",
+      en: "Can be wielded one-handed with a shield, or two-handed for a larger damage die.",
+    },
+  },
+  reach: {
+    key: "reach",
+    title: { id: "Reach (Jangkauan 2 sq)", en: "Reach Property" },
+    summary: {
+      id: "Menambah jangkauan serangan melee menjadi 2 sq (10 ft) sehingga kamu bisa memukul musuh tanpa menempel langsung.",
+      en: "Extends melee weapon reach to 2 sq so you can strike from an extra square away.",
+    },
+  },
 };
 
 export function getGlossaryEntry(key: string): GlossaryEntry | null {

@@ -502,8 +502,10 @@ export function HandoutInteractiveViewer({
         onPointerUp={handleStagePointerEnd}
         onPointerCancel={handleStagePointerEnd}
         className={cn(
-          "relative overflow-hidden rounded-md border border-gold/35 bg-abyss select-none touch-none",
-          zoom > 1 ? "cursor-grab active:cursor-grabbing" : "cursor-default",
+          "relative overflow-hidden rounded-md border border-gold/35 bg-abyss select-none",
+          zoom > 1
+            ? "touch-none cursor-grab active:cursor-grabbing"
+            : "touch-pan-y cursor-default",
         )}
       >
         <div

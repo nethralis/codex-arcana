@@ -58,6 +58,10 @@ import {
 } from "@/lib/media/image-upload";
 import { RPG_PORTRAIT_PRESETS } from "@/components/characters/appearance-types";
 import { resolveItemIconUrl } from "@/game/items/rare-loot-catalog";
+import {
+  buildMonsterActionFromSrdWeapon,
+  SRD_WEAPONS_CATALOG,
+} from "@/game/items/srd-equipment-catalog";
 import { resolveMonsterSprite } from "@/components/monsters/monster-sprites";
 import { SpellActionBadge } from "@/components/spells/spell-action-badge";
 import { codexConfirm } from "@/stores/confirm-dialog-store";
@@ -2367,6 +2371,32 @@ export function DevStudioClient({
                 onChange={(e) => setMTokenUrl(e.target.value)}
                 placeholder="https://... atau /sprites/monsters/..."
                 className="bg-abyss border-border text-xs font-mono"
+              />
+            </div>
+            <div className="space-y-1.5 rounded-md border border-gold/30 bg-abyss/60 p-2.5">
+              <label className="text-[11px] font-semibold text-gold-bright">
+                ⚔️ Tambah Senjata Monster dari Katalog SRD
+              </label>
+              <FantasySelect
+                size="sm"
+                value=""
+                onValueChange={(weaponId) => {
+                  const picked = SRD_WEAPONS_CATALOG.find(
+                    (w) => w.id === weaponId,
+                  );
+                  if (!picked) return;
+                  const act = buildMonsterActionFromSrdWeapon(picked, 4, 2);
+                  const line = `${act.name}: ${act.description}`;
+                  setMDesc((prev) =>
+                    prev.trim() ? `${prev.trim()}\n${line}` : line,
+                  );
+                  toast.success(`Senjata SRD "${picked.name}" ditambahkan ke deskripsi monster!`);
+                }}
+                placeholder="Pilih senjata SRD (Longbow 6 sq, Shortsword 1 sq, Scimitar…)"
+                options={SRD_WEAPONS_CATALOG.map((w) => ({
+                  value: w.id,
+                  label: `${w.isRanged ? "🏹" : "🗡️"} ${w.name} (${w.damageDice} · ${w.rangeSq} sq)`,
+                }))}
               />
             </div>
             <div className="space-y-1">

@@ -5,6 +5,7 @@ import {
   CopyPlus,
   Crosshair,
   Crown,
+  Eye,
   EyeOff,
   Image as ImageIcon,
   Maximize2,
@@ -26,7 +27,16 @@ import type {
   EncounterWithCombatants,
   PartyCombatCharacter,
 } from "@/lib/data/combat-data";
-import type { EncounterCombatantRow } from "@/types/database";
+import type { EncounterCombatantRow, MonsterRow } from "@/types/database";
+import { abilityModifier } from "@/game/rules/core";
+import {
+  resolveMonsterSrdWeapons,
+  type MonsterCombatWeaponOption,
+} from "@/game/items/srd-equipment-catalog";
+import {
+  BattleMapTargetPopup,
+  type TargetPopupRole,
+} from "@/components/combat/battle-map-target-popup";
 import {
   resolveCombatantVisual,
   resolveDefaultBattleMapUrl,
@@ -197,8 +207,18 @@ interface BattleMapPanelProps {
     label: string;
     range: TacticalRangeSpec;
   } | null;
-  /** Incremented whenever DM/Player advances or rewinds turns so the 10s turn timer resets reliably */
+  /** Incremented whenever DM/Player advances or rewinds turns so the 30s turn timer resets reliably */
   turnChangeNonce?: number;
+  /** DM 1-click reset for active player's 30s turn timer */
+  onResetTurnTimer?: () => void;
+  /** Full SRD + custom monster catalog for resolving monster weapons in DM Rules Mode */
+  monsters?: MonsterRow[];
+  /** DM 1-tap monster weapon attack from the Unified Target Popup */
+  onDmMonsterWeaponAttack?: (opts: {
+    attacker: EncounterCombatantRow;
+    target: EncounterCombatantRow;
+    weapon: MonsterCombatWeaponOption;
+  }) => void;
 }
 
 /** Formats a compact token label (max 12 chars by default) for mobile & fullscreen readability. */
@@ -388,11 +408,22 @@ export function BattleMapPanel({
   onDismissOpportunityAttack,
   activeRangeOverlay = null,
   turnChangeNonce = 0,
+  onResetTurnTimer,
+  monsters = [],
+  onDmMonsterWeaponAttack,
 }: BattleMapPanelProps) {
   // Grid 16×9 is always enabled automatically on Battle Map
   const showGrid = true;
   const isPvpDuel = isPvpDuelEncounter(encounter);
-  const TURN_TIMER_SECONDS = 10;
+  const TURN_TIMER_SECONDS = 30;
+  const [hudHidden, setHudHidden] = useState(false);
+  const [dmFreeMode, setDmFreeMode] = useState(false);
+  const [unifiedPopup, setUnifiedPopup] = useState<{
+    role: TargetPopupRole;
+    actorId: string;
+    targetId: string;
+    initialStep?: "menu" | "weapons" | "spells";
+  } | null>(null);
   const [turnTimerState, setTurnTimerState] = useState<{
     key: string;
     seconds: number;
@@ -827,7 +858,7 @@ export function BattleMapPanel({
     !myActiveTurnCombatant &&
     Boolean(myOwnedCombatant);
 
-  // 10-Second Turn Timer: derives clean 10s reset whenever activeTurnId, round, or DM turn-step nonce changes!
+  // 30-Second Turn Timer: derives clean 30s reset whenever activeTurnId, round, or DM turn-step/reset nonce changes!
   const turnTimerKey = `${encounter.id}:${encounter.round_number}:${activeTurnId ?? ""}:${encounter.status}:${turnChangeNonce}`;
   const turnSecondsLeft =
     turnTimerState.key === turnTimerKey
@@ -839,6 +870,27 @@ export function BattleMapPanel({
     Boolean(activeTurnId) &&
     activeTurnCombatant?.kind === "pc" &&
     (activeTurnCombatant.hp_current ?? 0) > 0;
+
+  // When 30s timer hits 0 on player's turn, player automatically enters Read/Preview Mode until DM resets or advances turn!
+  const isTimerExpiredForPlayer =
+    !isDm &&
+    isPcTurnActiveForTimer &&
+    Boolean(myActiveTurnCombatant) &&
+    turnSecondsLeft === 0;
+
+  const isPlayerReadOnly =
+    !isDm &&
+    encounter.status === "active" &&
+    (isPlayerWaitingTurn || isTimerExpiredForPlayer);
+
+  const playerLockLabel = isTimerExpiredForPlayer
+    ? "⏱️ Waktu Habis — Menunggu DM"
+    : "⏳ Tunggu giliranmu";
+
+  const monsterById = useMemo(
+    () => new Map(monsters.map((m) => [m.id, m])),
+    [monsters],
+  );
 
   useEffect(() => {
     if (!isPcTurnActiveForTimer) return;
@@ -901,49 +953,68 @@ export function BattleMapPanel({
     };
   }, [encounter.status, movementHighlightCombatant, visibleCombatants]);
 
-  // King-style Tap-to-Move (Ring 1 — max 8 adjacent cells, 1 sq straight/diagonal, blocks enemy cells, flags OA)
+  // King-style Tap-to-Move (Ring 1 — max 8 adjacent cells, 1 sq straight/diagonal):
+  // - Active for Player on their turn (unless 30s timer expired!)
+  // - Active for DM in Rules Mode (`!dmFreeMode`) when a Monster's turn is active!
+  // - Strictly blocks stepping onto ANY occupied cell (both enemies AND allies — zero token stacking!)
+  const kingStepActor = !isDm
+    ? !isTimerExpiredForPlayer
+      ? myActiveTurnCombatant
+      : null
+    : !dmFreeMode && activeTurnCombatant?.kind === "monster"
+      ? activeTurnCombatant
+      : null;
+
   const kingStepData = useMemo(() => {
     if (
-      isDm ||
       encounter.status !== "active" ||
-      !myActiveTurnCombatant ||
-      myActiveTurnCombatant.hp_current <= 0 ||
+      !kingStepActor ||
+      kingStepActor.hp_current <= 0 ||
       targetingMode !== null
     ) {
       return null;
     }
-    const isDashing = (myActiveTurnCombatant.conditions ?? []).includes("Dashing");
-    const isDisengaged = (myActiveTurnCombatant.conditions ?? []).some(
+    const isDashing = (kingStepActor.conditions ?? []).includes("Dashing");
+    const isDisengaged = (kingStepActor.conditions ?? []).some(
       (c) => c === "Disengaged" || c === "Disengaging",
     );
     const maxSq = feetToSquares(
       isDashing
-        ? myActiveTurnCombatant.movement_max * 2
-        : myActiveTurnCombatant.movement_max,
+        ? kingStepActor.movement_max * 2
+        : kingStepActor.movement_max,
     );
     const remainingSq = Math.max(
       0,
-      maxSq - feetToSquares(myActiveTurnCombatant.movement_used),
+      maxSq - feetToSquares(kingStepActor.movement_used),
     );
     if (remainingSq <= 0) return null;
 
     const originPos = computeDefaultTokenPos(
-      myActiveTurnCombatant,
+      kingStepActor,
       visibleCombatants,
     );
     const originCell = percentToGridCell(originPos.x, originPos.y);
     const enemyCells = visibleCombatants
       .filter(
         (c) =>
+          c.id !== kingStepActor.id &&
           c.hp_current > 0 &&
           isOffensiveOpponent({
-            attackerKind: myActiveTurnCombatant.kind,
-            attackerId: myActiveTurnCombatant.id,
+            attackerKind: kingStepActor.kind,
+            attackerId: kingStepActor.id,
             targetKind: c.kind,
             targetId: c.id,
-            isPvpDuel,
+            isPvpDuel: isPvpDuelEncounter({ description: encounter.description }),
           }),
       )
+      .map((c) => {
+        const p = computeDefaultTokenPos(c, visibleCombatants);
+        return percentToGridCell(p.x, p.y);
+      });
+
+    // Strict occupancy: neither enemies NOR allies can be stepped on (zero stacking!)
+    const occupiedCells = visibleCombatants
+      .filter((c) => c.id !== kingStepActor.id && c.hp_current > 0)
       .map((c) => {
         const p = computeDefaultTokenPos(c, visibleCombatants);
         return percentToGridCell(p.x, p.y);
@@ -952,25 +1023,26 @@ export function BattleMapPanel({
     const cells = computeKingStepCells({
       originCell,
       enemyCells,
+      occupiedCells,
       isDisengaged,
       cols: BATTLE_MAP_GRID_COLS,
       rows: BATTLE_MAP_GRID_ROWS,
     });
 
     return {
-      combatantId: myActiveTurnCombatant.id,
+      combatantId: kingStepActor.id,
+      actor: kingStepActor,
       originPos,
       originCell,
       remainingSq,
       cells,
     };
   }, [
-    isDm,
     encounter.status,
-    myActiveTurnCombatant,
+    encounter.description,
+    kingStepActor,
     targetingMode,
     visibleCombatants,
-    isPvpDuel,
   ]);
 
   // Active Quick-Weapon metadata + Auto 1-Tap Direct Attack emerald targets (also available in read/preview mode while waiting turn!)
@@ -1701,9 +1773,68 @@ export function BattleMapPanel({
   }
 
   function canDragToken(comb: EncounterCombatantRow): boolean {
-    // Active combat for players uses King-style 1-step Tap-to-Move (leaves 1 finger free to pan & 2 fingers to pinch-zoom!)
+    // Active combat for players uses King-style 1-step Tap-to-Move (leaves map stationary & anti-bug on iOS!)
     if (!isDm && encounter.status === "active") return false;
+    // DM in Rules Mode (`!dmFreeMode`) uses Tap-to-Move during active combat; enable `👑 Mode Bebas DM` to freely drag any token!
+    if (isDm && encounter.status === "active" && !dmFreeMode) return false;
     return getTokenMovePermission(comb).allowed;
+  }
+
+  /** Opens the Unified 2-Step Tap Target Popup for Player (enemy/ally/self) or DM Monster turn vs PC */
+  function openUnifiedPopupForToken(
+    comb: EncounterCombatantRow,
+    initialStep: "menu" | "weapons" | "spells" = "menu",
+  ): boolean {
+    if (encounter.status !== "active") return false;
+
+    if (!isDm) {
+      const playerActor = myActiveTurnCombatant ?? myOwnedCombatant;
+      if (!playerActor) return false;
+      const role: TargetPopupRole =
+        comb.id === playerActor.id
+          ? "self"
+          : isOffensiveOpponent({
+                attackerKind: playerActor.kind,
+                attackerId: playerActor.id,
+                targetKind: comb.kind,
+                targetId: comb.id,
+                isPvpDuel,
+              })
+            ? "enemy"
+            : "ally";
+      setSelectedTokenId(null);
+      setWeaponDropupOpen(false);
+      setPotionDropupOpen(false);
+      setClassTrayOpen(false);
+      setUnifiedPopup({
+        role,
+        actorId: playerActor.id,
+        targetId: comb.id,
+        initialStep,
+      });
+      return true;
+    }
+
+    // DM in Rules Mode (`!dmFreeMode`) on an active Monster's turn tapping a PC -> open Monster SRD Weapon Attack Popup!
+    if (
+      isDm &&
+      !dmFreeMode &&
+      activeTurnCombatant &&
+      activeTurnCombatant.kind === "monster" &&
+      activeTurnCombatant.hp_current > 0 &&
+      comb.kind === "pc"
+    ) {
+      setSelectedTokenId(null);
+      setUnifiedPopup({
+        role: "dm_monster_vs_pc",
+        actorId: activeTurnCombatant.id,
+        targetId: comb.id,
+        initialStep: "weapons",
+      });
+      return true;
+    }
+
+    return false;
   }
 
   function handlePointerDown(
@@ -1713,33 +1844,19 @@ export function BattleMapPanel({
     e.stopPropagation();
     suppressStageClickRef.current = true;
 
-    // Intercept token tap when Mode Bidik (⚔️ Serang / ✨ Spell) is active!
+    // Unified 2-Step Tap Target for active combat (Player tapping enemy/ally/self, or DM Monster tapping PC in Rules Mode!)
+    if (!targetingMode && openUnifiedPopupForToken(comb)) {
+      window.setTimeout(() => {
+        suppressStageClickRef.current = false;
+      }, 140);
+      return;
+    }
+
+    // Intercept token tap when Mode Bidik is active
     if (targetingMode && handleTargetingTokenTap(comb)) {
       window.setTimeout(() => {
         suppressStageClickRef.current = false;
       }, 120);
-      return;
-    }
-
-    // Auto 1-Tap Enemy Attack -> Opens crisp ~260px Mini Confirmation Pop-up (proficiency, damage tooltip, Disadvantage check)!
-    if (
-      !targetingMode &&
-      !isDm &&
-      encounter.status === "active" &&
-      myActiveTurnCombatant &&
-      activeQuickWeaponMeta &&
-      activeQuickWeaponMeta.autoInRangeEnemyIds.has(comb.id) &&
-      onDirectAttackTarget
-    ) {
-      openMiniAttackConfirm({
-        attacker: myActiveTurnCombatant,
-        target: comb,
-        inventoryItemId: activeQuickWeaponMeta.weaponId || null,
-        weaponName: activeQuickWeaponMeta.weaponName,
-      });
-      window.setTimeout(() => {
-        suppressStageClickRef.current = false;
-      }, 140);
       return;
     }
 
@@ -1749,28 +1866,6 @@ export function BattleMapPanel({
 
     // Players in active combat move via Tap-to-Move King squares — never start drag on their token
     if (!isDm && encounter.status === "active") {
-      if (
-        comb.character_id !== null &&
-        ownedCharSet.has(comb.character_id) &&
-        comb.id === activeTurnId
-      ) {
-        if (comb.hp_current <= 0) {
-          notifyMap(
-            "💀 Karaktermu sedang K.O. (0 HP) — lempar Death Save saat giliranmu.",
-            "error",
-          );
-        } else if (!kingStepData || kingStepData.cells.length === 0) {
-          notifyMap(
-            "Sisa gerak habis (0 sq) — gunakan Dash atau Akhiri Giliran.",
-            "info",
-          );
-        } else {
-          notifyMap(
-            "👑 Tap petak biru di sekeliling tokenmu untuk melangkah 1 petak.",
-            "info",
-          );
-        }
-      }
       window.setTimeout(() => {
         suppressStageClickRef.current = false;
       }, 120);
@@ -2079,24 +2174,61 @@ export function BattleMapPanel({
             </Badge>
           )}
           {encounter.status === "active" && isPcTurnActiveForTimer && (
-            <Badge
+            <div className="inline-flex items-center gap-1">
+              <Badge
+                className={cn(
+                  "font-mono text-[10px] font-bold border px-2 py-0.5 transition-colors",
+                  turnSecondsLeft === 0
+                    ? "animate-pulse border-crimson-soft bg-crimson-rpg/90 text-parchment"
+                    : turnSecondsLeft <= 5
+                      ? "border-amber-400/80 bg-amber-500/25 text-amber-200"
+                      : "border-emerald-400/60 bg-emerald-950/75 text-emerald-200",
+                )}
+              >
+                {turnSecondsLeft === 0
+                  ? "⏱️ Waktu Habis!"
+                  : `⏱️ ${turnSecondsLeft} dtk`}
+              </Badge>
+              {isDm && onResetTurnTimer && (
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => onResetTurnTimer()}
+                  title="Reset Timer Giliran Pemain ke 30 detik"
+                  className="inline-flex items-center gap-1 rounded border border-gold/50 bg-gold/15 px-1.5 py-0.5 text-[10px] font-bold text-gold-bright hover:bg-gold/25 disabled:opacity-45"
+                >
+                  🔄 Reset Timer (30s)
+                </button>
+              )}
+            </div>
+          )}
+          {isDm && encounter.status === "active" && (
+            <button
+              type="button"
+              onClick={() => setDmFreeMode((v) => !v)}
+              title={
+                dmFreeMode
+                  ? "Mode Bebas DM AKTIF: bebas drag token siapa saja tanpa batas sq/giliran"
+                  : "Mode Aturan: Tap-to-Move 8 petak biru untuk monster & klik pemain untuk senjata SRD"
+              }
               className={cn(
-                "font-mono text-[10px] font-bold border px-2 py-0.5 transition-colors",
-                turnSecondsLeft === 0
-                  ? "animate-pulse border-crimson-soft bg-crimson-rpg/90 text-parchment"
-                  : turnSecondsLeft <= 3
-                    ? "border-amber-400/80 bg-amber-500/25 text-amber-200"
-                    : "border-emerald-400/60 bg-emerald-950/75 text-emerald-200",
+                "inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold transition-colors",
+                dmFreeMode
+                  ? "border-gold-bright bg-gold text-abyss shadow"
+                  : "border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15",
               )}
             >
-              {turnSecondsLeft === 0
-                ? "⏱️ Waktu Habis!"
-                : `⏱️ ${turnSecondsLeft} dtk`}
-            </Badge>
+              👑 {dmFreeMode ? "Mode Bebas: ON" : "Mode Bebas DM"}
+            </button>
           )}
           {isPlayerWaitingTurn && (
             <Badge className="border border-gold/45 bg-abyss/90 text-[10px] font-semibold text-amber-200 px-2 py-0.5">
               ⏳ Tunggu giliranmu...
+            </Badge>
+          )}
+          {isTimerExpiredForPlayer && (
+            <Badge className="border border-crimson-soft bg-crimson-rpg/85 text-[10px] font-bold text-parchment px-2 py-0.5 animate-pulse">
+              ⏱️ Waktu Habis — Menunggu DM
             </Badge>
           )}
           {isDm && (
@@ -2353,8 +2485,29 @@ export function BattleMapPanel({
         </div>
       )}
 
+      {/* Floating Eye Restore Button when HUD is Hidden in Fullscreen (100% map remains interactive!) */}
+      {expanded && hudHidden && (
+        <div
+          style={{
+            top: hudSafeTop,
+            right: hudSafeRight,
+          }}
+          className="pointer-events-auto absolute z-40"
+        >
+          <button
+            type="button"
+            onClick={() => setHudHidden(false)}
+            title="Tampilkan kembali UI Battle Map"
+            aria-label="Tampilkan UI Battle Map"
+            className="flex size-8 items-center justify-center rounded-full border border-gold-bright bg-obsidian/90 text-gold-bright shadow-xl backdrop-blur-md hover:bg-gold hover:text-abyss transition-colors"
+          >
+            <Eye className="size-4" />
+          </button>
+        </div>
+      )}
+
       {/* Fullscreen Safe-Area Top HUD Bar (Compensates Dynamic Island / Clock / Battery in iOS cssRotated!) */}
-      {expanded && (
+      {expanded && !hudHidden && (
         <div
           style={{
             top: hudSafeTop,
@@ -2418,24 +2571,61 @@ export function BattleMapPanel({
               </span>
             )}
             {encounter.status === "active" && isPcTurnActiveForTimer && (
-              <span
+              <div className="pointer-events-auto inline-flex shrink-0 items-center gap-1">
+                <span
+                  className={cn(
+                    "shrink-0 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-bold backdrop-blur-md shadow-lg whitespace-nowrap",
+                    turnSecondsLeft === 0
+                      ? "animate-pulse border-crimson-soft bg-crimson-rpg/95 text-parchment"
+                      : turnSecondsLeft <= 5
+                        ? "border-amber-400/80 bg-amber-950/90 text-amber-200"
+                        : "border-emerald-400/65 bg-emerald-950/88 text-emerald-200",
+                  )}
+                >
+                  {turnSecondsLeft === 0
+                    ? "⏱️ Waktu Habis!"
+                    : `⏱️ ${turnSecondsLeft} dtk`}
+                </span>
+                {isDm && onResetTurnTimer && (
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => onResetTurnTimer()}
+                    title="Reset Timer Giliran ke 30 detik"
+                    className="shrink-0 rounded-full border border-gold/60 bg-obsidian/90 px-2 py-0.5 text-[9px] font-bold text-gold-bright hover:bg-gold hover:text-abyss backdrop-blur-md shadow disabled:opacity-45 whitespace-nowrap"
+                  >
+                    🔄 30s
+                  </button>
+                )}
+              </div>
+            )}
+            {isDm && encounter.status === "active" && (
+              <button
+                type="button"
+                onClick={() => setDmFreeMode((v) => !v)}
+                title={
+                  dmFreeMode
+                    ? "Mode Bebas DM AKTIF (drag bebas tanpa batas sq)"
+                    : "Mode Aturan (Tap-to-Move monster & senjata SRD)"
+                }
                 className={cn(
-                  "pointer-events-auto shrink-0 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-bold backdrop-blur-md shadow-lg whitespace-nowrap",
-                  turnSecondsLeft === 0
-                    ? "animate-pulse border-crimson-soft bg-crimson-rpg/95 text-parchment"
-                    : turnSecondsLeft <= 3
-                      ? "border-amber-400/80 bg-amber-950/90 text-amber-200"
-                      : "border-emerald-400/65 bg-emerald-950/88 text-emerald-200",
+                  "pointer-events-auto shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-bold backdrop-blur-md shadow whitespace-nowrap transition-colors",
+                  dmFreeMode
+                    ? "border-gold-bright bg-gold text-abyss"
+                    : "border-gold/45 bg-obsidian/88 text-gold-bright hover:bg-gold/20",
                 )}
               >
-                {turnSecondsLeft === 0
-                  ? "⏱️ Waktu Habis!"
-                  : `⏱️ ${turnSecondsLeft} dtk`}
-              </span>
+                👑 {dmFreeMode ? "Bebas: ON" : "Bebas"}
+              </button>
             )}
             {isPlayerWaitingTurn && (
               <span className="pointer-events-auto shrink-0 rounded-full border border-gold/45 bg-obsidian/88 px-2 py-0.5 text-[9.5px] font-semibold text-amber-200 backdrop-blur-md shadow-lg whitespace-nowrap">
                 ⏳ Tunggu giliranmu...
+              </span>
+            )}
+            {isTimerExpiredForPlayer && (
+              <span className="pointer-events-auto shrink-0 rounded-full border border-crimson-soft bg-crimson-rpg/90 px-2 py-0.5 text-[9.5px] font-bold text-parchment backdrop-blur-md shadow-lg whitespace-nowrap animate-pulse">
+                ⏱️ Waktu Habis — Menunggu DM
               </span>
             )}
 
@@ -2485,8 +2675,17 @@ export function BattleMapPanel({
             )}
           </div>
 
-          {/* Top-Right Compact Mini-Icons: Undo, Redo, 🏷️ Label, RefreshCw, ✕ Exit */}
+          {/* Top-Right Compact Mini-Icons: 👁️ Hide UI, Undo, Redo, 🏷️ Label, RefreshCw, ✕ Exit */}
           <div className="pointer-events-auto flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setHudHidden(true)}
+              title="Sembunyikan UI Battle Map (peta tetap interaktif)"
+              aria-label="Sembunyikan UI Battle Map"
+              className="flex size-7 items-center justify-center rounded-full border border-gold/45 bg-obsidian/85 text-gold-bright backdrop-blur-md shadow-lg hover:bg-gold hover:text-abyss transition-colors"
+            >
+              <Eye className="size-3.5" />
+            </button>
             {(isDm || Boolean(myActiveTurnCombatant) || encounter.status === "prep") && (
               <div className="inline-flex items-center gap-0.5 rounded-full border border-gold/45 bg-obsidian/85 p-0.5 backdrop-blur-md shadow-lg">
                 <button
@@ -2666,16 +2865,17 @@ export function BattleMapPanel({
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (isPending || !myActiveTurnCombatant) return;
+                    if (isPending || !kingStepData?.actor) return;
                     setWeaponDropupOpen(false);
                     setPotionDropupOpen(false);
                     setSelectedTokenId(null);
+                    setUnifiedPopup(null);
                     setMoveHistory((prev) =>
                       pushTokenMoveHistory(prev, {
-                        combatantId: myActiveTurnCombatant.id,
+                        combatantId: kingStepData.actor.id,
                         x: kingStepData.originPos.x,
                         y: kingStepData.originPos.y,
-                        movementUsed: myActiveTurnCombatant.movement_used,
+                        movementUsed: kingStepData.actor.movement_used,
                       }),
                     );
                     if (cell.triggersOpportunityAttack) {
@@ -2828,11 +3028,13 @@ export function BattleMapPanel({
                 onPointerCancel={handlePointerUp}
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (openUnifiedPopupForToken(comb)) return;
                   setSelectedTokenId(comb.id);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
+                    if (openUnifiedPopupForToken(comb)) return;
                     setSelectedTokenId(comb.id);
                   }
                 }}
@@ -4115,29 +4317,17 @@ export function BattleMapPanel({
         </div>
       )}
 
-      {/* Fullscreen Compact Non-Overlapping Bottom HUD: Left Active-Turn Pill + Right Targeting Bar / Swipeable Dock */}
+      {/* Fullscreen Compact Non-Overlapping Bottom HUD: Left Active-Turn Pill + Right Clean 4-Icon Dock + ✓ Akhiri + ⭐ */}
       {expanded &&
+        !hudHidden &&
         (() => {
           const controlled = isDm
             ? activeTurnCombatant
             : (myActiveTurnCombatant ?? (isPlayerWaitingTurn ? myOwnedCombatant : null));
-          const isPreviewDock = !isDm && isPlayerWaitingTurn && Boolean(controlled);
+          const isPreviewDock = !isDm && isPlayerReadOnly && Boolean(controlled);
           const controlledPc = controlled?.character_id
             ? partyCharMap.get(controlled.character_id) ?? null
             : null;
-          const hasEligibleSpell =
-            controlled && controlledPc
-              ? hasAnyEligibleSpellForTurn({
-                  spells: controlledPc.spells,
-                  actionUsed: controlled.action_used,
-                  bonusActionUsed: controlled.bonus_action_used,
-                  reactionUsed: controlled.reaction_used,
-                  spellSlots: controlledPc.spellSlots,
-                  isDm,
-                })
-              : false;
-          const onlyBonusSpellsLeft =
-            Boolean(!isDm && controlled?.action_used && hasEligibleSpell);
           const isDashing = (activeTurnCombatant?.conditions ?? []).includes(
             "Dashing",
           );
@@ -4711,46 +4901,33 @@ export function BattleMapPanel({
                             </div>
                           )}
 
-                        {/* Mini Round ⭐ Button — ONLY visible when >= 1 active class feature is unlocked! */}
-                        {unlockedClassFeatures.length > 0 && (
+                        {/* Mini Round ⭐ Button — ONLY visible when >= 1 active class feature is unlocked; opens Self Action Popup! */}
+                        {unlockedClassFeatures.length > 0 && controlled && (
                           <button
                             type="button"
                             disabled={isPending}
-                            onClick={() => setClassTrayOpen((v) => !v)}
+                            onClick={() => {
+                              setClassTrayOpen(false);
+                              setUnifiedPopup({
+                                role: "self",
+                                actorId: controlled.id,
+                                targetId: controlled.id,
+                                initialStep: "menu",
+                              });
+                            }}
                             title={`Fitur Kelas (${unlockedClassFeatures.map((f) => f.name).join(", ")})`}
                             aria-label="Buka fitur khas kelas"
-                            className={cn(
-                              "flex size-7 items-center justify-center rounded-full border text-xs shadow-lg backdrop-blur-md transition-all active:scale-95",
-                              classTrayOpen
-                                ? "border-gold-bright bg-gold text-abyss ring-2 ring-gold/60"
-                                : "border-gold-bright/75 bg-gradient-to-br from-[#2b210b]/95 to-obsidian/95 text-gold-bright hover:bg-gold/25",
-                            )}
+                            className="flex size-7 items-center justify-center rounded-full border border-gold-bright/75 bg-gradient-to-br from-[#2b210b]/95 to-obsidian/95 text-xs text-gold-bright shadow-lg backdrop-blur-md transition-all hover:bg-gold/25 active:scale-95"
                           >
                             ⭐
                           </button>
-                        )}
-
-                        {showEndTurnPill && onEndTurn && (
-                          <Button
-                            type="button"
-                            size="xs"
-                            disabled={isPending}
-                            onClick={() => {
-                              setClassTrayOpen(false);
-                              setBasicActionConfirm(null);
-                              onEndTurn();
-                            }}
-                            className="rounded-full border border-emerald-300/60 bg-emerald-rpg px-2.5 h-6 text-[10px] font-bold text-parchment shadow-lg hover:bg-emerald-rpg/90 shrink-0"
-                          >
-                            ✅ Akhiri Giliran
-                          </Button>
                         )}
                       </div>
                     );
                   })()
                 )}
 
-                {/* Single-Row Horizontally Swipeable Compact Game Dock */}
+                {/* Clean Single-Row Compact Game Dock: 4 Basic Actions (🏃 🛡️ 🌀 🤝) + ✓ Akhiri (Tap token on map for Weapons/Spells!) */}
                 <div
                   className={cn(
                     "pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-gold/45 bg-obsidian/82 px-1.5 py-0.5 backdrop-blur-md shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden transition-opacity",
@@ -4770,92 +4947,7 @@ export function BattleMapPanel({
                       </Button>
                     ) : (
                       <>
-                        {(onDirectAttackTarget || onQuickAttack) && (
-                          <Button
-                            type="button"
-                            size="xs"
-                            disabled={isPending}
-                            title={
-                              isPreviewDock
-                                ? "Mode preview: ketuk musuh untuk cek jarak senjata · aktif saat giliranmu"
-                                : undefined
-                            }
-                            onClick={() => {
-                              setClassTrayOpen(false);
-                              if (isPreviewDock) {
-                                notifyMap(
-                                  "⏳ Mode Preview — ketuk token musuh di peta untuk cek jarak senjata & spell!",
-                                  "info",
-                                );
-                                return;
-                              }
-                              enterAttackTargeting(controlled);
-                            }}
-                            className={cn(
-                              "relative shrink-0 h-6 px-2 text-[10px] font-bold whitespace-nowrap",
-                              targetingMode?.kind === "attack"
-                                ? "bg-emerald-rpg text-parchment ring-1 ring-emerald-300"
-                                : isPreviewDock || (!isDm && controlled.action_used)
-                                  ? "border border-border bg-abyss/70 text-ink-muted opacity-70"
-                                  : "bg-gold text-abyss hover:bg-gold-bright",
-                            )}
-                          >
-                            ⚔️ Serang
-                            <span
-                              aria-hidden="true"
-                              className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-400 ring-1 ring-abyss"
-                            />
-                          </Button>
-                        )}
-                        {(onDirectCastSpell || onQuickSpell) && controlled.character_id && (
-                          <Button
-                            type="button"
-                            size="xs"
-                            disabled={isPending || (!isDm && !isPreviewDock && !hasEligibleSpell)}
-                            title={
-                              isPreviewDock
-                                ? "Mode preview: ketuk musuh untuk cek jarak spell · aktif saat giliranmu"
-                                : !isDm && !hasEligibleSpell
-                                  ? controlled.action_used
-                                    ? "Action terpakai & tidak ada spell Bonus Action"
-                                    : "Tidak ada spell / slot tersisa"
-                                  : undefined
-                            }
-                            onClick={() => {
-                              setClassTrayOpen(false);
-                              if (isPreviewDock) {
-                                notifyMap(
-                                  "⏳ Mode Preview — ketuk token musuh di peta untuk cek jarak spell!",
-                                  "info",
-                                );
-                                return;
-                              }
-                              enterSpellTargeting(controlled);
-                            }}
-                            className={cn(
-                              "relative shrink-0 font-semibold h-6 px-2 text-[10px] whitespace-nowrap disabled:opacity-45",
-                              targetingMode?.kind === "spell"
-                                ? "bg-sky-400 text-abyss ring-1 ring-sky-200"
-                                : isPreviewDock
-                                  ? "border border-sky-400/40 bg-sky-500/10 text-sky-200/80"
-                                  : onlyBonusSpellsLeft
-                                    ? "border border-orange-400/70 bg-orange-500/20 text-orange-200 hover:bg-orange-500/35"
-                                    : "border border-sky-400/60 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35",
-                            )}
-                          >
-                            {onlyBonusSpellsLeft ? "🟠 Spell" : "✨ Spell"}
-                            <span
-                              aria-hidden="true"
-                              className={cn(
-                                "absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-1 ring-abyss",
-                                onlyBonusSpellsLeft
-                                  ? "bg-orange-400"
-                                  : "bg-emerald-400",
-                              )}
-                            />
-                          </Button>
-                        )}
-                        {/* 4 Basic Actions: Icon-Only (🏃 🛡️ 🌀 🤝) — Always tappable to read explanation even while waiting turn! */}
+                        {/* 4 Basic Actions: Icon-Only (🏃 🛡️ 🌀 🤝) — Always tappable to read explanation even in Read Mode! */}
                         {onBasicAction &&
                           COMBAT_BASIC_ACTIONS.map((act) => {
                             const mini = BASIC_ACTION_MINI_CONFIRM_COPY[act.type];
@@ -4871,7 +4963,7 @@ export function BattleMapPanel({
                                 onClick={() => {
                                   if (disabledAction) {
                                     notifyMap(
-                                      "Action sudah terpakai di giliran ini — kamu masih bisa memakai sisa gerak / Bonus Action, atau klik Akhiri Giliran.",
+                                      "Action sudah terpakai di giliran ini — kamu masih bisa memakai sisa gerak / Bonus Action, atau klik ✓ Akhiri.",
                                       "info",
                                     );
                                     return;
@@ -4905,6 +4997,22 @@ export function BattleMapPanel({
                               </button>
                             );
                           })}
+                        {!isDm && Boolean(myActiveTurnCombatant) && onEndTurn && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            disabled={isPending}
+                            onClick={() => {
+                              setClassTrayOpen(false);
+                              setBasicActionConfirm(null);
+                              setUnifiedPopup(null);
+                              onEndTurn();
+                            }}
+                            className="shrink-0 rounded-full border border-emerald-300/60 bg-emerald-rpg px-2.5 h-6 text-[10px] font-bold text-parchment shadow hover:bg-emerald-rpg/90 whitespace-nowrap"
+                          >
+                            ✓ Akhiri
+                          </Button>
+                        )}
                       </>
                     )
                   ) : encounter.status === "prep" ? (
@@ -5063,9 +5171,9 @@ export function BattleMapPanel({
                 <Button
                   type="button"
                   size="xs"
-                  disabled={isPending || (!isDm && !myActiveTurnCombatant)}
+                  disabled={isPending || isPlayerReadOnly}
                   onClick={() => {
-                    if (!isDm && !myActiveTurnCombatant) return;
+                    if (isPlayerReadOnly) return;
                     const pending = basicActionConfirm;
                     setBasicActionConfirm(null);
                     handleBasicActionTap(
@@ -5076,14 +5184,12 @@ export function BattleMapPanel({
                   }}
                   className={cn(
                     "h-7 px-3 text-[11px] font-bold",
-                    !isDm && !myActiveTurnCombatant
+                    isPlayerReadOnly
                       ? "bg-abyss border border-border text-amber-200/85 opacity-75 cursor-not-allowed"
                       : "bg-gold text-abyss hover:bg-gold-bright",
                   )}
                 >
-                  {!isDm && !myActiveTurnCombatant
-                    ? "⏳ Tunggu giliranmu"
-                    : "Pakai"}
+                  {isPlayerReadOnly ? playerLockLabel : "Pakai"}
                 </Button>
               </div>
             </div>
@@ -5278,6 +5384,80 @@ export function BattleMapPanel({
           </div>
         </div>
       )}
+      {/* Unified 2-Step Tap Target Modal (Enemy Weapons/Spells, Ally Heal/Potion, Self Class Features/Potion, DM Monster SRD Weapons) */}
+      {unifiedPopup && (() => {
+        const actor = visibleCombatants.find((c) => c.id === unifiedPopup.actorId);
+        const target = visibleCombatants.find((c) => c.id === unifiedPopup.targetId);
+        if (!actor || !target) return null;
+        const actorPc = actor.character_id
+          ? partyCharMap.get(actor.character_id) ?? null
+          : null;
+        const aPos = computeDefaultTokenPos(actor, visibleCombatants);
+        const tPos = computeDefaultTokenPos(target, visibleCombatants);
+        const distSq = chebyshevGridDistance(
+          percentToGridCell(aPos.x, aPos.y),
+          percentToGridCell(tPos.x, tPos.y),
+        );
+        const monsterRow =
+          unifiedPopup.role === "dm_monster_vs_pc" && actor.monster_id
+            ? monsterById.get(actor.monster_id) ?? null
+            : null;
+        const monsterWeapons =
+          unifiedPopup.role === "dm_monster_vs_pc"
+            ? resolveMonsterSrdWeapons({
+                monsterName: actor.name,
+                monsterSlug:
+                  monsterRow?.slug ??
+                  (actor.monster_id ? monsterSlugMap.get(actor.monster_id) : null),
+                actionsJson: monsterRow?.actions,
+                strMod: monsterRow ? abilityModifier(monsterRow.str) : 1,
+                dexMod: monsterRow
+                  ? abilityModifier(monsterRow.dex)
+                  : actor.dex_tiebreaker,
+                challengeRating: monsterRow?.challenge_rating ?? 0.5,
+              })
+            : [];
+        return (
+          <BattleMapTargetPopup
+            key={`${unifiedPopup.role}:${actor.id}:${target.id}:${unifiedPopup.initialStep ?? "menu"}`}
+            open
+            expanded={expanded}
+            role={unifiedPopup.role}
+            actor={actor}
+            actorPc={actorPc}
+            target={target}
+            distanceSq={distSq}
+            isDm={isDm}
+            isPending={isPending}
+            isReadOnly={isPlayerReadOnly}
+            lockReasonLabel={playerLockLabel}
+            requireDmApproval={requireDmApproval}
+            conditionOrigins={conditionOrigins}
+            initialStep={unifiedPopup.initialStep}
+            monsterWeapons={monsterWeapons}
+            onClose={() => setUnifiedPopup(null)}
+            onAttackWeapon={(opts) => {
+              if (onDirectAttackTarget) {
+                openMiniAttackConfirm(opts);
+              } else {
+                onQuickAttack?.(opts.attacker, opts.target.id);
+              }
+            }}
+            onDmMonsterWeaponAttack={onDmMonsterWeaponAttack}
+            onDmOpenCustomAttack={(atk, tgtId) => onQuickAttack?.(atk, tgtId)}
+            onDmEditCombatant={onEditCombatant}
+            onCastSpell={(opts) => {
+              if (onDirectCastSpell) {
+                onDirectCastSpell(opts);
+              } else {
+                onQuickSpell?.(opts.caster, opts.targetId);
+              }
+            }}
+            onUseConsumable={onUseConsumable}
+            onActivateClassFeature={onActivateClassFeature}
+          />
+        );
+      })()}
     </div>
   );
 }

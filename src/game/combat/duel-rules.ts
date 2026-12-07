@@ -5,12 +5,100 @@
  * inside `encounters.description` so no extra DB migration is required.
  */
 
+import { formatTerms, parseDice } from "@/game/dice";
+
 export const PVP_DUEL_TAG = "[PVP_DUEL]";
 
 const DM_APPROVAL_TAG_RE = /^\s*\[DM_APPROVAL:(0|1)\]\s*$/gm;
 const OA_WINDOW_TAG_RE = /^\s*\[OA:(\{.*\})\]\s*$/gm;
 const APPROVAL_GRANT_TAG_RE = /^\s*\[APPR:(\[.*\])\]\s*$/gm;
 const BOSS_LOOT_TAG_RE = /^\s*\[LOOT:(\{.*\})\]\s*$/gm;
+const PENDING_DMG_TAG_RE = /^\s*\[DMG_PEND:(\[.*\])\]\s*$/gm;
+
+export interface PendingDamageBonusPart {
+  label: string;
+  dice: string;
+  consumeCondition?: string | null;
+}
+
+export interface PendingDamageRoll {
+  pendingId: string;
+  campaignId: string;
+  encounterId: string;
+  requesterUserId: string;
+  attackerId: string;
+  attackerCharId: string | null;
+  attackerName: string;
+  targetId: string;
+  targetName: string;
+  sourceKind: "weapon" | "spell";
+  sourceName: string;
+  hitNaturalD20: number;
+  hitBonus: number;
+  hitTotal: number;
+  targetAc: number;
+  isCrit: boolean;
+  recommendedDamageDice: string;
+  damageType: string;
+  bonusTags: string[];
+  bonusDamageParts: PendingDamageBonusPart[];
+  approved: boolean;
+  approvedDamageDice: string;
+  damageMultiplier: 1 | 0.5 | 2;
+  isMelee: boolean;
+  isReaction: boolean;
+  spellSpeedPenaltyFeet?: number;
+  spellAppliesCondition?: string | null;
+  spellDuration?: string | null;
+  spellConcentration?: boolean;
+  exp: number;
+}
+
+/** Doubles ONLY dice counts on Critical Hit (never flat ability/magic modifiers). */
+export function buildCritDoubledDamageFormula(
+  damageDice: string,
+  isCrit: boolean,
+): string {
+  const trimmed = damageDice.trim() || "1d4";
+  if (!isCrit) return trimmed;
+  try {
+    const parsed = parseDice(trimmed);
+    const critTerms = parsed.terms.map((term) =>
+      term.kind === "dice" ? { ...term, count: term.count * 2 } : term,
+    );
+    return formatTerms(critTerms);
+  } catch {
+    return trimmed;
+  }
+}
+
+/**
+ * Formats the transparent 2-dice breakdown for DM Live History & Combat Log:
+ * `[Hit: d20(16)+3=19 vs AC 16 | Dmg: 1d10(6) = 6 Fire]`
+ */
+export function formatTwoStageCombatLog(input: {
+  hitNaturalD20: number;
+  hitBonus: number;
+  hitTotal: number;
+  targetAc: number;
+  damageBreakdown?: string | null;
+  damageTotal?: number | null;
+  damageType?: string | null;
+  multiplierLabel?: string | null;
+}): string {
+  const sign = input.hitBonus >= 0 ? "+" : "";
+  const hitPart = `Hit: d20(${input.hitNaturalD20})${sign}${input.hitBonus}=${input.hitTotal} vs AC ${input.targetAc}`;
+  if (
+    input.damageTotal === undefined ||
+    input.damageTotal === null ||
+    !input.damageBreakdown
+  ) {
+    return `[${hitPart}]`;
+  }
+  const typeText = input.damageType ? ` ${input.damageType}` : "";
+  const multText = input.multiplierLabel ? ` ${input.multiplierLabel}` : "";
+  return `[${hitPart} | Dmg: ${input.damageBreakdown}${multText} = ${input.damageTotal}${typeText}]`;
+}
 
 export interface EncounterOaWindow {
   moverId: string;
@@ -86,6 +174,7 @@ export function stripEncounterSystemTags(
     .replace(OA_WINDOW_TAG_RE, "")
     .replace(APPROVAL_GRANT_TAG_RE, "")
     .replace(BOSS_LOOT_TAG_RE, "")
+    .replace(PENDING_DMG_TAG_RE, "")
     .trim();
 }
 
@@ -175,6 +264,31 @@ export function readEncounterBossLootPool(
   return null;
 }
 
+export function readEncounterPendingDamageRolls(
+  description: string | null | undefined,
+): PendingDamageRoll[] {
+  if (!description) return [];
+  const m = description.match(/^\s*\[DMG_PEND:(\[.*\])\]\s*$/m);
+  if (!m?.[1]) return [];
+  try {
+    const parsed = JSON.parse(m[1]);
+    if (!Array.isArray(parsed)) return [];
+    const now = Date.now();
+    return parsed.filter(
+      (item): item is PendingDamageRoll =>
+        Boolean(item) &&
+        typeof item === "object" &&
+        typeof (item as PendingDamageRoll).pendingId === "string" &&
+        typeof (item as PendingDamageRoll).attackerId === "string" &&
+        typeof (item as PendingDamageRoll).targetId === "string" &&
+        typeof (item as PendingDamageRoll).exp === "number" &&
+        (item as PendingDamageRoll).exp > now,
+    );
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Rebuilds `encounters.description` preserving user text + `[PVP_DUEL]` + all encounter system tags.
  */
@@ -185,6 +299,7 @@ export function writeEncounterSystemMeta(
     oaWindow?: EncounterOaWindow | null;
     approvalGrants?: EncounterApprovalGrant[];
     bossLootPool?: StoredBossLootPool | null;
+    pendingDamageRolls?: PendingDamageRoll[];
   },
 ): string | null {
   const isDuel = (description ?? "").includes(PVP_DUEL_TAG);
@@ -207,6 +322,10 @@ export function writeEncounterSystemMeta(
     updates.bossLootPool !== undefined
       ? updates.bossLootPool
       : readEncounterBossLootPool(description);
+  const nextPendingDmg =
+    updates.pendingDamageRolls !== undefined
+      ? updates.pendingDamageRolls
+      : readEncounterPendingDamageRolls(description);
 
   const parts: string[] = [];
   if (isDuel) {
@@ -226,6 +345,12 @@ export function writeEncounterSystemMeta(
   }
   if (nextLoot) {
     parts.push(`[LOOT:${JSON.stringify(nextLoot)}]`);
+  }
+  const activePendingDmg = nextPendingDmg
+    .filter((p) => p.exp > Date.now())
+    .slice(-8);
+  if (activePendingDmg.length > 0) {
+    parts.push(`[DMG_PEND:${JSON.stringify(activePendingDmg)}]`);
   }
   return parts.length > 0 ? parts.join("\n") : null;
 }

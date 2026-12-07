@@ -7,12 +7,15 @@ import {
   Flame,
   Heart,
   Loader2,
+  Pencil,
   Plus,
   Search,
   Shield,
   Skull,
   SlidersHorizontal,
+  Sparkles,
   Swords,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { MonsterCompendiumData } from "@/lib/data/combat-data";
@@ -20,6 +23,7 @@ import type { MonsterRow } from "@/types/database";
 import {
   addMonsterToEncounterAction,
   createCustomMonsterAction,
+  updateCustomMonsterAction,
 } from "@/app/(app)/combat/actions";
 import { formatChallengeRating } from "@/game/combat/engine";
 import { abilityModifier, formatModifier } from "@/game/rules/core";
@@ -27,6 +31,12 @@ import {
   buildMonsterActionFromSrdWeapon,
   SRD_WEAPONS_CATALOG,
 } from "@/game/items/srd-equipment-catalog";
+import {
+  extractMonsterNonSpellActions,
+  extractMonsterSpells,
+  type MonsterSpellEntry,
+} from "@/game/combat/monster-spells";
+import { StoryAssetPicker } from "@/components/campaigns/story-asset-picker";
 import { FantasySelect } from "@/components/ui/fantasy-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -103,8 +113,9 @@ export function MonsterCompendium({
     data.encounters[0]?.id ?? "",
   );
 
-  // Create custom monster modal
+  // Create / Edit custom monster modal
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingMonsterId, setEditingMonsterId] = useState<string | null>(null);
   const [mName, setMName] = useState("");
   const [mType, setMType] = useState("Monstrosity");
   const [mSize, setMSize] = useState<
@@ -120,6 +131,83 @@ export function MonsterCompendium({
     "Serangan Jarak Dekat: +5 to hit, jangkauan 5 kaki. Hit: 9 (2d6 + 2) Slashing damage.",
   );
   const [mDesc, setMDesc] = useState("");
+  const [mTokenUrl, setMTokenUrl] = useState("");
+  const [mSpells, setMSpells] = useState<MonsterSpellEntry[]>([]);
+  const [spellSearchQuery, setSpellSearchQuery] = useState("");
+  const [spellLevelFilter, setSpellLevelFilter] = useState<string>("all");
+
+  const availableMonsterSpells = useMemo(() => {
+    const q = spellSearchQuery.trim().toLowerCase();
+    const chosenIds = new Set(mSpells.map((s) => s.spellId));
+    return (data.spells ?? []).filter((sp) => {
+      if (chosenIds.has(sp.id)) return false;
+      if (spellLevelFilter !== "all" && String(sp.level) !== spellLevelFilter) {
+        return false;
+      }
+      if (
+        q &&
+        !sp.name.toLowerCase().includes(q) &&
+        !sp.school.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [data.spells, mSpells, spellSearchQuery, spellLevelFilter]);
+
+  function openCreateMonsterModal() {
+    setEditingMonsterId(null);
+    setMName("");
+    setMType("Monstrosity");
+    setMSize("Medium");
+    setMAc(14);
+    setMHp(45);
+    setMHitDice("6d8+18");
+    setMCr(2);
+    setMXp(450);
+    setMActName("Cakaran");
+    setMActDesc(
+      "Serangan Jarak Dekat: +5 to hit, jangkauan 5 kaki. Hit: 9 (2d6 + 2) Slashing damage.",
+    );
+    setMDesc("");
+    setMTokenUrl("");
+    setMSpells([]);
+    setSpellSearchQuery("");
+    setSpellLevelFilter("all");
+    setCreateOpen(true);
+  }
+
+  function openEditMonsterModal(mon: MonsterRow) {
+    setEditingMonsterId(mon.id);
+    setMName(mon.name);
+    setMType(mon.creature_type);
+    setMSize(
+      (MONSTER_SIZES.includes(mon.size as (typeof MONSTER_SIZES)[number])
+        ? mon.size
+        : "Medium") as
+        | "Tiny"
+        | "Small"
+        | "Medium"
+        | "Large"
+        | "Huge"
+        | "Gargantuan",
+    );
+    setMAc(mon.armor_class);
+    setMHp(mon.hit_points);
+    setMHitDice(mon.hit_dice || "4d8");
+    setMCr(Number(mon.challenge_rating) || 1);
+    setMXp(mon.xp || 200);
+    const nonSpellActions = extractMonsterNonSpellActions(mon.actions);
+    setMActName(nonSpellActions[0]?.name ?? "Serangan");
+    setMActDesc(nonSpellActions[0]?.desc ?? "");
+    setMDesc(mon.description || "");
+    setMTokenUrl(mon.token_image_url ?? "");
+    setMSpells(extractMonsterSpells(mon.actions));
+    setSpellSearchQuery("");
+    setSpellLevelFilter("all");
+    setSelectedMonster(null);
+    setCreateOpen(true);
+  }
 
   const creatureTypes = useMemo(
     () =>
@@ -178,7 +266,7 @@ export function MonsterCompendium({
   function handleCreateCustomMonster(e: React.FormEvent) {
     e.preventDefault();
     startTransition(async () => {
-      const res = await createCustomMonsterAction({
+      const payload = {
         name: mName,
         creatureType: mType,
         size: mSize,
@@ -190,22 +278,34 @@ export function MonsterCompendium({
         str: 14,
         dex: 12,
         con: 14,
-        int: 8,
-        wis: 10,
-        cha: 8,
+        int: mSpells.length > 0 ? 16 : 8,
+        wis: 12,
+        cha: mSpells.length > 0 ? 16 : 8,
         challengeRating: Number(mCr),
         xp: Number(mXp),
         actionName: mActName,
         actionDesc: mActDesc,
         description: mDesc,
-      });
+        tokenImageUrl: mTokenUrl.trim() || null,
+        monsterSpells: mSpells,
+      };
+      const res = editingMonsterId
+        ? await updateCustomMonsterAction(editingMonsterId, payload)
+        : await createCustomMonsterAction(payload);
       if (!res.ok) {
         toast.error(res.error ?? t.monsters.toastCreateFailed);
         return;
       }
-      toast.success(`${t.monsters.toastCreatedPrefix} "${mName}"`);
+      toast.success(
+        editingMonsterId
+          ? `✅ Monster "${mName}" berhasil diperbarui!`
+          : `${t.monsters.toastCreatedPrefix} "${mName}"`,
+      );
+      setEditingMonsterId(null);
       setMName("");
       setMDesc("");
+      setMTokenUrl("");
+      setMSpells([]);
       setCreateOpen(false);
       router.refresh();
     });
@@ -305,7 +405,7 @@ export function MonsterCompendium({
               <Button
                 type="button"
                 size="sm"
-                onClick={() => setCreateOpen(true)}
+                onClick={openCreateMonsterModal}
                 className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
               >
                 <Plus className="size-4" /> {t.monsters.customMonsterBtn}
@@ -391,7 +491,10 @@ export function MonsterCompendium({
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
           {filtered.map((mon) => {
+            const customTokenUrl = mon.token_image_url ?? null;
             const spriteSrc = resolveMonsterSprite(mon.slug, mon.name);
+            const monSpells = extractMonsterSpells(mon.actions);
+            const isOwnedCustom = Boolean(mon.owner_id && mon.owner_id === data.userId);
             return (
               <article
                 key={mon.id}
@@ -402,9 +505,19 @@ export function MonsterCompendium({
                     type="button"
                     onClick={() => setSelectedMonster(mon)}
                     aria-label={mon.name}
-                    className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-gold/30 bg-[radial-gradient(circle_at_50%_40%,#242a36_0%,#0f1218_100%)] p-1 transition-transform hover:scale-105"
+                    className={cn(
+                      "flex size-16 shrink-0 items-center justify-center overflow-hidden border border-gold/30 bg-[radial-gradient(circle_at_50%_40%,#242a36_0%,#0f1218_100%)] transition-transform hover:scale-105",
+                      customTokenUrl ? "rounded-full p-0" : "rounded-md p-1",
+                    )}
                   >
-                    {spriteSrc ? (
+                    {customTokenUrl ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={customTokenUrl}
+                        alt={mon.name}
+                        className="size-full object-cover"
+                      />
+                    ) : spriteSrc ? (
                       /* eslint-disable-next-line @next/next/no-img-element */
                       <img
                         src={spriteSrc}
@@ -455,14 +568,33 @@ export function MonsterCompendium({
                   {translateMonsterDesc(mon.slug, mon.description, locale)}
                 </p>
 
-                <div className="flex items-center justify-between border-t border-border pt-2.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMonster(mon)}
-                    className="text-gold hover:underline"
-                  >
-                    {t.monsters.viewStatblockBtn}
-                  </button>
+                <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5 text-xs">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMonster(mon)}
+                      className="text-gold hover:underline"
+                    >
+                      {t.monsters.viewStatblockBtn}
+                    </button>
+                    {monSpells.length > 0 && (
+                      <Badge
+                        variant="outline"
+                        className="border-sky-400/50 bg-sky-500/10 px-1.5 py-0 font-mono text-[9.5px] text-sky-200"
+                      >
+                        ✨ {monSpells.length} Spell
+                      </Badge>
+                    )}
+                    {isOwnedCustom && (
+                      <button
+                        type="button"
+                        onClick={() => openEditMonsterModal(mon)}
+                        className="inline-flex items-center gap-0.5 text-[11px] text-ink-secondary hover:text-gold-bright"
+                      >
+                        <Pencil className="size-3" /> Edit
+                      </button>
+                    )}
+                  </div>
                   {data.isDm && targetEncounterId && (
                     <Button
                       type="button"
@@ -492,13 +624,26 @@ export function MonsterCompendium({
               <DialogHeader>
                 <div className="flex items-center gap-3.5">
                   {(() => {
+                    const modalTokenUrl = selectedMonster.token_image_url ?? null;
                     const modalSprite = resolveMonsterSprite(
                       selectedMonster.slug,
                       selectedMonster.name,
                     );
                     return (
-                      <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-gold/40 bg-[radial-gradient(circle_at_50%_40%,#242a36_0%,#0f1218_100%)] p-1">
-                        {modalSprite ? (
+                      <div
+                        className={cn(
+                          "flex size-16 shrink-0 items-center justify-center overflow-hidden border border-gold/40 bg-[radial-gradient(circle_at_50%_40%,#242a36_0%,#0f1218_100%)]",
+                          modalTokenUrl ? "rounded-full p-0" : "rounded-md p-1",
+                        )}
+                      >
+                        {modalTokenUrl ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={modalTokenUrl}
+                            alt={selectedMonster.name}
+                            className="size-full object-cover"
+                          />
+                        ) : modalSprite ? (
                           /* eslint-disable-next-line @next/next/no-img-element */
                           <img
                             src={modalSprite}
@@ -691,18 +836,59 @@ export function MonsterCompendium({
         </DialogContent>
       </Dialog>
 
-      {/* Create Custom Monster Modal */}
+      {/* Create / Edit Custom Monster Modal */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="border-border bg-obsidian text-parchment sm:max-w-lg">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto border-border bg-obsidian text-parchment sm:max-w-xl">
           <DialogHeader>
             <DialogTitle className="font-display text-xl text-parchment flex items-center gap-2">
-              <Flame className="size-4 text-gold" /> {t.monsters.createModalTitle}
+              <Flame className="size-4 text-gold" />{" "}
+              {editingMonsterId ? "Edit Monster Kustom" : t.monsters.createModalTitle}
             </DialogTitle>
             <DialogDescription className="text-ink-secondary">
               {t.monsters.createModalDesc}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreateCustomMonster} className="space-y-3.5">
+            {/* Pillar 2: Ikon / Token Monster (Upload PNG/JPG + Galeri Aset + Preview Lingkaran) */}
+            <div className="rounded-lg border border-gold/35 bg-abyss/70 p-3 space-y-2">
+              <div className="flex items-center gap-3">
+                <div className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-gold/60 bg-[radial-gradient(circle_at_50%_40%,#242a36_0%,#0f1218_100%)] shadow-inner">
+                  {mTokenUrl ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={mTokenUrl}
+                      alt={mName || "Preview Token"}
+                      className="size-full object-cover"
+                    />
+                  ) : (
+                    <Skull className="size-6 text-gold/50" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold text-gold-bright">
+                      🎨 Ikon / Token Monster (Battle Map &amp; Bestiary)
+                    </Label>
+                    {mTokenUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setMTokenUrl("")}
+                        className="text-[10.5px] text-crimson-soft hover:underline"
+                      >
+                        Hapus Token
+                      </button>
+                    )}
+                  </div>
+                  <StoryAssetPicker
+                    kind="monster"
+                    value={mTokenUrl}
+                    onChange={setMTokenUrl}
+                    userId={data.userId}
+                    compact
+                  />
+                </div>
+              </div>
+            </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <Label htmlFor="cm-name">{t.monsters.nameLabel}</Label>
@@ -830,6 +1016,104 @@ export function MonsterCompendium({
                   label: `${w.isRanged ? "🏹" : "🗡️"} ${w.name} (${w.damageDice} · ${w.rangeSq} sq)`,
                 }))}
               />
+            </div>
+
+            {/* Pillar 3: Spell Bebas Semua Level (Cantrip s/d Lv 9, 0 Batas Slot) */}
+            <div className="space-y-2 rounded-md border border-sky-400/35 bg-sky-950/20 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs font-semibold text-sky-300 flex items-center gap-1.5">
+                  <Sparkles className="size-3.5" /> ✨ Tambah Spell Monster (Bebas Semua Level)
+                </Label>
+                <span className="font-mono text-[10px] text-sky-200/80">
+                  Cantrip–Lv 9 · Tanpa Batas Slot
+                </span>
+              </div>
+
+              {mSpells.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {mSpells.map((sp) => (
+                    <span
+                      key={sp.spellId}
+                      className="inline-flex items-center gap-1 rounded-full border border-sky-400/50 bg-sky-500/15 px-2 py-0.5 text-[10.5px] font-medium text-sky-100"
+                    >
+                      ✨ {sp.name} ({sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`})
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMSpells((prev) =>
+                            prev.filter((item) => item.spellId !== sp.spellId),
+                          )
+                        }
+                        aria-label={`Hapus ${sp.name}`}
+                        className="rounded-full p-0.5 hover:bg-crimson-rpg/40 hover:text-parchment"
+                      >
+                        <X className="size-2.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                <Input
+                  value={spellSearchQuery}
+                  onChange={(e) => setSpellSearchQuery(e.target.value)}
+                  placeholder="Cari spell (Fireball, Shield, Heal…)"
+                  className="h-8 sm:col-span-2 border-border bg-surface text-xs"
+                />
+                <FantasySelect
+                  size="sm"
+                  value={spellLevelFilter}
+                  onValueChange={setSpellLevelFilter}
+                  options={[
+                    { value: "all", label: "Semua Level" },
+                    { value: "0", label: "Cantrip (0)" },
+                    ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((lv) => ({
+                      value: String(lv),
+                      label: `Level ${lv}`,
+                    })),
+                  ]}
+                />
+              </div>
+
+              <div className="max-h-32 overflow-y-auto rounded border border-border/70 bg-obsidian/80 divide-y divide-border/50">
+                {availableMonsterSpells.slice(0, 40).map((sp) => (
+                  <button
+                    key={sp.id}
+                    type="button"
+                    onClick={() =>
+                      setMSpells((prev) => [
+                        ...prev,
+                        {
+                          spellId: sp.id,
+                          slug: sp.slug,
+                          name: sp.name,
+                          level: sp.level,
+                          school: sp.school,
+                          castingTime: sp.casting_time,
+                          rangeText: sp.range_text,
+                          duration: sp.duration,
+                          concentration: sp.concentration,
+                          description: sp.description,
+                        },
+                      ])
+                    }
+                    className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] hover:bg-sky-500/15 transition-colors"
+                  >
+                    <span className="truncate font-medium text-parchment">
+                      ✨ {sp.name}
+                    </span>
+                    <span className="shrink-0 font-mono text-[10px] text-sky-300">
+                      {sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`} · + Tambah
+                    </span>
+                  </button>
+                ))}
+                {availableMonsterSpells.length === 0 && (
+                  <p className="py-3 text-center text-[11px] text-ink-muted">
+                    Tidak ada spell yang cocok dengan filter.
+                  </p>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-3 gap-2">

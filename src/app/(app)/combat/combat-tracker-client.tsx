@@ -54,6 +54,7 @@ import {
   addPartyToEncounterAction,
   applyCombatantHpAction,
   castCombatSpellAction,
+  castMonsterCombatSpellAction,
   castShieldReactionAction,
   createEncounterAction,
   createPvpDuelEncounterAction,
@@ -99,6 +100,7 @@ import {
 } from "@/game/combat/duel-rules";
 import { stripCombatantSystemNotes } from "@/game/combat/spell-duration";
 import type { MonsterCombatWeaponOption } from "@/game/items/srd-equipment-catalog";
+import type { MonsterSpellEntry } from "@/game/combat/monster-spells";
 import { applyHpDelta, DND_CONDITIONS } from "@/game/character/calculations";
 import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { sendCampaignClientBroadcast } from "@/lib/realtime/campaign-realtime-bus";
@@ -2338,6 +2340,101 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     });
   }
 
+  function handleDmMonsterCastSpell(opts: {
+    caster: EncounterCombatantRow;
+    target: EncounterCombatantRow;
+    spell: MonsterSpellEntry;
+  }) {
+    if (!data.isDm || !activeEncounter || !data.activeCampaignId) return;
+    startTransition(async () => {
+      const res = await castMonsterCombatSpellAction({
+        campaignId: data.activeCampaignId!,
+        encounterId: activeEncounter.id,
+        casterCombatantId: opts.caster.id,
+        spellId: opts.spell.spellId,
+        targetCombatantId: opts.target.id,
+        rollMode: "normal",
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal merapal spell monster.");
+        return;
+      }
+      const d = res.data;
+      setLiveCombatantPatches((prev) => {
+        const next: Record<string, Partial<EncounterCombatantRow>> = {
+          ...prev,
+          [opts.caster.id]: {
+            ...prev[opts.caster.id],
+            ...(d.economy === "bonus_action"
+              ? { bonus_action_used: true }
+              : d.economy === "reaction"
+                ? { reaction_used: true }
+                : { action_used: true }),
+          },
+        };
+        if (d.targetId && d.targetHpAfter !== null) {
+          next[d.targetId] = {
+            ...prev[d.targetId],
+            hp_current: d.targetHpAfter,
+            conditions: d.targetConditions,
+          };
+        }
+        return next;
+      });
+      if (d.multiRolls && d.multiRolls.length > 0) {
+        useDiceOverlayStore.getState().triggerRoll({
+          title: `🐉 ${d.spellName} → ${d.targetName ?? "Target"}`,
+          subtitle: `${d.casterName} · Auto-Hit Force`,
+          naturalD20: 20,
+          modifier: 0,
+          total: d.multiRollTotal ?? 0,
+          multiRolls: d.multiRolls,
+          outcomeLabel: `TOTAL -${d.multiRollTotal ?? 0} FORCE HP!`,
+          outcomeTone: "success",
+        });
+      } else if (d.category === "attack" && d.attackResolution) {
+        const r = d.attackResolution;
+        useDiceOverlayStore.getState().triggerRoll({
+          title: `🐉 ${d.spellName} → ${d.targetName ?? "Target"}`,
+          subtitle: `${d.casterName} (AC ${r.targetAc})`,
+          naturalD20: r.naturalD20,
+          d20Rolls: r.d20Rolls,
+          mode: r.mode,
+          modifier: r.attackBonus,
+          total: r.attackTotal,
+          breakdown: r.isHit
+            ? `Damage: ${r.damageTotal} (${r.damageBreakdown ?? r.damageFormula})`
+            : `vs AC ${r.targetAc}`,
+          outcomeLabel: r.isCrit
+            ? `CRITICAL HIT! -${r.damageTotal} HP`
+            : r.isHit
+              ? `KENA! -${r.damageTotal} HP`
+              : "MELESET!",
+          outcomeTone: r.isCrit
+            ? "crit"
+            : r.isHit
+              ? "success"
+              : r.isFumble
+                ? "fumble"
+                : "fail",
+        });
+      } else if (d.category === "heal" && d.healTotal !== null) {
+        useDiceOverlayStore.getState().triggerRoll({
+          title: `🐉💚 ${d.spellName} → ${d.targetName ?? d.casterName}`,
+          subtitle: d.casterName,
+          naturalD20: Math.min(20, d.healTotal),
+          modifier: 0,
+          total: d.healTotal,
+          breakdown: d.healBreakdown ?? `+${d.healTotal} HP`,
+          outcomeLabel: `PULIH +${d.healTotal} HP!`,
+          outcomeTone: "success",
+        });
+      } else {
+        toast.success(d.summary, { id: "dm-monster-spell", duration: 5000 });
+      }
+    });
+  }
+
   function handleDmMonsterWeaponAttack(opts: {
     attacker: EncounterCombatantRow;
     target: EncounterCombatantRow;
@@ -2783,6 +2880,41 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
       // Trigger dramatic center-screen d20 roll overlay; release HP bar drop + token shake + floating VFX together on close!
       const r = res.data.resolution;
+      const pendingDmg = res.data.pendingDamage ?? null;
+      const weaponSuffix = res.data.weaponName ? ` · ${res.data.weaponName}` : "";
+
+      if (pendingDmg) {
+        // 2-Stage Attack Roll (Stage 1 HIT): HP target BELUM berkurang!
+        deferredHpTargetsRef.current.delete(targetId);
+        useDiceOverlayStore.getState().triggerRoll({
+          title: `Tahap 1 Hit${weaponSuffix}`,
+          subtitle: `${res.data.attackerName} → ${res.data.targetName} (AC ${r.targetAc})`,
+          naturalD20: r.naturalD20,
+          d20Rolls: r.d20Rolls,
+          mode: r.mode,
+          modifier: r.attackBonus,
+          total: r.attackTotal,
+          outcomeLabel: r.isCrit ? "CRITICAL HIT!" : "KENA!",
+          outcomeTone: r.isCrit ? "crit" : "success",
+          extraLine: pendingDmg.approved
+            ? `Siap Lempar Damage (${pendingDmg.approvedDamageDice})!`
+            : "Menunggu DM mengizinkan Roll Damage…",
+          onDismiss: () => {
+            if (pendingDmg.approved) {
+              useCombatAttackApprovalStore
+                .getState()
+                .addReadyDamageRoll(pendingDmg);
+            } else {
+              toast.info(
+                `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
+                { id: `wait-dmg-${pendingDmg.pendingId}`, duration: 4500 },
+              );
+            }
+          },
+        });
+        return;
+      }
+
       const localAtkVfx = classifyFloatingCombatFeedback({
         kind: "attack",
         isHit: r.outcome === "hit" || r.outcome === "critical_hit",
@@ -2791,7 +2923,6 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         targetHpAfter,
         appliedCondition: res.data.appliedCondition,
       });
-      const weaponSuffix = res.data.weaponName ? ` · ${res.data.weaponName}` : "";
       useDiceOverlayStore.getState().triggerRoll({
         title: `Serangan${weaponSuffix}`,
         subtitle: `${res.data.attackerName} → ${res.data.targetName} (AC ${r.targetAc})`,
@@ -3728,31 +3859,64 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         });
       } else if (d.category === "attack" && d.attackResolution) {
         const r = d.attackResolution;
-        useDiceOverlayStore.getState().triggerRoll({
-          title: `${d.spellName} → ${d.targetName ?? "Target"}`,
-          subtitle: `${d.casterName}${d.conditionNotes.length > 0 ? ` · ${d.conditionNotes.join(", ")}` : ""}`,
-          naturalD20: r.naturalD20,
-          d20Rolls: r.d20Rolls,
-          mode: r.mode,
-          modifier: r.attackBonus,
-          total: r.attackTotal,
-          breakdown: r.isHit
-            ? `Damage: ${r.damageTotal} (${r.damageBreakdown ?? r.damageFormula})`
-            : `vs AC ${r.targetAc}`,
-          outcomeLabel: r.isCrit
-            ? `CRITICAL HIT! -${r.damageTotal} HP`
-            : r.isHit
-              ? `KENA! -${r.damageTotal} HP`
-              : "MELESET!",
-          outcomeTone: r.isCrit
-            ? "crit"
-            : r.isHit
-              ? "success"
-              : r.isFumble
-                ? "fumble"
-                : "fail",
-          onDismiss: emitSpellVfxSynchronized,
-        });
+        const pendingDmg = d.pendingDamage ?? null;
+        if (pendingDmg) {
+          if (spellSyncVfxTargetId) {
+            deferredHpTargetsRef.current.delete(spellSyncVfxTargetId);
+          }
+          useDiceOverlayStore.getState().triggerRoll({
+            title: `Tahap 1 Hit · ${d.spellName}`,
+            subtitle: `${d.casterName} → ${d.targetName ?? "Target"} (AC ${r.targetAc})`,
+            naturalD20: r.naturalD20,
+            d20Rolls: r.d20Rolls,
+            mode: r.mode,
+            modifier: r.attackBonus,
+            total: r.attackTotal,
+            outcomeLabel: r.isCrit ? "CRITICAL HIT!" : "KENA!",
+            outcomeTone: r.isCrit ? "crit" : "success",
+            extraLine: pendingDmg.approved
+              ? `Siap Lempar Damage (${pendingDmg.approvedDamageDice})!`
+              : "Menunggu DM mengizinkan Roll Damage…",
+            onDismiss: () => {
+              if (pendingDmg.approved) {
+                useCombatAttackApprovalStore
+                  .getState()
+                  .addReadyDamageRoll(pendingDmg);
+              } else {
+                toast.info(
+                  `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
+                  { id: `wait-dmg-${pendingDmg.pendingId}`, duration: 4500 },
+                );
+              }
+            },
+          });
+        } else {
+          useDiceOverlayStore.getState().triggerRoll({
+            title: `${d.spellName} → ${d.targetName ?? "Target"}`,
+            subtitle: `${d.casterName}${d.conditionNotes.length > 0 ? ` · ${d.conditionNotes.join(", ")}` : ""}`,
+            naturalD20: r.naturalD20,
+            d20Rolls: r.d20Rolls,
+            mode: r.mode,
+            modifier: r.attackBonus,
+            total: r.attackTotal,
+            breakdown: r.isHit
+              ? `Damage: ${r.damageTotal} (${r.damageBreakdown ?? r.damageFormula})`
+              : `vs AC ${r.targetAc}`,
+            outcomeLabel: r.isCrit
+              ? `CRITICAL HIT! -${r.damageTotal} HP`
+              : r.isHit
+                ? `KENA! -${r.damageTotal} HP`
+                : "MELESET!",
+            outcomeTone: r.isCrit
+              ? "crit"
+              : r.isHit
+                ? "success"
+                : r.isFumble
+                  ? "fumble"
+                  : "fail",
+            onDismiss: emitSpellVfxSynchronized,
+          });
+        }
       } else if (d.category === "heal" && d.healTotal !== null) {
         useDiceOverlayStore.getState().triggerRoll({
           title: `💚 ${d.spellName} → ${d.targetName ?? d.casterName}`,
@@ -5029,6 +5193,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 onResetTurnTimer={handleResetTurnTimer}
                 monsters={data.monsters}
                 onDmMonsterWeaponAttack={handleDmMonsterWeaponAttack}
+                onDmMonsterCastSpell={handleDmMonsterCastSpell}
               />
 
               {/* Initiative Order Combatant List */}

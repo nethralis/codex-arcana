@@ -44,7 +44,11 @@ import {
   toggleCampaignShopAction,
 } from "@/app/(app)/campaigns/story-actions";
 import { resolvePlayerActionProposalAction } from "@/app/(app)/campaigns/live-action-actions";
-import { respondPlayerAttackApprovalAction } from "@/app/(app)/combat/actions";
+import {
+  approveDamageRollAction,
+  respondPlayerAttackApprovalAction,
+} from "@/app/(app)/combat/actions";
+import type { PendingDamageRoll } from "@/game/combat/duel-rules";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
 import {
@@ -74,6 +78,7 @@ import { DmSkillCheckDialog } from "@/components/skill-checks/dm-skill-check-dia
 import { SoftRefreshButton } from "@/components/shell/soft-refresh-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -174,6 +179,24 @@ export function DmActionHub({
   const removeAttackRequest = useCombatAttackApprovalStore(
     (s) => s.removePendingRequest,
   );
+  const damageApprovals = useCombatAttackApprovalStore(
+    (s) => s.pendingDamageApprovals,
+  );
+  const addDamageApproval = useCombatAttackApprovalStore(
+    (s) => s.addPendingDamageApproval,
+  );
+  const removeDamageApproval = useCombatAttackApprovalStore(
+    (s) => s.removePendingDamageApproval,
+  );
+  const [damageMultById, setDamageMultById] = useState<
+    Record<string, 1 | 0.5 | 2>
+  >({});
+  const [damageDiceById, setDamageDiceById] = useState<Record<string, string>>(
+    {},
+  );
+  const [resolvingDamageId, setResolvingDamageId] = useState<string | null>(
+    null,
+  );
   const showBossVictory = useBossVictoryStore((s) => s.showBossVictory);
   const [resolvingAttackId, setResolvingAttackId] = useState<string | null>(
     null,
@@ -259,6 +282,10 @@ export function DmActionHub({
   const campaignAttackRequests = useMemo(
     () => attackRequests.filter((r) => r.campaignId === campaignId),
     [attackRequests, campaignId],
+  );
+  const campaignDamageApprovals = useMemo(
+    () => damageApprovals.filter((d) => d.campaignId === campaignId),
+    [damageApprovals, campaignId],
   );
 
   const campaignLogs = useMemo(
@@ -584,8 +611,67 @@ export function DmActionHub({
         return;
       }
 
+      // 3d. 2-Stage Attack Roll: Hit landed -> DM "✅ KENA! Izinkan Roll Damage" card with Official Dice Guide!
+      if (eventType === "combat" && source === "attack_hit_rolled" && meta) {
+        if (typeof meta.summary === "string" && meta.summary) {
+          pushLog({
+            id: `hit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            campaignId,
+            category: "combat",
+            actor:
+              typeof meta.attackerName === "string"
+                ? meta.attackerName
+                : "Combat",
+            summary: meta.summary,
+            tone: meta.isCrit === true ? "crit" : "success",
+            createdAt: new Date().toISOString(),
+          });
+        }
+        return;
+      }
+
+      if (
+        eventType === "combat" &&
+        source === "damage_approval_requested" &&
+        meta &&
+        meta.pendingDamage &&
+        typeof meta.pendingDamage === "object"
+      ) {
+        const pd = meta.pendingDamage as PendingDamageRoll;
+        addDamageApproval(pd);
+        setDamageDiceById((prev) => ({
+          ...prev,
+          [pd.pendingId]: prev[pd.pendingId] ?? pd.recommendedDamageDice,
+        }));
+        toast.info(
+          `✅ ${pd.isCrit ? "CRIT! " : "KENA! "}${pd.attackerName} (${pd.sourceName}) → ${pd.targetName} — Izinkan Roll Damage (${pd.recommendedDamageDice})!`,
+          { id: `dmgreq-${pd.pendingId}`, duration: 5000 },
+        );
+        return;
+      }
+
+      if (
+        eventType === "combat" &&
+        (source === "damage_roll_approved" || source === "damage_roll_rejected") &&
+        meta
+      ) {
+        const pid =
+          typeof meta.pendingId === "string"
+            ? meta.pendingId
+            : meta.pendingDamage &&
+                typeof (meta.pendingDamage as PendingDamageRoll).pendingId ===
+                  "string"
+              ? (meta.pendingDamage as PendingDamageRoll).pendingId
+              : null;
+        if (pid) removeDamageApproval(pid);
+        return;
+      }
+
       // 4. Combat Attack Resolved -> record into Riwayat Live
       if (eventType === "combat" && source === "attack_resolved" && meta) {
+        if (typeof meta.pendingId === "string") {
+          removeDamageApproval(meta.pendingId);
+        }
         if (typeof meta.summary === "string" && meta.summary) {
           const isCrit = meta.outcome === "critical_hit";
           const isHit = meta.outcome === "hit" || isCrit;
@@ -1070,9 +1156,46 @@ export function DmActionHub({
     }
   }
 
+  async function handleDamageDecision(
+    req: PendingDamageRoll,
+    decision: "approve" | "reject",
+  ) {
+    setResolvingDamageId(req.pendingId);
+    try {
+      const mult = damageMultById[req.pendingId] ?? 1;
+      const customDice =
+        (damageDiceById[req.pendingId] ?? req.recommendedDamageDice).trim() ||
+        req.recommendedDamageDice;
+      const res = await approveDamageRollAction({
+        campaignId,
+        encounterId: req.encounterId,
+        pendingId: req.pendingId,
+        decision,
+        damageMultiplier: mult,
+        customDamageDice: customDice,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal memproses izin Roll Damage.");
+        return;
+      }
+      removeDamageApproval(req.pendingId);
+      const multTag =
+        mult === 0.5 ? " (½ Resistensi)" : mult === 2 ? " (2× Rentan)" : "";
+      toast.success(
+        decision === "approve"
+          ? `✅ Roll Damage ${req.attackerName} (${customDice}${multTag}) diizinkan!`
+          : `❌ Roll Damage ${req.attackerName} dibatalkan.`,
+      );
+    } finally {
+      setResolvingDamageId(null);
+    }
+  }
+
   const hasActiveHandout = Boolean(effectiveHandout && effectiveHandout.is_active);
   const totalIncomingRequests =
-    campaignProposals.length + campaignAttackRequests.length;
+    campaignProposals.length +
+    campaignAttackRequests.length +
+    campaignDamageApprovals.length;
   const badgeCount =
     totalIncomingRequests +
     pendingSkillChecks.length +
@@ -1199,7 +1322,182 @@ export function DmActionHub({
 
             {activeTab === "controls" ? (
               <div className="max-h-[62dvh] overflow-y-auto divide-y divide-border/70 text-xs">
-                {/* 0. Incoming Player Combat Attack Approval Requests */}
+                {/* 0A. 2-Stage Combat: "✅ KENA! Izinkan Roll Damage" with Automatic DM Dice Guide */}
+                {campaignDamageApprovals.length > 0 && (
+                  <div className="p-3 space-y-2 bg-emerald-950/35">
+                    <p className="flex items-center justify-between text-[11px] font-bold text-emerald-300">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Check className="size-3.5 text-emerald-400" /> ✅ KENA! Izinkan Roll Damage ({campaignDamageApprovals.length})
+                      </span>
+                      <span className="text-[10px] font-normal text-gold-bright">
+                        Tahap 2 · Damage
+                      </span>
+                    </p>
+                    <div className="space-y-2">
+                      {campaignDamageApprovals.map((req) => {
+                        const busy = resolvingDamageId === req.pendingId;
+                        const mult = damageMultById[req.pendingId] ?? 1;
+                        const diceVal =
+                          damageDiceById[req.pendingId] ??
+                          req.recommendedDamageDice;
+                        const hitSign = req.hitBonus >= 0 ? "+" : "";
+                        const dmgTypeCap = req.damageType
+                          ? req.damageType.charAt(0).toUpperCase() +
+                            req.damageType.slice(1)
+                          : "";
+                        return (
+                          <div
+                            key={req.pendingId}
+                            className="rounded-md border border-emerald-400/55 bg-abyss/95 p-2.5 space-y-2 shadow"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-[11px] text-parchment leading-snug">
+                                <strong className="text-gold-bright">
+                                  {req.attackerName}
+                                </strong>{" "}
+                                →{" "}
+                                <strong className="text-crimson-soft">
+                                  {req.targetName}
+                                </strong>{" "}
+                                ({req.sourceName})
+                              </p>
+                              <Badge
+                                className={cn(
+                                  "shrink-0 font-mono text-[9.5px] font-bold",
+                                  req.isCrit
+                                    ? "bg-amber-400 text-abyss"
+                                    : "bg-emerald-rpg text-parchment",
+                                )}
+                              >
+                                {req.isCrit ? "🔥 CRIT!" : "✅ KENA!"}
+                              </Badge>
+                            </div>
+
+                            <p className="font-mono text-[10px] text-emerald-200/90">
+                              Hit: d20({req.hitNaturalD20}){hitSign}
+                              {req.hitBonus}={req.hitTotal} vs AC {req.targetAc}
+                            </p>
+
+                            {/* Panduan Dadu Resmi Otomatis untuk DM */}
+                            <div className="rounded border border-gold/40 bg-gold/10 px-2 py-1.5 space-y-1">
+                              <p className="text-[10.5px] text-parchment">
+                                <span className="text-ink-secondary">
+                                  Panduan Dadu Resmi:{" "}
+                                </span>
+                                <strong className="font-mono text-gold-bright">
+                                  {req.sourceName} → {req.recommendedDamageDice}{" "}
+                                  {dmgTypeCap}
+                                </strong>
+                                {req.isCrit && (
+                                  <span className="ml-1 text-[9.5px] font-bold text-amber-300">
+                                    (2× dadu Crit!)
+                                  </span>
+                                )}
+                              </p>
+                              {req.bonusTags.length > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                  {req.bonusTags.map((bt) => (
+                                    <span
+                                      key={bt}
+                                      className="rounded border border-amber-400/45 bg-amber-500/15 px-1.5 py-0 font-mono text-[9.5px] text-amber-200"
+                                    >
+                                      + {bt}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Kontrol Cepat DM: Normal | ½ Resistensi | 2× Rentan */}
+                            <div className="grid grid-cols-3 gap-1">
+                              {(
+                                [
+                                  { val: 1 as const, label: "Normal" },
+                                  { val: 0.5 as const, label: "½ Resistensi" },
+                                  { val: 2 as const, label: "2× Rentan" },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.val}
+                                  type="button"
+                                  onClick={() =>
+                                    setDamageMultById((prev) => ({
+                                      ...prev,
+                                      [req.pendingId]: opt.val,
+                                    }))
+                                  }
+                                  className={cn(
+                                    "rounded border px-1.5 py-1 text-[10px] font-semibold transition-colors",
+                                    mult === opt.val
+                                      ? opt.val === 0.5
+                                        ? "border-sky-400 bg-sky-500/25 text-sky-200"
+                                        : opt.val === 2
+                                          ? "border-crimson-soft bg-crimson-rpg/35 text-red-100"
+                                          : "border-gold bg-gold text-abyss"
+                                      : "border-border bg-surface/80 text-ink-secondary hover:text-parchment",
+                                  )}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+
+                            {/* Edit Rumus Dadu Opsional */}
+                            <div className="flex items-center gap-1.5">
+                              <span className="shrink-0 text-[10px] text-ink-muted">
+                                Dadu:
+                              </span>
+                              <Input
+                                value={diceVal}
+                                onChange={(e) =>
+                                  setDamageDiceById((prev) => ({
+                                    ...prev,
+                                    [req.pendingId]: e.target.value,
+                                  }))
+                                }
+                                placeholder={req.recommendedDamageDice}
+                                className="h-7 flex-1 border-border bg-surface px-2 font-mono text-[11px] text-gold-bright"
+                              />
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="xs"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleDamageDecision(req, "approve")
+                                }
+                                className="flex-1 bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90 text-[10.5px]"
+                              >
+                                {busy ? (
+                                  <Loader2 className="size-3 animate-spin" />
+                                ) : (
+                                  <Check className="size-3" />
+                                )}
+                                ✅ Izinkan Roll Damage
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleDamageDecision(req, "reject")
+                                }
+                                className="border-crimson-rpg/50 bg-crimson-rpg/10 text-crimson-soft hover:bg-crimson-rpg/20 text-[10px]"
+                              >
+                                <XCircle className="size-3" />
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* 0B. Incoming Player Combat Attack Approval Requests */}
                 {campaignAttackRequests.length > 0 && (
                   <div className="p-3 space-y-2 bg-crimson-rpg/10">
                     <p className="flex items-center justify-between text-[11px] font-semibold text-gold-bright">

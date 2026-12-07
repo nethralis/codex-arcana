@@ -34,6 +34,10 @@ import {
   type MonsterCombatWeaponOption,
 } from "@/game/items/srd-equipment-catalog";
 import {
+  extractMonsterSpells,
+  type MonsterSpellEntry,
+} from "@/game/combat/monster-spells";
+import {
   BattleMapTargetPopup,
   type TargetPopupRole,
 } from "@/components/combat/battle-map-target-popup";
@@ -222,6 +226,12 @@ interface BattleMapPanelProps {
     attacker: EncounterCombatantRow;
     target: EncounterCombatantRow;
     weapon: MonsterCombatWeaponOption;
+  }) => void;
+  /** DM 1-tap free all-level monster/boss spell cast from the Unified Target Popup */
+  onDmMonsterCastSpell?: (opts: {
+    caster: EncounterCombatantRow;
+    target: EncounterCombatantRow;
+    spell: MonsterSpellEntry;
   }) => void;
 }
 
@@ -417,6 +427,7 @@ export function BattleMapPanel({
   onResetTurnTimer,
   monsters = [],
   onDmMonsterWeaponAttack,
+  onDmMonsterCastSpell,
 }: BattleMapPanelProps) {
   // Grid 16×9 is always enabled automatically on Battle Map
   const showGrid = true;
@@ -1835,23 +1846,29 @@ export function BattleMapPanel({
       return true;
     }
 
-    // DM in Rules Mode (`!dmFreeMode`) on an active Monster's turn tapping a PC -> open Monster SRD Weapon Attack Popup!
+    // DM in Rules Mode (`!dmFreeMode`) on an active Monster's turn tapping a PC (or self/ally monster if it has spells!)
     if (
       isDm &&
       !dmFreeMode &&
       activeTurnCombatant &&
       activeTurnCombatant.kind === "monster" &&
-      activeTurnCombatant.hp_current > 0 &&
-      comb.kind === "pc"
+      activeTurnCombatant.hp_current > 0
     ) {
-      setSelectedTokenId(null);
-      setUnifiedPopup({
-        role: "dm_monster_vs_pc",
-        actorId: activeTurnCombatant.id,
-        targetId: comb.id,
-        initialStep: "weapons",
-      });
-      return true;
+      const activeMonsterSpells = activeTurnCombatant.monster_id
+        ? extractMonsterSpells(
+            monsterById.get(activeTurnCombatant.monster_id)?.actions,
+          )
+        : [];
+      if (comb.kind === "pc" || activeMonsterSpells.length > 0) {
+        setSelectedTokenId(null);
+        setUnifiedPopup({
+          role: "dm_monster_vs_pc",
+          actorId: activeTurnCombatant.id,
+          targetId: comb.id,
+          initialStep: "weapons",
+        });
+        return true;
+      }
     }
 
     return false;
@@ -3033,8 +3050,11 @@ export function BattleMapPanel({
             const monsterSlug = comb.monster_id
               ? monsterSlugMap.get(comb.monster_id)
               : null;
+            const monsterTokenFallback = comb.monster_id
+              ? (monsterById.get(comb.monster_id)?.token_image_url ?? null)
+              : null;
             const visual = resolveCombatantVisual({
-              customTokenImage: comb.token_image,
+              customTokenImage: comb.token_image || monsterTokenFallback,
               slug: monsterSlug,
               name: comb.name,
               kind: comb.kind,
@@ -5458,6 +5478,10 @@ export function BattleMapPanel({
                 challengeRating: monsterRow?.challenge_rating ?? 0.5,
               })
             : [];
+        const monsterSpells =
+          unifiedPopup.role === "dm_monster_vs_pc"
+            ? extractMonsterSpells(monsterRow?.actions)
+            : [];
         return (
           <BattleMapTargetPopup
             key={`${unifiedPopup.role}:${actor.id}:${target.id}:${unifiedPopup.initialStep ?? "menu"}`}
@@ -5476,6 +5500,7 @@ export function BattleMapPanel({
             conditionOrigins={conditionOrigins}
             initialStep={unifiedPopup.initialStep}
             monsterWeapons={monsterWeapons}
+            monsterSpells={monsterSpells}
             onClose={() => setUnifiedPopup(null)}
             onAttackWeapon={(opts) => {
               if (onDirectAttackTarget) {
@@ -5485,6 +5510,7 @@ export function BattleMapPanel({
               }
             }}
             onDmMonsterWeaponAttack={onDmMonsterWeaponAttack}
+            onDmMonsterCastSpell={onDmMonsterCastSpell}
             onDmOpenCustomAttack={(atk, tgtId) => onQuickAttack?.(atk, tgtId)}
             onDmEditCombatant={onEditCombatant}
             onCastSpell={(opts) => {

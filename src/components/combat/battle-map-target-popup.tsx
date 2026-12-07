@@ -24,6 +24,7 @@ import {
   getWeaponRangeSquares,
 } from "@/game/rules/grid-units";
 import type { MonsterCombatWeaponOption } from "@/game/items/srd-equipment-catalog";
+import type { MonsterSpellEntry } from "@/game/combat/monster-spells";
 import { CombatConditionBadge } from "@/components/combat/combat-condition-badge";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
@@ -52,6 +53,8 @@ interface BattleMapTargetPopupProps {
   initialStep?: "menu" | "weapons" | "spells";
   /** SRD weapons resolved for the active monster when `role === "dm_monster_vs_pc"` */
   monsterWeapons?: MonsterCombatWeaponOption[];
+  /** Free all-level spells assigned to the active monster/boss (0 Spell Slot limit!) */
+  monsterSpells?: MonsterSpellEntry[];
   onClose: () => void;
   onAttackWeapon?: (opts: {
     attacker: EncounterCombatantRow;
@@ -63,6 +66,11 @@ interface BattleMapTargetPopupProps {
     attacker: EncounterCombatantRow;
     target: EncounterCombatantRow;
     weapon: MonsterCombatWeaponOption;
+  }) => void;
+  onDmMonsterCastSpell?: (opts: {
+    caster: EncounterCombatantRow;
+    target: EncounterCombatantRow;
+    spell: MonsterSpellEntry;
   }) => void;
   onDmOpenCustomAttack?: (attacker: EncounterCombatantRow, targetId: string) => void;
   onDmEditCombatant?: (comb: EncounterCombatantRow) => void;
@@ -121,9 +129,11 @@ export function BattleMapTargetPopup({
   conditionOrigins,
   initialStep = "menu",
   monsterWeapons = [],
+  monsterSpells = [],
   onClose,
   onAttackWeapon,
   onDmMonsterWeaponAttack,
+  onDmMonsterCastSpell,
   onDmOpenCustomAttack,
   onDmEditCombatant,
   onCastSpell,
@@ -902,57 +912,121 @@ export function BattleMapTargetPopup({
             </div>
           )}
 
-          {/* ═══ DM MONSTER TURN TAP ON PC: SRD Monster Weapons (1-Tap Attack!) ═══ */}
+          {/* ═══ DM MONSTER TURN TAP ON PC / SELF: SRD Weapons + Free All-Level Monster Spells! ═══ */}
           {role === "dm_monster_vs_pc" && (
-            <div className="space-y-2">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-crimson-soft">
-                🐉 Senjata SRD {actor.name} (Jarak ke {target.name}: {distanceSq} sq)
-              </p>
-              {sortedMonsterWeapons.map((w) => {
-                const inRange = distanceSq <= w.rangeSq;
-                const hitSign = w.attackBonus >= 0 ? `+${w.attackBonus}` : `${w.attackBonus}`;
-                return (
-                  <div
-                    key={w.id}
-                    className={cn(
-                      "flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2",
-                      inRange
-                        ? "border-crimson-soft/55 bg-abyss/90"
-                        : "border-border/50 bg-abyss/45 opacity-60",
-                    )}
-                  >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <p className="text-[11px] font-bold text-parchment truncate">
-                        {w.isRanged ? "🏹" : "🗡️"} {w.name}
-                      </p>
-                      <p className="font-mono text-[9.5px] text-ink-secondary">
-                        Hit {hitSign} · {w.damageDice} {w.damageType} · {w.rangeSq} sq
-                      </p>
-                      {!inRange && (
-                        <p className="text-[9.5px] text-amber-300">
-                          Kurang {Math.max(1, distanceSq - w.rangeSq)} sq
-                        </p>
-                      )}
-                    </div>
-                    <Button
-                      type="button"
-                      size="xs"
-                      disabled={isPending}
-                      onClick={() => {
-                        onClose();
-                        onDmMonsterWeaponAttack?.({
-                          attacker: actor,
-                          target,
-                          weapon: w,
-                        });
-                      }}
-                      className="h-7 shrink-0 bg-crimson-rpg px-2.5 text-[10.5px] font-bold text-parchment hover:bg-crimson-rpg/90"
-                    >
-                      🎲 Serang
-                    </Button>
-                  </div>
-                );
-              })}
+            <div className="space-y-2.5">
+              {target.kind === "pc" && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-crimson-soft">
+                    🐉 Senjata SRD {actor.name} (Jarak ke {target.name}: {distanceSq} sq)
+                  </p>
+                  {sortedMonsterWeapons.map((w) => {
+                    const inRange = distanceSq <= w.rangeSq;
+                    const hitSign = w.attackBonus >= 0 ? `+${w.attackBonus}` : `${w.attackBonus}`;
+                    return (
+                      <div
+                        key={w.id}
+                        className={cn(
+                          "flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2",
+                          inRange
+                            ? "border-crimson-soft/55 bg-abyss/90"
+                            : "border-border/50 bg-abyss/45 opacity-60",
+                        )}
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <p className="text-[11px] font-bold text-parchment truncate">
+                            {w.isRanged ? "🏹" : "🗡️"} {w.name}
+                          </p>
+                          <p className="font-mono text-[9.5px] text-ink-secondary">
+                            Hit {hitSign} · {w.damageDice} {w.damageType} · {w.rangeSq} sq
+                          </p>
+                          {!inRange && (
+                            <p className="text-[9.5px] text-amber-300">
+                              Kurang {Math.max(1, distanceSq - w.rangeSq)} sq
+                            </p>
+                          )}
+                        </div>
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={isPending}
+                          onClick={() => {
+                            onClose();
+                            onDmMonsterWeaponAttack?.({
+                              attacker: actor,
+                              target,
+                              weapon: w,
+                            });
+                          }}
+                          className="h-7 shrink-0 bg-crimson-rpg px-2.5 text-[10.5px] font-bold text-parchment hover:bg-crimson-rpg/90"
+                        >
+                          🎲 Serang
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {monsterSpells.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                    ✨ Spell Monster / Boss (Bebas Semua Level · 0 Slot)
+                  </p>
+                  {monsterSpells.map((sp) => {
+                    const spRange = getSpellRangeSquares(sp.rangeText);
+                    const maxSq = spRange.maxSq === 0 ? 1 : spRange.maxSq;
+                    const inRange = target.id === actor.id || distanceSq <= maxSq;
+                    return (
+                      <div
+                        key={sp.spellId}
+                        className={cn(
+                          "flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2",
+                          inRange
+                            ? "border-sky-400/55 bg-abyss/90"
+                            : "border-border/50 bg-abyss/45 opacity-65",
+                        )}
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[11px] font-bold text-parchment truncate">
+                              ✨ {sp.name}
+                            </span>
+                            <span className="rounded bg-obsidian px-1 py-0 font-mono text-[9px] text-sky-300">
+                              {sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`}
+                            </span>
+                          </div>
+                          <p className="font-mono text-[9.5px] text-ink-secondary truncate">
+                            {sp.school} · {spRange.label}
+                            {sp.concentration ? " · Konsentrasi" : ""}
+                          </p>
+                          {!inRange && (
+                            <p className="text-[9.5px] text-amber-300">
+                              Kurang {Math.max(1, distanceSq - maxSq)} sq
+                            </p>
+                          )}
+                        </div>
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={isPending}
+                          onClick={() => {
+                            onClose();
+                            onDmMonsterCastSpell?.({
+                              caster: actor,
+                              target,
+                              spell: sp,
+                            });
+                          }}
+                          className="h-7 shrink-0 bg-sky-500 px-2.5 text-[10.5px] font-bold text-abyss hover:bg-sky-400"
+                        >
+                          ✨ Rapal
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="flex items-center justify-between gap-1.5 border-t border-border/60 pt-2">
                 {onDmOpenCustomAttack && (

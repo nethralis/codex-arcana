@@ -32,6 +32,7 @@ import type {
   EncounterRow,
   ItemCategory,
   MonsterRow,
+  SpellRow,
 } from "@/types/database";
 import type { SkillCheckRequestView } from "./skill-checks-data";
 
@@ -110,6 +111,8 @@ export interface CombatAttackLogEntry {
 
 export interface MonsterCompendiumData {
   monsters: MonsterRow[];
+  spells: SpellRow[];
+  userId: string;
   activeCampaignId: string | null;
   isDm: boolean;
   encounters: Pick<EncounterRow, "id" | "name" | "status">[];
@@ -121,28 +124,32 @@ export async function getMonsterCompendiumData(): Promise<MonsterCompendiumData>
   const activeCamp = shell.activeCampaign;
   const isDm = activeCamp?.myRole === "dm";
 
-  const [officialMonsters, customMonstersRes, encountersRes] = await Promise.all([
-    getCachedSrdOfficialMonsters(),
-    supabase
-      .from("monsters")
-      .select("*")
-      .eq("owner_id", shell.userId)
-      .order("challenge_rating", { ascending: true })
-      .order("name", { ascending: true }),
-    activeCamp && isDm
-      ? supabase
-          .from("encounters")
-          .select("id, name, status")
-          .eq("campaign_id", activeCamp.id)
-          .order("updated_at", { ascending: false })
-      : Promise.resolve({ data: [] }),
-  ]);
+  const [officialMonsters, customMonstersRes, spells, encountersRes] =
+    await Promise.all([
+      getCachedSrdOfficialMonsters(),
+      supabase
+        .from("monsters")
+        .select("*")
+        .eq("owner_id", shell.userId)
+        .order("challenge_rating", { ascending: true })
+        .order("name", { ascending: true }),
+      getCachedSrdSpells(),
+      activeCamp && isDm
+        ? supabase
+            .from("encounters")
+            .select("id, name, status")
+            .eq("campaign_id", activeCamp.id)
+            .order("updated_at", { ascending: false })
+        : Promise.resolve({ data: [] }),
+    ]);
 
   return {
     monsters: mergeAndSortMonsters(
       officialMonsters,
       customMonstersRes.data ?? [],
     ),
+    spells,
+    userId: shell.userId,
     activeCampaignId: activeCamp?.id ?? null,
     isDm,
     encounters: encountersRes.data ?? [],

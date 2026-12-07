@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import type { RollMode } from "@/game/dice";
 import type { DmRequestRangeStatus } from "@/game/rules/grid-units";
+import type { PendingDamageRoll } from "@/game/combat/duel-rules";
 
 export interface PendingAttackApproval {
   requestId: string;
@@ -44,6 +45,34 @@ export interface ApprovedRollPrompt {
 }
 
 const APPROVED_PROMPTS_STORAGE_KEY = "codex_arcana_approved_roll_prompts_v1";
+const READY_DAMAGE_ROLLS_STORAGE_KEY = "codex_arcana_ready_damage_rolls_v1";
+
+function loadStoredReadyDamageRolls(): PendingDamageRoll[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(READY_DAMAGE_ROLLS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    const now = Date.now();
+    return Array.isArray(parsed)
+      ? (parsed as PendingDamageRoll[]).filter((p) => p && p.exp > now).slice(0, 8)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistReadyDamageRolls(rolls: PendingDamageRoll[]) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      READY_DAMAGE_ROLLS_STORAGE_KEY,
+      JSON.stringify(rolls.slice(0, 8)),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function loadStoredApprovedPrompts(): ApprovedRollPrompt[] {
   if (typeof window === "undefined") return [];
@@ -76,10 +105,18 @@ interface CombatAttackApprovalState {
   /** Approved attack/spell actions awaiting the player's own "🎲 Lempar Dadu!" click (persisted across refresh). */
   approvedPrompts: ApprovedRollPrompt[];
   activePromptId: string | null;
+  /** 2-Stage Combat: DM cards for "✅ KENA! Izinkan Roll Damage" with automatic dice guide & multiplier controls */
+  pendingDamageApprovals: PendingDamageRoll[];
+  /** 2-Stage Combat: Player ready-to-roll damage prompts ("🎲 Lempar Damage (...)") */
+  readyDamageRolls: PendingDamageRoll[];
   setRequireDmApproval: (campaignId: string, required: boolean) => void;
   addPendingRequest: (req: PendingAttackApproval) => void;
   removePendingRequest: (requestId: string) => void;
   clearEncounterRequests: (encounterId: string) => void;
+  addPendingDamageApproval: (dmg: PendingDamageRoll) => void;
+  removePendingDamageApproval: (pendingId: string) => void;
+  addReadyDamageRoll: (dmg: PendingDamageRoll) => void;
+  removeReadyDamageRoll: (pendingId: string) => void;
   hydrateApprovedPrompts: () => void;
   addApprovedPrompt: (prompt: ApprovedRollPrompt) => void;
   openApprovedPrompt: (requestId: string) => void;
@@ -92,6 +129,8 @@ export const useCombatAttackApprovalStore = create<CombatAttackApprovalState>(
     pendingRequests: [],
     approvedPrompts: [],
     activePromptId: null,
+    pendingDamageApprovals: [],
+    readyDamageRolls: [],
     setRequireDmApproval: (campaignId, required) =>
       set((state) => ({
         requireDmApprovalByCampaign: {
@@ -119,10 +158,46 @@ export const useCombatAttackApprovalStore = create<CombatAttackApprovalState>(
         pendingRequests: state.pendingRequests.filter(
           (r) => r.encounterId !== encounterId,
         ),
+        pendingDamageApprovals: state.pendingDamageApprovals.filter(
+          (d) => d.encounterId !== encounterId,
+        ),
       })),
+    addPendingDamageApproval: (dmg) =>
+      set((state) => {
+        const filtered = state.pendingDamageApprovals.filter(
+          (d) => d.pendingId !== dmg.pendingId,
+        );
+        return {
+          pendingDamageApprovals: [dmg, ...filtered].slice(0, 15),
+        };
+      }),
+    removePendingDamageApproval: (pendingId) =>
+      set((state) => ({
+        pendingDamageApprovals: state.pendingDamageApprovals.filter(
+          (d) => d.pendingId !== pendingId,
+        ),
+      })),
+    addReadyDamageRoll: (dmg) =>
+      set((state) => {
+        const filtered = state.readyDamageRolls.filter(
+          (d) => d.pendingId !== dmg.pendingId,
+        );
+        const next = [dmg, ...filtered].slice(0, 8);
+        persistReadyDamageRolls(next);
+        return { readyDamageRolls: next };
+      }),
+    removeReadyDamageRoll: (pendingId) =>
+      set((state) => {
+        const next = state.readyDamageRolls.filter(
+          (d) => d.pendingId !== pendingId,
+        );
+        persistReadyDamageRolls(next);
+        return { readyDamageRolls: next };
+      }),
     hydrateApprovedPrompts: () => {
       const stored = loadStoredApprovedPrompts();
-      if (stored.length === 0) return;
+      const storedDmg = loadStoredReadyDamageRolls();
+      if (stored.length === 0 && storedDmg.length === 0) return;
       set((state) => {
         const merged = [...state.approvedPrompts];
         for (const item of stored) {
@@ -130,9 +205,16 @@ export const useCombatAttackApprovalStore = create<CombatAttackApprovalState>(
             merged.push(item);
           }
         }
+        const mergedDmg = [...state.readyDamageRolls];
+        for (const item of storedDmg) {
+          if (!mergedDmg.some((m) => m.pendingId === item.pendingId)) {
+            mergedDmg.push(item);
+          }
+        }
         return {
           approvedPrompts: merged.slice(0, 10),
           activePromptId: state.activePromptId ?? merged[0]?.requestId ?? null,
+          readyDamageRolls: mergedDmg.slice(0, 8),
         };
       });
     },

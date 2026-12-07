@@ -37,8 +37,10 @@ import { resolveSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions
 import {
   castCombatSpellAction,
   castShieldReactionAction,
+  resolveApprovedDamageRollAction,
   resolveAttackAction,
 } from "@/app/(app)/combat/actions";
+import type { PendingDamageRoll } from "@/game/combat/duel-rules";
 import { abilityModifier } from "@/game/rules/core";
 import { roll, type RollMode } from "@/game/dice";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
@@ -148,7 +150,17 @@ export function PlayerActionHub({
   const removeApprovedPrompt = useCombatAttackApprovalStore(
     (s) => s.removeApprovedPrompt,
   );
+  const readyDamageRolls = useCombatAttackApprovalStore(
+    (s) => s.readyDamageRolls,
+  );
+  const addReadyDamageRoll = useCombatAttackApprovalStore(
+    (s) => s.addReadyDamageRoll,
+  );
+  const removeReadyDamageRoll = useCombatAttackApprovalStore(
+    (s) => s.removeReadyDamageRoll,
+  );
   const [executingApprovedRoll, setExecutingApprovedRoll] = useState(false);
+  const [executingDamageRoll, setExecutingDamageRoll] = useState(false);
 
   // Hydrate persisted DM-approved attack/spell prompts across page refresh (anti-macet!)
   useEffect(() => {
@@ -159,6 +171,14 @@ export function PlayerActionHub({
     () => approvedPrompts.filter((p) => p.campaignId === campaignId),
     [approvedPrompts, campaignId],
   );
+  const myReadyDamageRolls = useMemo(
+    () =>
+      readyDamageRolls.filter(
+        (d) => d.campaignId === campaignId && d.requesterUserId === currentUserId,
+      ),
+    [readyDamageRolls, campaignId, currentUserId],
+  );
+  const activeReadyDamage = myReadyDamageRolls[0] ?? null;
   const activeApprovedPrompt = useMemo(
     () =>
       myApprovedPrompts.find((p) => p.requestId === activeApprovedPromptId) ??
@@ -513,6 +533,45 @@ export function PlayerActionHub({
               createdAt: new Date().toISOString(),
             });
           }
+        }
+        return;
+      }
+
+      // 2-Stage Combat: DM approved Roll Damage (or auto-approved when Wajib Izin DM is OFF)
+      if (
+        eventType === "combat" &&
+        source === "damage_roll_approved" &&
+        meta &&
+        meta.pendingDamage &&
+        typeof meta.pendingDamage === "object"
+      ) {
+        const targetUid =
+          typeof meta.targetUserId === "string" ? meta.targetUserId : null;
+        const pd = meta.pendingDamage as PendingDamageRoll;
+        if (
+          targetUid === currentUserId ||
+          pd.requesterUserId === currentUserId
+        ) {
+          addReadyDamageRoll(pd);
+          toast.success(
+            `🎲 Roll Damage (${pd.approvedDamageDice}) siap dilempar untuk ${pd.targetName}!`,
+            { id: `dmg-ok-${pd.pendingId}`, duration: 4000 },
+          );
+        }
+        return;
+      }
+
+      if (
+        eventType === "combat" &&
+        source === "damage_roll_rejected" &&
+        meta &&
+        typeof meta.pendingId === "string"
+      ) {
+        const targetUid =
+          typeof meta.targetUserId === "string" ? meta.targetUserId : null;
+        if (targetUid === currentUserId) {
+          removeReadyDamageRoll(meta.pendingId);
+          toast.info("DM membatalkan Roll Damage ini.");
         }
         return;
       }
@@ -962,6 +1021,36 @@ export function PlayerActionHub({
         removeApprovedPrompt(prompt.requestId);
         const r = res.data.resolution;
         const targetId = prompt.targetId;
+        const pd = res.data.pendingDamage ?? null;
+        if (pd) {
+          // Stage 1 HIT/CRIT: show Hit d20 Roll ONLY (HP belum berkurang!)
+          useDiceOverlayStore.getState().triggerRoll({
+            title: `Tahap 1 Hit · ${res.data.weaponName ?? prompt.actionLabel}`,
+            subtitle: `${res.data.attackerName} → ${res.data.targetName} (AC ${r.targetAc})`,
+            naturalD20: r.naturalD20,
+            d20Rolls: r.d20Rolls,
+            mode: r.mode,
+            modifier: r.attackBonus,
+            total: r.attackTotal,
+            outcomeLabel: r.isCrit ? "CRITICAL HIT!" : "KENA!",
+            outcomeTone: r.isCrit ? "crit" : "success",
+            extraLine: pd.approved
+              ? `Siap Lempar Damage (${pd.approvedDamageDice})!`
+              : "Menunggu DM mengizinkan Roll Damage…",
+            onDismiss: () => {
+              if (pd.approved) {
+                addReadyDamageRoll(pd);
+              } else {
+                toast.info(
+                  `✅ KENA! Menunggu DM mengizinkan Roll Damage (${pd.recommendedDamageDice})…`,
+                  { id: `wait-dmg-${pd.pendingId}`, duration: 4500 },
+                );
+              }
+            },
+          });
+          await fetchLive({ force: true });
+          return;
+        }
         const atkVfx = classifyFloatingCombatFeedback({
           kind: "attack",
           isHit: r.outcome === "hit" || r.outcome === "critical_hit",
@@ -1057,30 +1146,58 @@ export function PlayerActionHub({
           });
         } else if (d.category === "attack" && d.attackResolution) {
           const r = d.attackResolution;
-          useDiceOverlayStore.getState().triggerRoll({
-            title: `${d.spellName} → ${d.targetName ?? "Target"}`,
-            subtitle: `${d.casterName} · Diizinkan DM`,
-            naturalD20: r.naturalD20,
-            d20Rolls: r.d20Rolls,
-            mode: r.mode,
-            modifier: r.attackBonus,
-            total: r.attackTotal,
-            breakdown: r.isHit
-              ? `Damage: ${r.damageTotal} (${r.damageBreakdown ?? r.damageFormula})`
-              : `vs AC ${r.targetAc}`,
-            outcomeLabel: r.isCrit
-              ? `CRITICAL HIT! -${r.damageTotal} HP`
-              : r.isHit
-                ? `KENA! -${r.damageTotal} HP`
-                : "MELESET!",
-            outcomeTone: r.isCrit
-              ? "crit"
-              : r.isHit
-                ? "success"
-                : r.isFumble
-                  ? "fumble"
-                  : "fail",
-          });
+          const pd = d.pendingDamage ?? null;
+          if (pd) {
+            useDiceOverlayStore.getState().triggerRoll({
+              title: `Tahap 1 Hit · ${d.spellName}`,
+              subtitle: `${d.casterName} → ${d.targetName ?? "Target"} (AC ${r.targetAc})`,
+              naturalD20: r.naturalD20,
+              d20Rolls: r.d20Rolls,
+              mode: r.mode,
+              modifier: r.attackBonus,
+              total: r.attackTotal,
+              outcomeLabel: r.isCrit ? "CRITICAL HIT!" : "KENA!",
+              outcomeTone: r.isCrit ? "crit" : "success",
+              extraLine: pd.approved
+                ? `Siap Lempar Damage (${pd.approvedDamageDice})!`
+                : "Menunggu DM mengizinkan Roll Damage…",
+              onDismiss: () => {
+                if (pd.approved) {
+                  addReadyDamageRoll(pd);
+                } else {
+                  toast.info(
+                    `✅ KENA! Menunggu DM mengizinkan Roll Damage (${pd.recommendedDamageDice})…`,
+                    { id: `wait-dmg-${pd.pendingId}`, duration: 4500 },
+                  );
+                }
+              },
+            });
+          } else {
+            useDiceOverlayStore.getState().triggerRoll({
+              title: `${d.spellName} → ${d.targetName ?? "Target"}`,
+              subtitle: `${d.casterName} · Diizinkan DM`,
+              naturalD20: r.naturalD20,
+              d20Rolls: r.d20Rolls,
+              mode: r.mode,
+              modifier: r.attackBonus,
+              total: r.attackTotal,
+              breakdown: r.isHit
+                ? `Damage: ${r.damageTotal} (${r.damageBreakdown ?? r.damageFormula})`
+                : `vs AC ${r.targetAc}`,
+              outcomeLabel: r.isCrit
+                ? `CRITICAL HIT! -${r.damageTotal} HP`
+                : r.isHit
+                  ? `KENA! -${r.damageTotal} HP`
+                  : "MELESET!",
+              outcomeTone: r.isCrit
+                ? "crit"
+                : r.isHit
+                  ? "success"
+                  : r.isFumble
+                    ? "fumble"
+                    : "fail",
+            });
+          }
         } else {
           toast.success(d.summary);
         }
@@ -1186,6 +1303,59 @@ export function PlayerActionHub({
         },
       ]
     : [];
+
+  async function handleExecuteReadyDamageRoll(dmg: PendingDamageRoll) {
+    if (executingDamageRoll) return;
+    setExecutingDamageRoll(true);
+    try {
+      const res = await resolveApprovedDamageRollAction({
+        campaignId,
+        encounterId: dmg.encounterId,
+        pendingId: dmg.pendingId,
+      });
+      if (!res.ok || !res.data) {
+        toast.error(res.error ?? "Gagal melempar dadu damage.");
+        if (res.error?.includes("kadaluarsa") || res.error?.includes("diselesaikan")) {
+          removeReadyDamageRoll(dmg.pendingId);
+        }
+        return;
+      }
+      removeReadyDamageRoll(dmg.pendingId);
+      const d = res.data;
+      const dmgVfx = classifyFloatingCombatFeedback({
+        kind: "attack",
+        isHit: true,
+        isCrit: d.isCrit,
+        damageTotal: d.damageTotal,
+        prevHp: d.targetHpBefore,
+        targetHpAfter: d.targetHpAfter,
+      });
+      useDiceOverlayStore.getState().triggerRoll({
+        title: `Damage · ${d.sourceName}`,
+        subtitle: `${d.attackerName} → ${d.targetName}${d.damageType ? ` (${d.damageType})` : ""}`,
+        naturalD20: Math.min(20, Math.max(1, d.damageTotal)),
+        modifier: 0,
+        total: d.damageTotal,
+        breakdown: d.damageBreakdown,
+        outcomeLabel: d.isCrit
+          ? `CRIT DAMAGE! -${d.damageTotal} HP`
+          : `DAMAGE -${d.damageTotal} HP!`,
+        outcomeTone: d.isCrit ? "crit" : "success",
+        onDismiss: () => {
+          if (dmgVfx.length > 0 && dmg.targetId) {
+            useCombatVfxStore.getState().emitVfx(dmg.targetId, dmgVfx);
+            sendCampaignClientBroadcast(campaignId, "combat", "floating_fx", {
+              targetId: dmg.targetId,
+              specs: dmgVfx,
+            });
+          }
+        },
+      });
+      await fetchLive({ force: true });
+    } finally {
+      setExecutingDamageRoll(false);
+    }
+  }
 
   return (
     <>
@@ -2034,6 +2204,92 @@ export function PlayerActionHub({
                 🎲 Lempar Dadu!
               </Button>
             </div>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      {/* Stage-2 Ready Damage Roll Pop-Up ("🎲 Lempar Damage (...)") */}
+      <Dialog
+        open={Boolean(activeReadyDamage) && !activeApprovedPrompt}
+        onOpenChange={(open) => {
+          if (!open && activeReadyDamage) {
+            // Keep it accessible in hub rather than discarding? Wait: user can click Hub to reopen if closed, or just stay open until rolled
+          }
+        }}
+      >
+        {activeReadyDamage && (
+          <DialogContent className="max-w-[92vw] sm:max-w-xs border-2 border-emerald-400/80 bg-gradient-to-b from-[#132920] via-obsidian to-[#11151d] p-3.5 text-parchment shadow-[0_18px_60px_rgba(16,185,129,0.35)]">
+            <DialogHeader className="text-left space-y-1">
+              <div className="flex items-center justify-between gap-1.5">
+                <Badge className="w-fit bg-emerald-rpg text-parchment font-bold text-[9.5px] px-1.5 py-0 uppercase tracking-wider">
+                  {activeReadyDamage.isCrit ? "🔥 CRITICAL HIT!" : "✅ SERANGAN KENA!"}
+                </Badge>
+                {activeReadyDamage.damageMultiplier !== 1 && (
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "font-mono text-[9px] font-bold px-1.5 py-0",
+                      activeReadyDamage.damageMultiplier === 0.5
+                        ? "border-sky-400/60 bg-sky-500/15 text-sky-200"
+                        : "border-crimson-soft/60 bg-crimson-rpg/20 text-red-200",
+                    )}
+                  >
+                    {activeReadyDamage.damageMultiplier === 0.5
+                      ? "½ Resistensi"
+                      : "2× Rentan"}
+                  </Badge>
+                )}
+              </div>
+              <DialogTitle className="font-display text-sm sm:text-base text-emerald-300 leading-tight">
+                🎲 Tahap 2: Lempar Damage!
+              </DialogTitle>
+              <DialogDescription className="text-[11px] text-ink-secondary">
+                {activeReadyDamage.sourceName} →{" "}
+                <strong className="text-parchment">
+                  {activeReadyDamage.targetName}
+                </strong>{" "}
+                (Hit {activeReadyDamage.hitTotal} vs AC {activeReadyDamage.targetAc})
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="rounded-md border border-emerald-400/35 bg-abyss/85 px-2.5 py-2 space-y-1 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-muted">Dadu Damage</span>
+                <span className="font-mono font-bold text-gold-bright">
+                  {activeReadyDamage.approvedDamageDice}{" "}
+                  <span className="capitalize text-ink-secondary font-normal">
+                    {activeReadyDamage.damageType}
+                  </span>
+                </span>
+              </div>
+              {activeReadyDamage.bonusTags.length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {activeReadyDamage.bonusTags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0 font-mono text-[9.5px] text-amber-200"
+                    >
+                      + {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <Button
+              type="button"
+              size="sm"
+              disabled={executingDamageRoll}
+              onClick={() => void handleExecuteReadyDamageRoll(activeReadyDamage)}
+              className="w-full bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90 shadow-lg"
+            >
+              {executingDamageRoll ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <Dices className="size-4" />
+              )}
+              🎲 Lempar Damage ({activeReadyDamage.approvedDamageDice})
+            </Button>
           </DialogContent>
         )}
       </Dialog>

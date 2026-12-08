@@ -14,6 +14,7 @@ const OA_WINDOW_TAG_RE = /^\s*\[OA:(\{.*\})\]\s*$/gm;
 const APPROVAL_GRANT_TAG_RE = /^\s*\[APPR:(\[.*\])\]\s*$/gm;
 const BOSS_LOOT_TAG_RE = /^\s*\[LOOT:(\{.*\})\]\s*$/gm;
 const PENDING_DMG_TAG_RE = /^\s*\[DMG_PEND:(\[.*\])\]\s*$/gm;
+const SESSION_NUM_TAG_RE = /^\s*\[SES:(\d+)\]\s*$/gm;
 
 export interface PendingDamageBonusPart {
   label: string;
@@ -175,7 +176,34 @@ export function stripEncounterSystemTags(
     .replace(APPROVAL_GRANT_TAG_RE, "")
     .replace(BOSS_LOOT_TAG_RE, "")
     .replace(PENDING_DMG_TAG_RE, "")
+    .replace(SESSION_NUM_TAG_RE, "")
     .trim();
+}
+
+/**
+ * Resolves an encounter's session number from the DB column `session_number`
+ * (or fallback `[SES:N]` description tag if migration hasn't been applied yet),
+ * defaulting cleanly to Session 1 (`1`).
+ */
+export function resolveEncounterSessionNumber(enc: {
+  session_number?: number | null;
+  description?: string | null;
+}): number {
+  if (
+    typeof enc.session_number === "number" &&
+    Number.isFinite(enc.session_number) &&
+    enc.session_number >= 1
+  ) {
+    return Math.trunc(enc.session_number);
+  }
+  if (enc.description) {
+    const m = enc.description.match(/^\s*\[SES:(\d+)\]\s*$/m);
+    if (m?.[1]) {
+      const n = Number.parseInt(m[1], 10);
+      if (Number.isFinite(n) && n >= 1) return n;
+    }
+  }
+  return 1;
 }
 
 /** Reads persisted DM Attack Approval policy from `encounters.description` (default: `true`). */
@@ -300,10 +328,19 @@ export function writeEncounterSystemMeta(
     approvalGrants?: EncounterApprovalGrant[];
     bossLootPool?: StoredBossLootPool | null;
     pendingDamageRolls?: PendingDamageRoll[];
+    sessionNumberFallback?: number;
   },
 ): string | null {
   const isDuel = (description ?? "").includes(PVP_DUEL_TAG);
   const cleanUser = stripEncounterSystemTags(description);
+  const existingSesMatch = description?.match(/^\s*\[SES:(\d+)\]\s*$/m);
+  const existingSesNum = existingSesMatch?.[1]
+    ? Number.parseInt(existingSesMatch[1], 10)
+    : undefined;
+  const nextSesNum =
+    updates.sessionNumberFallback !== undefined
+      ? updates.sessionNumberFallback
+      : existingSesNum;
   const nextApproval =
     updates.requireApproval !== undefined
       ? updates.requireApproval
@@ -351,6 +388,9 @@ export function writeEncounterSystemMeta(
     .slice(-8);
   if (activePendingDmg.length > 0) {
     parts.push(`[DMG_PEND:${JSON.stringify(activePendingDmg)}]`);
+  }
+  if (typeof nextSesNum === "number" && Number.isFinite(nextSesNum) && nextSesNum >= 1) {
+    parts.push(`[SES:${Math.trunc(nextSesNum)}]`);
   }
   return parts.length > 0 ? parts.join("\n") : null;
 }

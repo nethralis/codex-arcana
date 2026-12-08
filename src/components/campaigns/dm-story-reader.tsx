@@ -56,8 +56,15 @@ import {
   type AdventurePack,
 } from "@/game/adventures/packs";
 import {
+  appendBlankSessionToStory,
+  appendImportedSessionToStory,
   buildStoryFromAdventurePack,
   createBlankCustomStory,
+  normalizeStorySessions,
+  parseSessionImportJson,
+  switchStoryToSession,
+  syncCurrentFieldsToActiveSession,
+  toggleStorySessionStatus,
   type CustomCampaignStory,
   type CustomMapPin,
   type MapPinType,
@@ -259,10 +266,14 @@ function buildInitialStory(
   customStory: CustomCampaignStory | null,
   loadedPackId: string | null,
 ): CustomCampaignStory {
-  if (customStory && customStory.scenes.length > 0) return customStory;
+  if (customStory && customStory.scenes.length > 0) {
+    return normalizeStorySessions(customStory);
+  }
   const loadedPack = loadedPackId ? getAdventurePack(loadedPackId) : null;
-  if (loadedPack) return buildStoryFromAdventurePack(loadedPack);
-  return buildStoryFromAdventurePack(ADVENTURE_PACKS[0]!);
+  if (loadedPack) {
+    return normalizeStorySessions(buildStoryFromAdventurePack(loadedPack));
+  }
+  return normalizeStorySessions(buildStoryFromAdventurePack(ADVENTURE_PACKS[0]!));
 }
 
 function resolveBookmarkedIndex(
@@ -357,7 +368,30 @@ export function DmStoryReader({
   const [itemEditorDraft, setItemEditorDraft] =
     useState<StoryItemEditorDraft | null>(null);
 
-  const progressKey = story.basePackId ?? "custom-story";
+  const storySessions = story.sessions && story.sessions.length > 0
+    ? story.sessions
+    : normalizeStorySessions(story).sessions ?? [];
+  const activeSessionNumber =
+    story.activeSessionNumber ?? storySessions[0]?.sessionNumber ?? 1;
+  const activeSession =
+    storySessions.find((s) => s.sessionNumber === activeSessionNumber) ??
+    storySessions[0] ??
+    null;
+  const nextSessionNumber =
+    storySessions.reduce((max, s) => Math.max(max, s.sessionNumber), 0) + 1;
+
+  const baseProgressKey = story.basePackId ?? "custom-story";
+  const progressKey =
+    activeSessionNumber <= 1
+      ? baseProgressKey
+      : `${baseProgressKey}:s${activeSessionNumber}`;
+
+  const [addSessionOpen, setAddSessionOpen] = useState<boolean>(false);
+  const [addSessionTab, setAddSessionTab] = useState<"blank" | "import">("blank");
+  const [newSessionTitle, setNewSessionTitle] = useState<string>("");
+  const [newSessionSubtitle, setNewSessionSubtitle] = useState<string>("");
+  const [importJsonText, setImportJsonText] = useState<string>("");
+  const [importTitleOverride, setImportTitleOverride] = useState<string>("");
 
   const [sceneIndex, setSceneIndex] = useState<number>(() =>
     resolveBookmarkedIndex(story.scenes, progressKey, storyProgress),
@@ -626,21 +660,28 @@ export function DmStoryReader({
     }));
   }
 
-  function handleSaveStoryToDb(overrideStory?: CustomCampaignStory) {
-    const payload = overrideStory ?? story;
+  function handleSaveStoryToDb(
+    overrideStory?: CustomCampaignStory,
+    opts?: { broadcastSessionChange?: boolean; successMessage?: string },
+  ) {
+    const payload = syncCurrentFieldsToActiveSession(overrideStory ?? story);
     startSaveStory(async () => {
       try {
         const res = await saveCampaignStoryAction({
           campaignId,
           storyData: payload,
           syncWorldMap: true,
+          broadcastSessionChange: opts?.broadcastSessionChange,
         });
         if (!res.ok) {
           toast.error(res.error ?? "Gagal menyimpan perubahan cerita.");
           return;
         }
         setIsDirty(false);
-        toast.success("Semua perubahan cerita, map & pin tersimpan ke database!");
+        toast.success(
+          opts?.successMessage ??
+            "Semua perubahan cerita, map & pin tersimpan ke database!",
+        );
       } catch (err) {
         toast.error(
           err instanceof Error
@@ -649,6 +690,126 @@ export function DmStoryReader({
         );
       }
     });
+  }
+
+  function handleSwitchSession(targetNumber: number) {
+    if (targetNumber === activeSessionNumber) return;
+    const nextStory = switchStoryToSession(story, targetNumber);
+    setStory(nextStory);
+    setSceneIndex(0);
+    setDrawerTriggerId(null);
+    setEditingScenePinId(null);
+    setIsDirty(false);
+    handleSaveStoryToDb(nextStory, {
+      broadcastSessionChange: true,
+      successMessage: `Beralih ke Sesi ${targetNumber} — Pelacak Pertarungan ikut tersinkron!`,
+    });
+  }
+
+  function handleToggleActiveSessionArchive() {
+    const curStatus = activeSession?.status ?? "active";
+    const nextStatus = curStatus === "completed" ? "active" : "completed";
+    const nextStory = toggleStorySessionStatus(
+      story,
+      activeSessionNumber,
+      nextStatus,
+    );
+    setStory(nextStory);
+    setIsDirty(false);
+    handleSaveStoryToDb(nextStory, {
+      broadcastSessionChange: true,
+      successMessage:
+        nextStatus === "completed"
+          ? `Sesi ${activeSessionNumber} ditandai ✓ Selesai (Arsip). Tetap bisa dibaca ulang kapan saja.`
+          : `Sesi ${activeSessionNumber} diaktifkan kembali!`,
+    });
+  }
+
+  function handleCreateBlankSession(e: React.FormEvent) {
+    e.preventDefault();
+    const title = newSessionTitle.trim() || `Sesi ${nextSessionNumber}`;
+    const nextStory = appendBlankSessionToStory(story, {
+      title,
+      subtitle: newSessionSubtitle.trim() || undefined,
+      setting: campaignSetting || undefined,
+    });
+    setStory(nextStory);
+    setSceneIndex(0);
+    setDrawerTriggerId(null);
+    setEditingScenePinId(null);
+    setAddSessionOpen(false);
+    setNewSessionTitle("");
+    setNewSessionSubtitle("");
+    setEditMode(true);
+    setIsDirty(false);
+    handleSaveStoryToDb(nextStory, {
+      broadcastSessionChange: true,
+      successMessage: `✨ Sesi ${nextSessionNumber} ("${title}") siap diisi! Progres party tetap utuh.`,
+    });
+  }
+
+  function handleImportPackAsSession(pack: AdventurePack) {
+    const packStory = buildStoryFromAdventurePack(pack);
+    const nextStory = appendImportedSessionToStory(story, {
+      sourceStory: packStory,
+      titleOverride: importTitleOverride.trim() || undefined,
+    });
+    setStory(nextStory);
+    setSceneIndex(0);
+    setDrawerTriggerId(null);
+    setEditingScenePinId(null);
+    setAddSessionOpen(false);
+    setImportTitleOverride("");
+    setImportJsonText("");
+    setIsDirty(false);
+    handleSaveStoryToDb(nextStory, {
+      broadcastSessionChange: true,
+      successMessage: `📦 "${pack.title}" dimuat sebagai Sesi ${nextSessionNumber} tanpa menimpa Sesi 1!`,
+    });
+  }
+
+  function handleImportJsonAsSession() {
+    const parsed = parseSessionImportJson(importJsonText);
+    if (!parsed.ok) {
+      toast.error(parsed.error);
+      return;
+    }
+    const nextStory = appendImportedSessionToStory(story, {
+      sourceStory: parsed.story,
+      titleOverride: importTitleOverride.trim() || undefined,
+    });
+    setStory(nextStory);
+    setSceneIndex(0);
+    setDrawerTriggerId(null);
+    setEditingScenePinId(null);
+    setAddSessionOpen(false);
+    setImportTitleOverride("");
+    setImportJsonText("");
+    setIsDirty(false);
+    handleSaveStoryToDb(nextStory, {
+      broadcastSessionChange: true,
+      successMessage: `📦 "${importTitleOverride.trim() || parsed.detectedTitle}" (${parsed.sceneCount} babak) diimpor sebagai Sesi ${nextSessionNumber}!`,
+    });
+  }
+
+  function handleImportJsonFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === "string" ? reader.result : "";
+      setImportJsonText(content);
+      const check = parseSessionImportJson(content);
+      if (check.ok) {
+        toast.success(
+          `File JSON terbaca: "${check.detectedTitle}" (${check.sceneCount} babak). Klik Import untuk menambahkan!`,
+        );
+      } else {
+        toast.error(check.error);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
   }
 
   function handleToggleEditMode() {
@@ -2061,6 +2222,94 @@ export function DmStoryReader({
 
   return (
     <div className="space-y-5 pb-14">
+      {/* 0. Multi-Session / Episode Campaign Switcher Bar (`Sesi 1 | Sesi 2 | ... | + Tambah Sesi Baru`) */}
+      <section className="panel-stone rounded-md px-3.5 py-2.5 sm:px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted mr-1 shrink-0">
+              📖 Sesi Campaign:
+            </span>
+            {storySessions.map((ses) => {
+              const isCurrent = ses.sessionNumber === activeSessionNumber;
+              const isArchived = ses.status === "completed";
+              return (
+                <button
+                  key={ses.id}
+                  type="button"
+                  disabled={isSavingStory}
+                  onClick={() => handleSwitchSession(ses.sessionNumber)}
+                  title={pickLocalized(ses.title, readerLocale)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors",
+                    isCurrent
+                      ? isArchived
+                        ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-200"
+                        : "border-gold bg-gold/20 text-gold-bright shadow-xs"
+                      : "border-border bg-abyss/80 text-ink-secondary hover:border-gold/45 hover:text-parchment",
+                  )}
+                >
+                  <span>Sesi {ses.sessionNumber}</span>
+                  {isArchived ? (
+                    <span className="rounded bg-emerald-500/20 px-1 py-0 text-[9.5px] font-bold text-emerald-300">
+                      ✓ Arsip
+                    </span>
+                  ) : isCurrent ? (
+                    <span className="size-1.5 rounded-full bg-gold-bright" />
+                  ) : null}
+                </button>
+              );
+            })}
+            <Button
+              type="button"
+              size="xs"
+              disabled={isSavingStory}
+              onClick={() => {
+                setAddSessionTab("blank");
+                setNewSessionTitle("");
+                setNewSessionSubtitle("");
+                setImportJsonText("");
+                setImportTitleOverride("");
+                setAddSessionOpen(true);
+              }}
+              className="h-7 border border-gold/55 bg-gold/15 text-gold-bright hover:bg-gold hover:text-abyss font-semibold text-xs"
+            >
+              <Plus className="size-3.5" />
+              Tambah Sesi Baru
+            </Button>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={isSavingStory}
+              onClick={handleToggleActiveSessionArchive}
+              className={cn(
+                "h-7 text-[11px] font-semibold",
+                activeSession?.status === "completed"
+                  ? "border-amber-400/55 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                  : "border-emerald-500/50 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20",
+              )}
+            >
+              {activeSession?.status === "completed" ? (
+                <>↩ Aktifkan Sesi {activeSessionNumber}</>
+              ) : (
+                <>
+                  <CheckCircle2 className="size-3" />
+                  Selesai (Arsip)
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
+        {activeSession?.status === "completed" && (
+          <p className="mt-2 rounded border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-200">
+            ✓ Sesi {activeSessionNumber} berstatus <strong>Arsip (Selesai)</strong> — seluruh adegan, catatan, &amp; handout tetap bisa dibaca ulang kapan saja. Klik <strong>+ Tambah Sesi Baru</strong> untuk lanjut ke Sesi {nextSessionNumber}.
+          </p>
+        )}
+      </section>
+
       {/* 1. Header: Active Story + Mode Edit Toggle + Save + Rest + Tools */}
       <section
         className={cn(
@@ -5094,6 +5343,224 @@ export function DmStoryReader({
               <DmSkillCheckQueuePanel requests={skillCheckRequests} />
             )}
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* 5B. Add New Session / Episode Modal (Blank or Import JSON / Adventure Pack) */}
+      <Dialog open={addSessionOpen} onOpenChange={setAddSessionOpen}>
+        <DialogContent className="max-h-[88dvh] overflow-y-auto border-gold/45 bg-obsidian text-parchment sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg sm:text-xl text-gold-bright flex items-center gap-2">
+              <BookPlus className="size-5 text-gold" /> Tambah Sesi {nextSessionNumber} Baru
+            </DialogTitle>
+            <DialogDescription className="text-xs text-ink-secondary">
+              Karakter, Level, XP, Inventori, Koin, Reputasi Faksi, Peta Dunia, dan Toko tetap utuh &amp; berlanjut dari Sesi sebelumnya. Cerita Sesi 1 tetap aman dan tidak akan tertimpa.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-2 gap-1.5 rounded-md border border-border bg-abyss p-1">
+            <button
+              type="button"
+              onClick={() => setAddSessionTab("blank")}
+              className={cn(
+                "rounded px-2.5 py-1.5 text-xs font-semibold transition-colors",
+                addSessionTab === "blank"
+                  ? "bg-gold text-abyss"
+                  : "text-ink-secondary hover:text-parchment",
+              )}
+            >
+              📝 Sesi Kosong (Tulis Sendiri)
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddSessionTab("import")}
+              className={cn(
+                "rounded px-2.5 py-1.5 text-xs font-semibold transition-colors",
+                addSessionTab === "import"
+                  ? "bg-gold text-abyss"
+                  : "text-ink-secondary hover:text-parchment",
+              )}
+            >
+              📦 Import / Template Cerita (JSON)
+            </button>
+          </div>
+
+          {addSessionTab === "blank" ? (
+            <form onSubmit={handleCreateBlankSession} className="space-y-3 pt-1">
+              <div className="space-y-1">
+                <label
+                  htmlFor="new-session-title"
+                  className="text-xs font-semibold text-parchment"
+                >
+                  Judul Sesi {nextSessionNumber} *
+                </label>
+                <Input
+                  id="new-session-title"
+                  required
+                  value={newSessionTitle}
+                  onChange={(e) => setNewSessionTitle(e.target.value)}
+                  placeholder={`Contoh: Sesi ${nextSessionNumber} — Misteri Menara Utara`}
+                  className="bg-abyss border-border text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="new-session-subtitle"
+                  className="text-xs font-semibold text-parchment"
+                >
+                  Ringkasan Singkat (Opsional)
+                </label>
+                <Textarea
+                  id="new-session-subtitle"
+                  rows={2}
+                  value={newSessionSubtitle}
+                  onChange={(e) => setNewSessionSubtitle(e.target.value)}
+                  placeholder="Ringkasan konflik utama, tujuan party, atau lokasi baru pada sesi ini..."
+                  className="bg-abyss border-border text-xs"
+                />
+              </div>
+              <p className="rounded border border-gold/25 bg-abyss/70 px-3 py-2 text-[11px] text-ink-secondary">
+                Setelah dibuat, Mode Edit otomatis aktif agar kamu langsung bisa menambahkan Babak, Adegan, Ilustrasi/Peta Handout, dan Pin interaktif baru.
+              </p>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAddSessionOpen(false)}
+                  className="border-border bg-abyss text-parchment"
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={isSavingStory}
+                  className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                >
+                  {isSavingStory ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="size-3.5" />
+                  )}
+                  Buat Sesi {nextSessionNumber}
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <div className="space-y-4 pt-1">
+              <div className="space-y-1">
+                <label
+                  htmlFor="import-session-title"
+                  className="text-xs font-semibold text-parchment"
+                >
+                  Judul Sesi Kustom (Opsional — kosongkan untuk memakai judul asli paket/JSON)
+                </label>
+                <Input
+                  id="import-session-title"
+                  value={importTitleOverride}
+                  onChange={(e) => setImportTitleOverride(e.target.value)}
+                  placeholder={`Contoh: Sesi ${nextSessionNumber} — Perjalanan ke Tanjung Kabut`}
+                  className="bg-abyss border-border text-xs"
+                />
+              </div>
+
+              {/* Sub-option A: Load built-in Adventure Pack as Next Session */}
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-gold-bright">
+                  1. Muat Adventure Pack Bawaan sebagai Sesi {nextSessionNumber} (Tidak Menimpa Sesi 1)
+                </p>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {ADVENTURE_PACKS.map((pack) => (
+                    <div
+                      key={pack.id}
+                      className="flex flex-col justify-between gap-2 rounded-md border border-border bg-abyss/80 p-2.5"
+                    >
+                      <div className="space-y-1">
+                        <p className="font-display text-xs font-semibold text-parchment leading-snug">
+                          {pack.title}
+                        </p>
+                        <p className="text-[10.5px] text-ink-muted">
+                          {pack.levelRange} · {pack.storyScenes.length} babak
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        size="xs"
+                        disabled={isSavingStory}
+                        onClick={() => handleImportPackAsSession(pack)}
+                        className="w-full bg-gold/20 border border-gold/50 text-gold-bright hover:bg-gold hover:text-abyss font-semibold text-[11px]"
+                      >
+                        + Muat Sesi {nextSessionNumber}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Sub-option B: Upload .json file or Paste JSON */}
+              <div className="space-y-2 border-t border-border pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-gold-bright">
+                    2. Import File JSON / Paste Template Cerita
+                  </p>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-gold/45 bg-abyss px-2.5 py-1 text-[11px] font-semibold text-gold-bright hover:bg-gold/15">
+                    <span>📤 Pilih File .json</span>
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={handleImportJsonFile}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                <Textarea
+                  rows={5}
+                  value={importJsonText}
+                  onChange={(e) => setImportJsonText(e.target.value)}
+                  placeholder='Paste JSON hasil Export Codex Arcana atau objek cerita {"title":{"id":"...","en":"..."},"scenes":[...]} di sini...'
+                  className="bg-abyss border-border font-mono text-[11px]"
+                />
+                {importJsonText.trim().length > 0 && (() => {
+                  const preview = parseSessionImportJson(importJsonText);
+                  return preview.ok ? (
+                    <p className="rounded border border-emerald-500/45 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-200">
+                      ✓ Siap diimpor: <strong>{importTitleOverride.trim() || preview.detectedTitle}</strong> ({preview.sceneCount} babak) → akan masuk sebagai <strong>Sesi {nextSessionNumber}</strong>.
+                    </p>
+                  ) : (
+                    <p className="rounded border border-crimson-soft/50 bg-crimson-rpg/15 px-2.5 py-1.5 text-[11px] text-red-200">
+                      ⚠️ {preview.error}
+                    </p>
+                  );
+                })()}
+                <div className="flex items-center justify-end gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setAddSessionOpen(false)}
+                    className="border-border bg-abyss text-parchment"
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={isSavingStory || importJsonText.trim().length === 0}
+                    onClick={handleImportJsonAsSession}
+                    className="bg-gold text-abyss font-semibold hover:bg-gold-bright disabled:opacity-45"
+                  >
+                    {isSavingStory ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <BookPlus className="size-3.5" />
+                    )}
+                    Import sebagai Sesi {nextSessionNumber}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 

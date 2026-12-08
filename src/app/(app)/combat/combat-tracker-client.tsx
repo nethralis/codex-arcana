@@ -1464,13 +1464,94 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     },
   });
 
+  // Multi-Session Encounter Filter (v1.30.0): defaults automatically to campaign's Active Session!
+  const [prevActiveSession, setPrevActiveSession] = useState(
+    data.activeSessionNumber,
+  );
+  const [selectedSessionFilter, setSelectedSessionFilter] = useState<
+    number | "all"
+  >(data.activeSessionNumber);
+  if (prevActiveSession !== data.activeSessionNumber) {
+    setPrevActiveSession(data.activeSessionNumber);
+    setSelectedSessionFilter(data.activeSessionNumber);
+  }
+
+  const sessionTabs = useMemo(() => {
+    const map = new Map<
+      number,
+      { sessionNumber: number; title: string; status: "active" | "completed"; count: number }
+    >();
+    for (const s of data.storySessions) {
+      map.set(s.sessionNumber, {
+        sessionNumber: s.sessionNumber,
+        title: s.title,
+        status: s.status,
+        count: 0,
+      });
+    }
+    if (!map.has(data.activeSessionNumber)) {
+      map.set(data.activeSessionNumber, {
+        sessionNumber: data.activeSessionNumber,
+        title: `Sesi ${data.activeSessionNumber}`,
+        status: "active",
+        count: 0,
+      });
+    }
+    for (const enc of data.encounters) {
+      const sn = enc.session_number ?? 1;
+      const existing = map.get(sn);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(sn, {
+          sessionNumber: sn,
+          title: `Sesi ${sn}`,
+          status: sn < data.activeSessionNumber ? "completed" : "active",
+          count: 1,
+        });
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => a.sessionNumber - b.sessionNumber,
+    );
+  }, [data.storySessions, data.encounters, data.activeSessionNumber]);
+
+  const filteredEncounters = useMemo(() => {
+    if (data.isDm) {
+      if (selectedSessionFilter === "all") return data.encounters;
+      return data.encounters.filter(
+        (e) => (e.session_number ?? 1) === selectedSessionFilter,
+      );
+    }
+    // Players focus cleanly on the active session + any live active/visible prep encounter
+    const activeSessionEncs = data.encounters.filter(
+      (e) => (e.session_number ?? 1) === data.activeSessionNumber,
+    );
+    const liveCrossSessionEncs = data.encounters.filter((e) => {
+      if ((e.session_number ?? 1) === data.activeSessionNumber) return false;
+      const st = liveEncounterPatches[e.id]?.status ?? e.status;
+      const vis =
+        liveEncounterPatches[e.id]?.is_visible_to_players ??
+        e.is_visible_to_players;
+      return st === "active" || (st === "prep" && vis);
+    });
+    const combined = [...activeSessionEncs, ...liveCrossSessionEncs];
+    return combined.length > 0 ? combined : data.encounters;
+  }, [
+    data.isDm,
+    data.encounters,
+    data.activeSessionNumber,
+    selectedSessionFilter,
+    liveEncounterPatches,
+  ]);
+
   const defaultEncounterId = useMemo(() => {
-    const activeEnc = data.encounters.find((e) => {
+    const activeEnc = filteredEncounters.find((e) => {
       const st = liveEncounterPatches[e.id]?.status ?? e.status;
       return st === "active";
     });
     if (activeEnc) return activeEnc.id;
-    const prepEnc = data.encounters.find((e) => {
+    const prepEnc = filteredEncounters.find((e) => {
       const st = liveEncounterPatches[e.id]?.status ?? e.status;
       const vis =
         liveEncounterPatches[e.id]?.is_visible_to_players ??
@@ -1478,8 +1559,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       return st === "prep" && (data.isDm || vis);
     });
     if (prepEnc) return prepEnc.id;
-    return data.encounters[0]?.id ?? "";
-  }, [data.encounters, data.isDm, liveEncounterPatches]);
+    return filteredEncounters[0]?.id ?? "";
+  }, [filteredEncounters, data.isDm, liveEncounterPatches]);
 
   const [selectedEncId, setSelectedEncId] = useState<string>(defaultEncounterId);
 
@@ -1495,7 +1576,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   }, [data.encounters, data.isDm]);
 
   // Ensure players never stay stuck on a `completed` encounter when an active/prep one exists
-  const selectedEncObj = data.encounters.find((e) => e.id === selectedEncId);
+  const selectedEncObj = filteredEncounters.find((e) => e.id === selectedEncId);
   const selectedEncStatus = selectedEncObj
     ? (liveEncounterPatches[selectedEncObj.id]?.status ?? selectedEncObj.status)
     : null;
@@ -1508,9 +1589,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       : selectedEncId;
 
   const rawActiveEncounter =
-    data.encounters.find((e) => e.id === effectiveSelectedEncId) ??
-    data.encounters.find((e) => e.id === defaultEncounterId) ??
-    data.encounters[0] ??
+    filteredEncounters.find((e) => e.id === effectiveSelectedEncId) ??
+    filteredEncounters.find((e) => e.id === defaultEncounterId) ??
+    filteredEncounters[0] ??
     null;
 
   // Merge 0ms optimistic & broadcast patches onto active encounter & combatants
@@ -2118,11 +2199,17 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       .filter(([, q]) => q > 0)
       .map(([monsterId, quantity]) => ({ monsterId, quantity }));
 
+    const targetSessionNumber =
+      selectedSessionFilter === "all"
+        ? data.activeSessionNumber
+        : selectedSessionFilter;
+
     startTransition(async () => {
       const res = await createEncounterAction({
         campaignId: data.activeCampaignId!,
         name: encName,
         description: encDesc,
+        sessionNumber: targetSessionNumber,
         useFormationPhase,
         characterIds: pickedCharIds,
         monsters,
@@ -2133,8 +2220,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       }
       toast.success(
         useFormationPhase
-          ? `Encounter "${encName}" dibuat dalam Fase Formasi`
-          : `Encounter "${encName}" langsung dimulai di Ronde 1!`,
+          ? `Encounter "${encName}" (Sesi ${targetSessionNumber}) dibuat dalam Fase Formasi`
+          : `Encounter "${encName}" (Sesi ${targetSessionNumber}) langsung dimulai di Ronde 1!`,
       );
       setSelectedEncId(res.data.id);
       setEncName("");
@@ -2270,6 +2357,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       toast.error("Pilih 2 pemain berbeda untuk memulai Duel 1v1.");
       return;
     }
+    const duelSessionNumber =
+      selectedSessionFilter === "all"
+        ? data.activeSessionNumber
+        : selectedSessionFilter;
     startTransition(async () => {
       const res = await createPvpDuelEncounterAction({
         campaignId: data.activeCampaignId!,
@@ -2277,6 +2368,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         player2CharacterId: duelP2Id,
         mapImageUrl: duelMapUrl.trim() || null,
         arenaName: duelArenaName.trim() || null,
+        sessionNumber: duelSessionNumber,
       });
       if (!res.ok) {
         toast.error(res.error ?? "Gagal memulai Duel 1v1.");
@@ -4254,84 +4346,174 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             Buat atau gabung ke campaign terlebih dahulu untuk menjalankan pertarungan.
           </p>
         </div>
-      ) : data.encounters.length === 0 ? (
-        <div className="panel-stone rounded-md p-10 text-center space-y-3">
-          <Swords className="mx-auto size-8 text-gold" />
-          <h2 className="font-display text-lg font-semibold text-parchment">
-            Belum Ada Encounter Disiapkan
-          </h2>
-          <p className="mx-auto max-w-md text-sm text-ink-secondary">
-            {data.isDm
-              ? "Buat encounter pertamamu dengan menambahkan hero party dan monster SRD beserta kalkulasi XP otomatis."
-              : "Dungeon Master belum mengaktifkan pertarungan."}
-          </p>
-          {data.isDm && (
-            <Button
-              onClick={() => setBuilderOpen(true)}
-              className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
-            >
-              <Plus className="size-4" /> Buka Penyusun Encounter
-            </Button>
-          )}
-        </div>
       ) : (
-        <div className="space-y-5">
-          {/* Encounter Switcher Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1.5">
-              {data.encounters.map((enc) => {
-                const encStatus =
-                  liveEncounterPatches[enc.id]?.status ?? enc.status;
-                const isCompleted = encStatus === "completed";
-                const isLockedForPlayer = !data.isDm && isCompleted;
-                const isSelected = activeEncounter?.id === enc.id;
-                return (
-                  <button
-                    key={enc.id}
-                    type="button"
-                    disabled={isLockedForPlayer}
-                    title={
-                      isLockedForPlayer
-                        ? "Encounter ini sudah selesai dan dikunci."
-                        : undefined
-                    }
-                    onClick={() => {
-                      if (isLockedForPlayer) return;
-                      setSelectedEncId(enc.id);
-                    }}
-                    className={cn(
-                      "inline-flex items-center gap-2 rounded border px-3 py-1.5 text-xs font-medium transition-colors",
-                      isLockedForPlayer
-                        ? "border-border/50 bg-abyss/50 text-ink-muted opacity-55 cursor-not-allowed"
-                        : isSelected
-                          ? "border-gold bg-gold/15 text-gold-bright"
-                          : "border-border bg-obsidian text-ink-secondary hover:text-parchment",
-                    )}
-                  >
-                    <span className={cn(isLockedForPlayer && "line-through")}>
-                      {enc.name}
-                    </span>
-                    <span
+        <div className="space-y-4">
+          {/* DM Multi-Session Encounter Filter Bar (Auto-synced to Active Session!) */}
+          {data.isDm && (sessionTabs.length > 1 || data.activeSessionNumber > 1) && (
+            <div className="panel-stone rounded-md px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted mr-1">
+                  📖 Filter Sesi:
+                </span>
+                {sessionTabs.map((tab) => {
+                  const isSelectedTab = selectedSessionFilter === tab.sessionNumber;
+                  const isActiveCampSession =
+                    tab.sessionNumber === data.activeSessionNumber;
+                  return (
+                    <button
+                      key={tab.sessionNumber}
+                      type="button"
+                      title={tab.title}
+                      onClick={() => setSelectedSessionFilter(tab.sessionNumber)}
                       className={cn(
-                        "font-mono text-[10px] uppercase",
-                        encStatus === "active"
-                          ? "text-emerald-300 font-bold"
-                          : encStatus === "prep"
-                            ? "text-amber-300"
-                            : "text-ink-muted",
+                        "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors",
+                        isSelectedTab
+                          ? "border-gold bg-gold/20 text-gold-bright"
+                          : "border-border bg-abyss/80 text-ink-secondary hover:border-gold/45 hover:text-parchment",
                       )}
                     >
-                      {encStatus === "prep"
-                        ? "Formasi"
-                        : encStatus === "active"
-                          ? "Aktif"
-                          : "✓ Selesai"}
-                    </span>
-                  </button>
-                );
-              })}
+                      <span>Sesi {tab.sessionNumber}</span>
+                      <span className="font-mono text-[10px] opacity-80">
+                        ({tab.count})
+                      </span>
+                      {isActiveCampSession && (
+                        <span className="rounded bg-gold/25 px-1 py-0 text-[9px] font-bold text-gold-bright">
+                          Aktif
+                        </span>
+                      )}
+                      {tab.status === "completed" && !isActiveCampSession && (
+                        <span className="text-[9.5px] text-emerald-300">✓</span>
+                      )}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setSelectedSessionFilter("all")}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors",
+                    selectedSessionFilter === "all"
+                      ? "border-gold bg-gold/20 text-gold-bright"
+                      : "border-border bg-abyss/80 text-ink-secondary hover:border-gold/45 hover:text-parchment",
+                  )}
+                >
+                  Semua ({data.encounters.length})
+                </button>
+              </div>
+              <span className="text-[11px] text-ink-muted">
+                Encounter baru otomatis masuk ke{" "}
+                <strong className="text-gold-bright">
+                  Sesi{" "}
+                  {selectedSessionFilter === "all"
+                    ? data.activeSessionNumber
+                    : selectedSessionFilter}
+                </strong>
+              </span>
             </div>
-          </div>
+          )}
+
+          {filteredEncounters.length === 0 ? (
+            <div className="panel-stone rounded-md p-10 text-center space-y-3">
+              <Swords className="mx-auto size-8 text-gold" />
+              <h2 className="font-display text-lg font-semibold text-parchment">
+                {data.isDm && typeof selectedSessionFilter === "number" && data.encounters.length > 0
+                  ? `Belum Ada Encounter di Sesi ${selectedSessionFilter}`
+                  : "Belum Ada Encounter Disiapkan"}
+              </h2>
+              <p className="mx-auto max-w-md text-sm text-ink-secondary">
+                {data.isDm
+                  ? typeof selectedSessionFilter === "number" && data.encounters.length > 0
+                    ? `Sesi ${selectedSessionFilter} masih bersih & siap diisi encounter baru. Arsip encounter Sesi sebelumnya tetap tersimpan aman.`
+                    : "Buat encounter pertamamu dengan menambahkan hero party dan monster SRD beserta kalkulasi XP otomatis."
+                  : "Dungeon Master belum mengaktifkan pertarungan."}
+              </p>
+              {data.isDm && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button
+                    onClick={() => setBuilderOpen(true)}
+                    className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                  >
+                    <Plus className="size-4" />
+                    {typeof selectedSessionFilter === "number"
+                      ? `Buat Encounter Sesi ${selectedSessionFilter}`
+                      : "Buka Penyusun Encounter"}
+                  </Button>
+                  {data.encounters.length > 0 && selectedSessionFilter !== "all" && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setSelectedSessionFilter("all")}
+                      className="border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15"
+                    >
+                      Lihat Arsip ({data.encounters.length} Encounter)
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {/* Encounter Switcher Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {filteredEncounters.map((enc) => {
+                    const encStatus =
+                      liveEncounterPatches[enc.id]?.status ?? enc.status;
+                    const isCompleted = encStatus === "completed";
+                    const isLockedForPlayer = !data.isDm && isCompleted;
+                    const isSelected = activeEncounter?.id === enc.id;
+                    return (
+                      <button
+                        key={enc.id}
+                        type="button"
+                        disabled={isLockedForPlayer}
+                        title={
+                          isLockedForPlayer
+                            ? "Encounter ini sudah selesai dan dikunci."
+                            : undefined
+                        }
+                        onClick={() => {
+                          if (isLockedForPlayer) return;
+                          setSelectedEncId(enc.id);
+                        }}
+                        className={cn(
+                          "inline-flex items-center gap-2 rounded border px-3 py-1.5 text-xs font-medium transition-colors",
+                          isLockedForPlayer
+                            ? "border-border/50 bg-abyss/50 text-ink-muted opacity-55 cursor-not-allowed"
+                            : isSelected
+                              ? "border-gold bg-gold/15 text-gold-bright"
+                              : "border-border bg-obsidian text-ink-secondary hover:text-parchment",
+                        )}
+                      >
+                        {data.isDm && selectedSessionFilter === "all" && (
+                          <span className="rounded bg-abyss px-1 py-0 font-mono text-[9.5px] text-gold/90">
+                            S{enc.session_number ?? 1}
+                          </span>
+                        )}
+                        <span className={cn(isLockedForPlayer && "line-through")}>
+                          {enc.name}
+                        </span>
+                        <span
+                          className={cn(
+                            "font-mono text-[10px] uppercase",
+                            encStatus === "active"
+                              ? "text-emerald-300 font-bold"
+                              : encStatus === "prep"
+                                ? "text-amber-300"
+                                : "text-ink-muted",
+                          )}
+                        >
+                          {encStatus === "prep"
+                            ? "Formasi"
+                            : encStatus === "active"
+                              ? "Aktif"
+                              : "✓ Selesai"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
           {/* Active Combat Control Bar */}
           {activeEncounter && (() => {
@@ -6135,6 +6317,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             </section>
             );
           })()}
+            </div>
+          )}
         </div>
       )}
 
@@ -6142,8 +6326,17 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       <Dialog open={builderOpen} onOpenChange={setBuilderOpen}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto border-border bg-obsidian text-parchment sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle className="font-display text-xl text-gold-bright flex items-center gap-2">
+            <DialogTitle className="font-display text-xl text-gold-bright flex flex-wrap items-center gap-2">
               <Flame className="size-5" /> Penyusun Encounter
+              <Badge
+                variant="outline"
+                className="border-gold/50 bg-gold/15 font-mono text-[11px] text-gold-bright"
+              >
+                📖 Sesi{" "}
+                {selectedSessionFilter === "all"
+                  ? data.activeSessionNumber
+                  : selectedSessionFilter}
+              </Badge>
             </DialogTitle>
             <DialogDescription className="text-ink-secondary">
               Gabungkan karakter party &amp; monster — tingkat kesulitan dan Initiative monster dihitung otomatis.

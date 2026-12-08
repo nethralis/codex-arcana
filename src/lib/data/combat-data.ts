@@ -25,7 +25,12 @@ import {
   computeAuthoritativePlayerAttack,
   sortCombatantsByInitiative,
 } from "@/game/combat/engine";
+import { resolveEncounterSessionNumber } from "@/game/combat/duel-rules";
 import { countCharacterAmmunition } from "@/game/combat/official-rules";
+import {
+  extractCampaignSessionSummary,
+  type CampaignSessionSummary,
+} from "@/game/adventures/custom-story";
 import type {
   CharacterRow,
   EncounterCombatantRow,
@@ -163,6 +168,8 @@ export interface CombatWorkspaceData {
   activeCampaignRulesetId: string;
   activeCampaignWorldMapPath: string | null;
   isDm: boolean;
+  activeSessionNumber: number;
+  storySessions: CampaignSessionSummary[];
   ownedCharacterIds: string[];
   partyCharacters: PartyCombatCharacter[];
   monsters: MonsterRow[];
@@ -198,6 +205,8 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
       activeCampaignRulesetId: shell.profile.preferred_ruleset_id,
       activeCampaignWorldMapPath: null,
       isDm: false,
+      activeSessionNumber: 1,
+      storySessions: [{ sessionNumber: 1, title: "Sesi 1", status: "active" }],
       ownedCharacterIds: [],
       partyCharacters: [],
       monsters: monsters ?? [],
@@ -208,7 +217,7 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
   }
 
   const admin = createAdminSupabaseClient();
-  const [encRes, membersRes, campCharsRes, logsRes] = await Promise.all([
+  const [encRes, membersRes, campCharsRes, logsRes, storySessionRes] = await Promise.all([
     supabase
       .from("encounters")
       .select("*")
@@ -232,7 +241,16 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
       .eq("verb", "combat.attack")
       .order("created_at", { ascending: false })
       .limit(12),
+    admin
+      .from("campaign_stories")
+      .select("story_data")
+      .eq("campaign_id", activeCamp.id)
+      .maybeSingle(),
   ]);
+
+  const sessionMeta = extractCampaignSessionSummary(
+    storySessionRes.data?.story_data ?? null,
+  );
 
   const rawEncounters = encRes.data ?? [];
   const membersList = membersRes.data ?? [];
@@ -485,6 +503,7 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
     );
     return {
       ...enc,
+      session_number: resolveEncounterSessionNumber(enc),
       combatants: sorted,
       activeTurnCombatantId: activeTurnIdByEnc.get(enc.id) ?? null,
     };
@@ -497,6 +516,8 @@ export async function getCombatWorkspaceData(): Promise<CombatWorkspaceData> {
     activeCampaignRulesetId: activeCamp.ruleset_id,
     activeCampaignWorldMapPath: activeCamp.world_map_path ?? null,
     isDm: activeCamp.myRole === "dm",
+    activeSessionNumber: sessionMeta.activeSessionNumber,
+    storySessions: sessionMeta.sessions,
     ownedCharacterIds: Array.from(
       new Set([
         ...partyCharacters

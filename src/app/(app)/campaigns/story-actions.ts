@@ -8,6 +8,7 @@ import {
   campaignExportSchema,
   createBlankCustomStory,
   parseStoredCampaignStory,
+  syncCurrentFieldsToActiveSession,
   type CampaignExportPayload,
   type CustomCampaignStory,
 } from "@/game/adventures/custom-story";
@@ -107,6 +108,7 @@ export async function saveCampaignStoryAction(input: {
   campaignId: string;
   storyData: CustomCampaignStory;
   syncWorldMap?: boolean;
+  broadcastSessionChange?: boolean;
 }): Promise<StoryActionResult> {
   const idCheck = z.string().uuid().safeParse(input.campaignId);
   if (!idCheck.success) {
@@ -122,11 +124,13 @@ export async function saveCampaignStoryAction(input: {
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Silakan masuk terlebih dahulu." };
 
+  const normalizedStory = syncCurrentFieldsToActiveSession(input.storyData);
+
   const { error } = await supabase.from("campaign_stories").upsert(
     {
       campaign_id: input.campaignId,
-      base_pack_id: input.storyData.basePackId ?? null,
-      story_data: input.storyData as unknown as NonNullable<Json>,
+      base_pack_id: normalizedStory.basePackId ?? null,
+      story_data: normalizedStory as unknown as NonNullable<Json>,
     },
     { onConflict: "campaign_id" },
   );
@@ -137,13 +141,26 @@ export async function saveCampaignStoryAction(input: {
 
   if (
     input.syncWorldMap &&
-    input.storyData.worldMapUrl &&
-    input.storyData.worldMapUrl.length <= 1000
+    normalizedStory.worldMapUrl &&
+    normalizedStory.worldMapUrl.length <= 1000
   ) {
     await supabase
       .from("campaigns")
-      .update({ world_map_path: input.storyData.worldMapUrl })
+      .update({ world_map_path: normalizedStory.worldMapUrl })
       .eq("id", input.campaignId);
+  }
+
+  if (input.broadcastSessionChange) {
+    await broadcastCampaignEventServer(
+      input.campaignId,
+      "campaign",
+      "session_changed",
+      {
+        activeSessionNumber: normalizedStory.activeSessionNumber ?? 1,
+      },
+    );
+    revalidatePath("/combat");
+    revalidatePath(`/campaigns/${input.campaignId}`);
   }
 
   return { ok: true };

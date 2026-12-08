@@ -59,6 +59,7 @@ import {
   readEncounterOaWindow,
   readEncounterPendingDamageRolls,
   resolveDuelVictory,
+  resolveEncounterSessionNumber,
   writeEncounterSystemMeta,
   type DuelVictoryPayload,
   type PendingDamageBonusPart,
@@ -70,6 +71,7 @@ import {
   extractMonsterSpells,
   type MonsterSpellEntry,
 } from "@/game/combat/monster-spells";
+import { extractCampaignSessionSummary } from "@/game/adventures/custom-story";
 import { evaluateCombatAttackEffects } from "@/game/combat/attack-effect-hints";
 import {
   classifyCombatSpell,
@@ -504,10 +506,33 @@ export async function updateCustomMonsterAction(
 // Encounter Creation & Management
 // =============================================================================
 
+async function resolveActiveCampaignSessionNumber(
+  admin: ReturnType<typeof createAdminSupabaseClient>,
+  campaignId: string,
+): Promise<number> {
+  const { data } = await admin
+    .from("campaign_stories")
+    .select("story_data")
+    .eq("campaign_id", campaignId)
+    .maybeSingle();
+  return extractCampaignSessionSummary(data?.story_data ?? null).activeSessionNumber;
+}
+
+function isMissingSessionNumberColumnError(
+  err: { message?: string | null; code?: string | null } | null | undefined,
+): boolean {
+  if (!err) return false;
+  return (
+    err.code === "42703" ||
+    /session_number/i.test(err.message ?? "")
+  );
+}
+
 const createEncounterSchema = z.object({
   campaignId: z.uuid(),
   name: z.string().trim().min(2, "Enter an encounter name").max(140),
   description: z.string().trim().max(4000).optional(),
+  sessionNumber: z.number().int().min(1).max(999).optional(),
   useFormationPhase: z.boolean().optional().default(true),
   characterIds: z.array(z.uuid()).max(20),
   monsters: z
@@ -539,22 +564,48 @@ export async function createEncounterAction(
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "You must be signed in." };
 
+  const admin = createAdminSupabaseClient();
+  const resolvedSessionNumber =
+    d.sessionNumber ??
+    (await resolveActiveCampaignSessionNumber(admin, d.campaignId));
   const initialStatus: EncounterStatusEnum = d.useFormationPhase ? "prep" : "active";
 
-  const { data: encounter, error: encErr } = await supabase
+  const basePayload = {
+    campaign_id: d.campaignId,
+    created_by: user.id,
+    name: d.name,
+    description: d.description || null,
+    status: initialStatus,
+    is_visible_to_players: !d.useFormationPhase,
+    round_number: 1,
+    active_turn_index: 0,
+  };
+
+  let { data: encounter, error: encErr } = await supabase
     .from("encounters")
     .insert({
-      campaign_id: d.campaignId,
-      created_by: user.id,
-      name: d.name,
-      description: d.description || null,
-      status: initialStatus,
-      is_visible_to_players: !d.useFormationPhase,
-      round_number: 1,
-      active_turn_index: 0,
+      ...basePayload,
+      session_number: resolvedSessionNumber,
     })
     .select("id")
     .single();
+
+  // Zero-downtime fallback if SQL migration hasn't been applied on VPS yet
+  if (encErr && isMissingSessionNumberColumnError(encErr)) {
+    const fallbackDesc = writeEncounterSystemMeta(basePayload.description, {
+      sessionNumberFallback: resolvedSessionNumber,
+    });
+    const retry = await supabase
+      .from("encounters")
+      .insert({
+        ...basePayload,
+        description: fallbackDesc,
+      })
+      .select("id")
+      .single();
+    encounter = retry.data;
+    encErr = retry.error;
+  }
 
   if (encErr || !encounter) {
     return {
@@ -1507,22 +1558,43 @@ export async function duplicateEncounterAction(
 
   const src = encRes.data;
   const copyName = `${src.name} (Salinan)`.slice(0, 140);
+  const copySessionNumber = resolveEncounterSessionNumber(src);
 
-  const { data: createdEnc, error: encErr } = await supabase
+  const dupPayload = {
+    campaign_id: src.campaign_id,
+    created_by: user.id,
+    name: copyName,
+    description: src.description,
+    status: "prep" as EncounterStatusEnum,
+    round_number: 1,
+    active_turn_index: 0,
+    battle_map_url: src.battle_map_url,
+    show_grid: src.show_grid,
+  };
+
+  let { data: createdEnc, error: encErr } = await supabase
     .from("encounters")
     .insert({
-      campaign_id: src.campaign_id,
-      created_by: user.id,
-      name: copyName,
-      description: src.description,
-      status: "prep",
-      round_number: 1,
-      active_turn_index: 0,
-      battle_map_url: src.battle_map_url,
-      show_grid: src.show_grid,
+      ...dupPayload,
+      session_number: copySessionNumber,
     })
     .select("id, name")
     .single();
+
+  if (encErr && isMissingSessionNumberColumnError(encErr)) {
+    const retry = await supabase
+      .from("encounters")
+      .insert({
+        ...dupPayload,
+        description: writeEncounterSystemMeta(src.description, {
+          sessionNumberFallback: copySessionNumber,
+        }),
+      })
+      .select("id, name")
+      .single();
+    createdEnc = retry.data;
+    encErr = retry.error;
+  }
 
   if (encErr || !createdEnc) {
     return {
@@ -7935,6 +8007,7 @@ export async function createPvpDuelEncounterAction(input: {
   player2CharacterId: string;
   mapImageUrl?: string | null;
   arenaName?: string | null;
+  sessionNumber?: number;
 }): Promise<CombatActionResult<{ id: string }>> {
   if (
     !input.player1CharacterId ||
@@ -7993,24 +8066,48 @@ export async function createPvpDuelEncounterAction(input: {
 
   const duelTitle =
     input.arenaName?.trim() || `⚔️ Duel 1v1: ${char1.name} vs ${char2.name}`;
+  const duelSessionNumber =
+    input.sessionNumber ??
+    (await resolveActiveCampaignSessionNumber(admin, input.campaignId));
+  const duelBaseDesc = encodePvpDuelDescription(
+    `Duel 1v1 Non-Lethal Sparring antara ${char1.name} melawan ${char2.name}.`,
+  );
 
-  const { data: encounter, error: encErr } = await admin
+  const duelInsertBase = {
+    campaign_id: input.campaignId,
+    created_by: user.id,
+    name: duelTitle.slice(0, 120),
+    description: duelBaseDesc,
+    status: "active" as EncounterStatusEnum,
+    is_visible_to_players: true,
+    battle_map_url: input.mapImageUrl?.trim() || null,
+    round_number: 1,
+    active_turn_index: 0,
+  };
+
+  let { data: encounter, error: encErr } = await admin
     .from("encounters")
     .insert({
-      campaign_id: input.campaignId,
-      created_by: user.id,
-      name: duelTitle.slice(0, 120),
-      description: encodePvpDuelDescription(
-        `Duel 1v1 Non-Lethal Sparring antara ${char1.name} melawan ${char2.name}.`,
-      ),
-      status: "active",
-      is_visible_to_players: true,
-      battle_map_url: input.mapImageUrl?.trim() || null,
-      round_number: 1,
-      active_turn_index: 0,
+      ...duelInsertBase,
+      session_number: duelSessionNumber,
     })
     .select("id")
     .single();
+
+  if (encErr && isMissingSessionNumberColumnError(encErr)) {
+    const retry = await admin
+      .from("encounters")
+      .insert({
+        ...duelInsertBase,
+        description: writeEncounterSystemMeta(duelBaseDesc, {
+          sessionNumberFallback: duelSessionNumber,
+        }),
+      })
+      .select("id")
+      .single();
+    encounter = retry.data;
+    encErr = retry.error;
+  }
 
   if (encErr || !encounter) {
     return {

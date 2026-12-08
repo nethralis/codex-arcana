@@ -29,6 +29,29 @@ export interface CustomMapPin {
   isDmOnly?: boolean;
 }
 
+export type CampaignStorySessionStatus = "active" | "completed";
+
+export interface CampaignStorySession {
+  id: string;
+  sessionNumber: number;
+  title: LocalizedText;
+  subtitle: LocalizedText;
+  status: CampaignStorySessionStatus;
+  basePackId?: string | null;
+  worldMapUrl?: string;
+  mapPins: CustomMapPin[];
+  scenes: StoryScene[];
+  visuals: Record<string, StorySceneVisuals>;
+  triggerPortraits: Record<string, string>;
+  createdAt: string;
+}
+
+export interface CampaignSessionSummary {
+  sessionNumber: number;
+  title: string;
+  status: CampaignStorySessionStatus;
+}
+
 export interface CustomCampaignStory {
   schemaVersion: 1;
   basePackId: string | null;
@@ -43,6 +66,9 @@ export interface CustomCampaignStory {
   triggerPortraits: Record<string, string>;
   shop: VillageShopCatalog;
   improvCheatSheet: DmImprovCheatSheet;
+  /** Multi-Session / Episode Campaign support (v1.30.0, 100% backward-compatible!) */
+  activeSessionNumber?: number;
+  sessions?: CampaignStorySession[];
 }
 
 export interface CampaignExportPayload {
@@ -466,6 +492,446 @@ export function createBlankCustomStory(
   };
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// Multi-Session / Episode Campaign Helpers (v1.30.0 — 100% Backward-Compatible)
+// ═══════════════════════════════════════════════════════════════════════════
+
+function toLocalizedText(
+  val: unknown,
+  fallback: string,
+): LocalizedText {
+  if (typeof val === "string" && val.trim()) {
+    return { id: val.trim(), en: val.trim() };
+  }
+  if (val && typeof val === "object") {
+    const o = val as Record<string, unknown>;
+    const id = typeof o.id === "string" && o.id.trim() ? o.id.trim() : fallback;
+    const en = typeof o.en === "string" && o.en.trim() ? o.en.trim() : id;
+    return { id, en };
+  }
+  return { id: fallback, en: fallback };
+}
+
+/**
+ * Ensures any legacy single-session `CustomCampaignStory` automatically upgrades
+ * in-memory to a Multi-Session structure with all existing scenes, visuals, pins,
+ * and handouts preserved intact as **Sesi 1** (`activeSessionNumber: 1`).
+ */
+export function normalizeStorySessions(
+  story: CustomCampaignStory,
+): CustomCampaignStory {
+  const existingSessions = Array.isArray(story.sessions)
+    ? story.sessions.filter(
+        (s): s is CampaignStorySession =>
+          Boolean(s) &&
+          typeof s === "object" &&
+          typeof s.sessionNumber === "number" &&
+          s.sessionNumber >= 1 &&
+          Array.isArray(s.scenes) &&
+          s.scenes.length > 0,
+      )
+    : [];
+
+  if (existingSessions.length === 0) {
+    const session1: CampaignStorySession = {
+      id: "session-1",
+      sessionNumber: 1,
+      title: deepClone(story.title),
+      subtitle: deepClone(story.subtitle),
+      status: "active",
+      basePackId: story.basePackId ?? null,
+      worldMapUrl: story.worldMapUrl,
+      mapPins: deepClone(story.mapPins ?? []),
+      scenes: deepClone(story.scenes),
+      visuals: deepClone(story.visuals ?? {}),
+      triggerPortraits: deepClone(story.triggerPortraits ?? {}),
+      createdAt: new Date(0).toISOString(),
+    };
+    return {
+      ...story,
+      activeSessionNumber: 1,
+      sessions: [session1],
+    };
+  }
+
+  const sorted = [...existingSessions].sort(
+    (a, b) => a.sessionNumber - b.sessionNumber,
+  );
+  const desiredNum =
+    typeof story.activeSessionNumber === "number" &&
+    sorted.some((s) => s.sessionNumber === story.activeSessionNumber)
+      ? story.activeSessionNumber
+      : sorted[0]!.sessionNumber;
+
+  const activeSes =
+    sorted.find((s) => s.sessionNumber === desiredNum) ?? sorted[0]!;
+
+  return {
+    ...story,
+    activeSessionNumber: activeSes.sessionNumber,
+    sessions: sorted,
+    title: activeSes.title ?? story.title,
+    subtitle: activeSes.subtitle ?? story.subtitle,
+    worldMapUrl: activeSes.worldMapUrl || story.worldMapUrl,
+    mapPins: activeSes.mapPins ?? story.mapPins ?? [],
+    scenes: activeSes.scenes,
+    visuals: activeSes.visuals ?? story.visuals ?? {},
+    triggerPortraits: activeSes.triggerPortraits ?? story.triggerPortraits ?? {},
+  };
+}
+
+/**
+ * Mirrors top-level edits (`scenes`, `visuals`, `triggerPortraits`, `mapPins`,
+ * `worldMapUrl`, `title`, `subtitle`) into the currently active session entry
+ * inside `story.sessions` so both legacy top-level readers and multi-session
+ * switchers stay 100% in sync!
+ */
+export function syncCurrentFieldsToActiveSession(
+  story: CustomCampaignStory,
+): CustomCampaignStory {
+  const hasSessions =
+    Array.isArray(story.sessions) && story.sessions.length > 0;
+  if (!hasSessions) {
+    return normalizeStorySessions(story);
+  }
+  const activeNum =
+    typeof story.activeSessionNumber === "number"
+      ? story.activeSessionNumber
+      : story.sessions![0]!.sessionNumber;
+
+  const updatedSessions = story.sessions!.map((s) =>
+    s.sessionNumber === activeNum
+      ? {
+          ...s,
+          title: deepClone(story.title),
+          subtitle: deepClone(story.subtitle),
+          worldMapUrl: story.worldMapUrl,
+          mapPins: deepClone(story.mapPins ?? []),
+          scenes: deepClone(story.scenes),
+          visuals: deepClone(story.visuals ?? {}),
+          triggerPortraits: deepClone(story.triggerPortraits ?? {}),
+        }
+      : s,
+  );
+
+  return {
+    ...story,
+    activeSessionNumber: activeNum,
+    sessions: updatedSessions,
+  };
+}
+
+/**
+ * Switches the story document to another session (`targetSessionNumber`),
+ * preserving all edits in the current session first and loading the target
+ * session's scenes, visuals, portraits, pins, and title into top-level fields.
+ */
+export function switchStoryToSession(
+  story: CustomCampaignStory,
+  targetSessionNumber: number,
+): CustomCampaignStory {
+  const synced = syncCurrentFieldsToActiveSession(story);
+  const target = synced.sessions?.find(
+    (s) => s.sessionNumber === targetSessionNumber,
+  );
+  if (!target) return synced;
+
+  return {
+    ...synced,
+    activeSessionNumber: target.sessionNumber,
+    title: deepClone(target.title),
+    subtitle: deepClone(target.subtitle),
+    worldMapUrl: target.worldMapUrl || synced.worldMapUrl,
+    mapPins: deepClone(target.mapPins ?? []),
+    scenes: deepClone(target.scenes),
+    visuals: deepClone(target.visuals ?? {}),
+    triggerPortraits: deepClone(target.triggerPortraits ?? {}),
+  };
+}
+
+/** Marks a session as `"completed"` (✓ Selesai / Arsip) or `"active"`. */
+export function toggleStorySessionStatus(
+  story: CustomCampaignStory,
+  sessionNumber: number,
+  status: CampaignStorySessionStatus,
+): CustomCampaignStory {
+  const synced = syncCurrentFieldsToActiveSession(story);
+  return {
+    ...synced,
+    sessions: (synced.sessions ?? []).map((s) =>
+      s.sessionNumber === sessionNumber ? { ...s, status } : s,
+    ),
+  };
+}
+
+/**
+ * Appends a brand-new blank session (`Sesi N+1`) ready to write from scratch
+ * without overwriting any previous session, preserving campaign world map & shop.
+ */
+export function appendBlankSessionToStory(
+  story: CustomCampaignStory,
+  opts: {
+    title: string;
+    subtitle?: string;
+    setting?: string;
+  },
+): CustomCampaignStory {
+  const synced = syncCurrentFieldsToActiveSession(story);
+  const existing = synced.sessions ?? [];
+  const nextNumber =
+    existing.reduce((max, s) => Math.max(max, s.sessionNumber), 0) + 1;
+  const cleanTitle = opts.title.trim() || `Sesi ${nextNumber}`;
+  const cleanSubtitle =
+    opts.subtitle?.trim() ||
+    `Kelanjutan petualangan party di Sesi ${nextNumber}.`;
+  const blankTemplate = createBlankCustomStory(
+    cleanTitle,
+    opts.setting?.trim() || synced.setting?.id || "Wilayah Kustom",
+  );
+  // Namespace starter scene ID so it never collides with Session 1
+  const oldSceneId = blankTemplate.scenes[0]!.id;
+  const newSceneId = `s${nextNumber}-act-1-${Date.now().toString(36)}`;
+  const starterScene: StoryScene = {
+    ...blankTemplate.scenes[0]!,
+    id: newSceneId,
+    actTitle: {
+      id: `Sesi ${nextNumber} · Babak 1`,
+      en: `Session ${nextNumber} · Act 1`,
+    },
+    title: { id: cleanTitle, en: cleanTitle },
+  };
+  const starterVisuals: Record<string, StorySceneVisuals> = {};
+  if (blankTemplate.visuals[oldSceneId]) {
+    starterVisuals[newSceneId] = deepClone(blankTemplate.visuals[oldSceneId]!);
+  }
+  const starterPins: CustomMapPin[] = (blankTemplate.mapPins ?? []).map((p) => ({
+    ...p,
+    id: `s${nextNumber}-${p.id}`,
+    sceneId: newSceneId,
+  }));
+
+  const newSession: CampaignStorySession = {
+    id: `session-${nextNumber}-${Date.now().toString(36)}`,
+    sessionNumber: nextNumber,
+    title: { id: cleanTitle, en: cleanTitle },
+    subtitle: { id: cleanSubtitle, en: cleanSubtitle },
+    status: "active",
+    basePackId: null,
+    worldMapUrl: synced.worldMapUrl || blankTemplate.worldMapUrl,
+    mapPins: starterPins,
+    scenes: [starterScene],
+    visuals: starterVisuals,
+    triggerPortraits: deepClone(blankTemplate.triggerPortraits),
+    createdAt: new Date().toISOString(),
+  };
+
+  const nextStory: CustomCampaignStory = {
+    ...synced,
+    sessions: [...existing, newSession],
+  };
+  return switchStoryToSession(nextStory, nextNumber);
+}
+
+/**
+ * Appends an imported story (from a JSON export, custom story JSON, or Adventure Pack)
+ * as the next Session (`Sesi N+1`) without overwriting Session 1, safely namespacing
+ * scene/pin IDs to prevent collisions across sessions.
+ */
+export function appendImportedSessionToStory(
+  story: CustomCampaignStory,
+  opts: {
+    sourceStory: CustomCampaignStory;
+    titleOverride?: string;
+    subtitleOverride?: string;
+  },
+): CustomCampaignStory {
+  const synced = syncCurrentFieldsToActiveSession(story);
+  const existing = synced.sessions ?? [];
+  const nextNumber =
+    existing.reduce((max, s) => Math.max(max, s.sessionNumber), 0) + 1;
+  const prefix = `s${nextNumber}-`;
+  const src = normalizeStorySessions(opts.sourceStory);
+
+  const sceneIdMap = new Map<string, string>();
+  const clonedScenes: StoryScene[] = src.scenes.map((sc, idx) => {
+    const newId = sc.id.startsWith(prefix) ? sc.id : `${prefix}${sc.id || `act-${idx + 1}`}`;
+    sceneIdMap.set(sc.id, newId);
+    return {
+      ...deepClone(sc),
+      id: newId,
+    };
+  });
+
+  const clonedVisuals: Record<string, StorySceneVisuals> = {};
+  for (const [oldId, vis] of Object.entries(src.visuals ?? {})) {
+    const mappedId = sceneIdMap.get(oldId) ?? `${prefix}${oldId}`;
+    clonedVisuals[mappedId] = deepClone(vis);
+  }
+
+  const clonedPins: CustomMapPin[] = (src.mapPins ?? []).map((pin, idx) => ({
+    ...deepClone(pin),
+    id: pin.id.startsWith(prefix) ? pin.id : `${prefix}${pin.id || `pin-${idx + 1}`}`,
+    sceneId: pin.sceneId ? (sceneIdMap.get(pin.sceneId) ?? pin.sceneId) : undefined,
+  }));
+
+  const resolvedTitle = opts.titleOverride?.trim()
+    ? { id: opts.titleOverride.trim(), en: opts.titleOverride.trim() }
+    : deepClone(src.title);
+  const resolvedSubtitle = opts.subtitleOverride?.trim()
+    ? { id: opts.subtitleOverride.trim(), en: opts.subtitleOverride.trim() }
+    : deepClone(src.subtitle);
+
+  const newSession: CampaignStorySession = {
+    id: `session-${nextNumber}-${Date.now().toString(36)}`,
+    sessionNumber: nextNumber,
+    title: resolvedTitle,
+    subtitle: resolvedSubtitle,
+    status: "active",
+    basePackId: src.basePackId ?? null,
+    worldMapUrl: src.worldMapUrl || synced.worldMapUrl,
+    mapPins: clonedPins,
+    scenes: clonedScenes,
+    visuals: clonedVisuals,
+    triggerPortraits: deepClone(src.triggerPortraits ?? {}),
+    createdAt: new Date().toISOString(),
+  };
+
+  const nextStory: CustomCampaignStory = {
+    ...synced,
+    sessions: [...existing, newSession],
+  };
+  return switchStoryToSession(nextStory, nextNumber);
+}
+
+/**
+ * Parses a DM-supplied JSON string into an importable `CustomCampaignStory` for a new session.
+ * Supports:
+ * 1. `CampaignExportPayload` (`{ format: "codex-arcana-campaign-v1", campaign, story }`)
+ * 2. Direct `CustomCampaignStory` (`{ title, scenes, visuals, ... }`)
+ * 3. Single `CampaignStorySession` (`{ title, subtitle?, scenes, visuals?, ... }`)
+ */
+export function parseSessionImportJson(
+  rawText: string,
+): { ok: true; story: CustomCampaignStory; detectedTitle: string; sceneCount: number } | { ok: false; error: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return {
+      ok: false,
+      error: "Format JSON tidak valid. Pastikan file/teks JSON utuh tanpa koma berlebih.",
+    };
+  }
+  if (!parsed || typeof parsed !== "object") {
+    return { ok: false, error: "Isi JSON harus berupa objek cerita." };
+  }
+
+  const root = parsed as Record<string, unknown>;
+  const candidate =
+    root.story && typeof root.story === "object"
+      ? (root.story as Record<string, unknown>)
+      : root;
+
+  const rawScenes = Array.isArray(candidate.scenes) ? candidate.scenes : [];
+  if (rawScenes.length === 0) {
+    return {
+      ok: false,
+      error: "JSON cerita tidak memiliki array `scenes` (minimal 1 babak).",
+    };
+  }
+
+  const baseBlank = createBlankCustomStory("Sesi Impor", "Wilayah Petualangan");
+  const title = toLocalizedText(
+    candidate.title ?? (root.campaign as Record<string, unknown> | undefined)?.name,
+    "Sesi Cerita Impor",
+  );
+  const subtitle = toLocalizedText(
+    candidate.subtitle ??
+      (root.campaign as Record<string, unknown> | undefined)?.description,
+    "Diimpor dari template JSON.",
+  );
+  const setting = toLocalizedText(
+    candidate.setting ?? (root.campaign as Record<string, unknown> | undefined)?.setting,
+    "Wilayah Petualangan",
+  );
+
+  const hydrated: CustomCampaignStory = {
+    schemaVersion: 1,
+    basePackId:
+      typeof candidate.basePackId === "string" ? candidate.basePackId : null,
+    title,
+    subtitle,
+    setting,
+    levelRange:
+      typeof candidate.levelRange === "string" && candidate.levelRange.trim()
+        ? candidate.levelRange.trim()
+        : baseBlank.levelRange,
+    worldMapUrl:
+      typeof candidate.worldMapUrl === "string" && candidate.worldMapUrl.trim()
+        ? candidate.worldMapUrl.trim()
+        : baseBlank.worldMapUrl,
+    mapPins: Array.isArray(candidate.mapPins)
+      ? (candidate.mapPins as CustomMapPin[])
+      : [],
+    scenes: rawScenes as StoryScene[],
+    visuals:
+      candidate.visuals && typeof candidate.visuals === "object"
+        ? (candidate.visuals as Record<string, StorySceneVisuals>)
+        : {},
+    triggerPortraits:
+      candidate.triggerPortraits && typeof candidate.triggerPortraits === "object"
+        ? (candidate.triggerPortraits as Record<string, string>)
+        : {},
+    shop:
+      candidate.shop && typeof candidate.shop === "object"
+        ? (candidate.shop as VillageShopCatalog)
+        : baseBlank.shop,
+    improvCheatSheet:
+      candidate.improvCheatSheet && typeof candidate.improvCheatSheet === "object"
+        ? (candidate.improvCheatSheet as DmImprovCheatSheet)
+        : baseBlank.improvCheatSheet,
+  };
+
+  return {
+    ok: true,
+    story: hydrated,
+    detectedTitle: title.id,
+    sceneCount: hydrated.scenes.length,
+  };
+}
+
+/**
+ * Lightweight extractor for Combat Tracker & Server Actions to read the active
+ * session number and list of sessions from raw `campaign_stories.story_data`.
+ */
+export function extractCampaignSessionSummary(rawStoryData: unknown): {
+  activeSessionNumber: number;
+  sessions: CampaignSessionSummary[];
+} {
+  const parsed = parseStoredCampaignStory(rawStoryData);
+  if (!parsed) {
+    return {
+      activeSessionNumber: 1,
+      sessions: [{ sessionNumber: 1, title: "Sesi 1", status: "active" }],
+    };
+  }
+  const normalized = normalizeStorySessions(parsed);
+  const sessions: CampaignSessionSummary[] = (normalized.sessions ?? []).map(
+    (s) => ({
+      sessionNumber: s.sessionNumber,
+      title: s.title?.id || s.title?.en || `Sesi ${s.sessionNumber}`,
+      status: s.status === "completed" ? "completed" : "active",
+    }),
+  );
+  return {
+    activeSessionNumber: normalized.activeSessionNumber ?? 1,
+    sessions:
+      sessions.length > 0
+        ? sessions
+        : [{ sessionNumber: 1, title: "Sesi 1", status: "active" }],
+  };
+}
+
 // Runtime parser for DB JSONB -> CustomCampaignStory
 export function parseStoredCampaignStory(
   raw: unknown,
@@ -473,7 +939,7 @@ export function parseStoredCampaignStory(
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   if (!Array.isArray(obj.scenes) || obj.scenes.length === 0) return null;
-  return obj as unknown as CustomCampaignStory;
+  return normalizeStorySessions(obj as unknown as CustomCampaignStory);
 }
 
 const localizedTextSchema = z.object({
@@ -510,5 +976,7 @@ export const campaignExportSchema = z.object({
     triggerPortraits: z.record(z.string(), z.string()).default({}),
     shop: z.any().optional(),
     improvCheatSheet: z.any().optional(),
+    activeSessionNumber: z.number().int().min(1).optional(),
+    sessions: z.array(z.any()).optional(),
   }),
 });

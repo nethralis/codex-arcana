@@ -28,6 +28,7 @@ import {
   type DmInspectPlayerDetail,
 } from "@/app/(app)/party/actions";
 import { ABILITIES, getRuleset } from "@/game/rulesets";
+import { DND_CONDITIONS } from "@/game/character/calculations";
 import { abilityModifier, formatModifier, proficiencyBonus } from "@/game/rules/core";
 import { formatSquaresLabel } from "@/game/rules/grid-units";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
@@ -142,6 +143,7 @@ export function DmPlayerInspectDrawer({
     sp?: number;
     cp?: number;
     xp?: number;
+    activeConditions?: string[];
   }) {
     if (!detail) return;
     const nextHp = overrides?.hpCurrent ?? (Number(hpInput) || 0);
@@ -161,6 +163,9 @@ export function DmPlayerInspectDrawer({
         sp: nextSp,
         cp: nextCp,
         xp: nextXp,
+        ...(overrides?.activeConditions !== undefined
+          ? { activeConditions: overrides.activeConditions }
+          : {}),
       });
       if (!res.ok || !res.data) {
         toast.error(res.error ?? "Gagal menyimpan perubahan.");
@@ -177,6 +182,7 @@ export function DmPlayerInspectDrawer({
               sp: d.sp,
               cp: d.cp,
               xp: d.xp,
+              activeConditions: d.activeConditions,
             }
           : null,
       );
@@ -189,6 +195,17 @@ export function DmPlayerInspectDrawer({
       toast.success(`Status ${detail.name} diperbarui & tersinkron ke layar pemain!`);
       onMutated();
     });
+  }
+
+  function handleToggleInspectCondition(cond: string) {
+    if (!detail) return;
+    const key = cond.trim().toLowerCase();
+    const current = detail.activeConditions ?? [];
+    const has = current.some((c) => c.trim().toLowerCase() === key);
+    const next = has
+      ? current.filter((c) => c.trim().toLowerCase() !== key)
+      : [...current, cond];
+    handleSaveVitals({ activeConditions: next });
   }
 
   function handleAdjustSlot(level: string, delta: 1 | -1) {
@@ -557,6 +574,64 @@ export function DmPlayerInspectDrawer({
                           </Button>
                         </div>
                       </div>
+                    </div>
+                  </div>
+
+                  {/* Status & Kondisi Aktif (DM Kontrol + Bersihkan Semua Status) */}
+                  <div className="rounded-md border border-border bg-abyss/80 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold text-gold-bright">
+                        Status &amp; Kondisi Aktif ({(detail.activeConditions ?? []).length})
+                      </p>
+                      {(detail.activeConditions ?? []).length > 0 && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={isPending}
+                          onClick={() => handleSaveVitals({ activeConditions: [] })}
+                          className="h-6 border-crimson-soft/50 bg-crimson-rpg/15 px-2 text-[10px] text-red-200 hover:bg-crimson-rpg/30"
+                        >
+                          Bersihkan Semua Status
+                        </Button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {(() => {
+                        const seen = new Set<string>();
+                        const allConds: string[] = [];
+                        for (const c of [
+                          ...DND_CONDITIONS,
+                          ...(detail.activeConditions ?? []),
+                        ]) {
+                          const k = c.trim().toLowerCase();
+                          if (!k || seen.has(k)) continue;
+                          seen.add(k);
+                          allConds.push(c);
+                        }
+                        return allConds.map((cond) => {
+                          const key = cond.trim().toLowerCase();
+                          const active = (detail.activeConditions ?? []).some(
+                            (c) => c.trim().toLowerCase() === key,
+                          );
+                          return (
+                            <button
+                              key={cond}
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => handleToggleInspectCondition(cond)}
+                              className={cn(
+                                "rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors disabled:opacity-50",
+                                active
+                                  ? "border-crimson-soft bg-crimson-rpg/35 text-red-100 font-semibold"
+                                  : "border-border bg-obsidian text-ink-secondary hover:border-gold/50 hover:text-parchment",
+                              )}
+                            >
+                              {active ? `✓ ${cond}` : cond}
+                            </button>
+                          );
+                        });
+                      })()}
                     </div>
                   </div>
 

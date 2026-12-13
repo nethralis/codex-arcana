@@ -408,3 +408,49 @@ export function findActiveSpellEffectForCondition(
     effects.find((e) => e.condition.trim().toLowerCase() === targetKey) ?? null
   );
 }
+
+/**
+ * Deduplicates a condition list case-insensitively while preserving display casing.
+ */
+export function normalizeConditionList(conditions: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of conditions) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+/**
+ * Removes any `[FX:...]` active spell effect entries whose condition is no longer
+ * present in `nextConditions` (case-insensitive), while preserving DM plain notes
+ * and other system tags (`[FE:N]`, `[CF:{...}]`, `[SHW:{...}]`).
+ */
+export function pruneActiveSpellEffectsForConditions(
+  notes: string | null | undefined,
+  nextConditions: readonly string[],
+): { notes: string | null; removedCount: number } {
+  const existing = readActiveSpellEffects(notes);
+  if (existing.length === 0) {
+    return { notes: notes ?? null, removedCount: 0 };
+  }
+  const activeKeys = new Set(
+    nextConditions.map((c) => c.trim().toLowerCase()).filter(Boolean),
+  );
+  const kept = existing.filter((eff) =>
+    activeKeys.has(eff.condition.trim().toLowerCase()),
+  );
+  const removedCount = existing.length - kept.length;
+  if (removedCount === 0) {
+    return { notes: notes ?? null, removedCount: 0 };
+  }
+  return {
+    notes: writeActiveSpellEffects(notes, kept),
+    removedCount,
+  };
+}

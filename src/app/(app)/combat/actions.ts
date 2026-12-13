@@ -33,6 +33,8 @@ import {
 import {
   formatActiveSpellEffectDuration,
   parseSpellDurationRule,
+  pruneActiveSpellEffectsForConditions,
+  normalizeConditionList,
   readActiveSpellEffects,
   readClassFeatureUses,
   readFavoredEnemyUsed,
@@ -2199,6 +2201,8 @@ const combatantFieldsPatchSchema = z
     death_save_failures: z.number().int().min(0).max(3).optional(),
     token_x: z.number().min(0).max(100).nullable().optional(),
     token_y: z.number().min(0).max(100).nullable().optional(),
+    token_image: z.string().max(1000).nullable().optional(),
+    token_size: z.enum(["small", "medium", "large", "huge"]).optional(),
   })
   .strict();
 
@@ -2210,62 +2214,124 @@ export async function updateCombatantFieldsAction(
   if (!parsedPatch.success) {
     return { ok: false, error: "Perubahan field peserta combat tidak valid." };
   }
-  const supabase = await createServerSupabaseClient();
-  const effectivePatch: Database["public"]["Tables"]["encounter_combatants"]["Update"] =
-    { ...parsedPatch.data };
 
-  // Preserve internal `[FX:...]` active spell duration metadata when DM edits plain notes
-  if (patch.notes !== undefined) {
-    const { data: existingRow } = await supabase
-      .from("encounter_combatants")
-      .select("notes")
-      .eq("id", combatantId)
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: existingRow } = await admin
+    .from("encounter_combatants")
+    .select("id, campaign_id, encounter_id, kind, character_id, notes, conditions")
+    .eq("id", combatantId)
+    .maybeSingle();
+
+  if (!existingRow) {
+    return { ok: false, error: "Peserta combat tidak ditemukan." };
+  }
+
+  const { data: membership } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", existingRow.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  const isDm = membership?.role === "dm";
+  if (!isDm) {
+    if (!existingRow.character_id) {
+      return { ok: false, error: "Hanya DM yang dapat mengubah peserta ini." };
+    }
+    const { data: ownedChar } = await admin
+      .from("characters")
+      .select("id")
+      .eq("id", existingRow.character_id)
+      .eq("owner_id", user.id)
       .maybeSingle();
-    const existingEffects = readActiveSpellEffects(existingRow?.notes);
-    if (existingEffects.length > 0) {
-      effectivePatch.notes = writeActiveSpellEffects(
-        stripCombatantSystemNotes(patch.notes),
-        existingEffects,
-      );
+    if (!ownedChar) {
+      return { ok: false, error: "Kamu tidak memiliki izin mengubah peserta ini." };
     }
   }
 
-  const { data: updated, error } = await supabase
+  const effectivePatch: Database["public"]["Tables"]["encounter_combatants"]["Update"] =
+    { ...parsedPatch.data };
+
+  const normalizedConditions =
+    parsedPatch.data.conditions !== undefined
+      ? normalizeConditionList(parsedPatch.data.conditions)
+      : undefined;
+
+  if (normalizedConditions !== undefined) {
+    effectivePatch.conditions = normalizedConditions;
+  }
+
+  // Synchronize `[FX:...]` active spell duration metadata inside `encounter_combatants.notes`:
+  // 1) When DM edits plain notes AND/OR conditions, preserve non-FX tags (`[FE]`, `[CF]`, `[SHW]`),
+  // 2) Immediately prune any `[FX:...]` whose condition was removed (or cleared completely!).
+  if (parsedPatch.data.notes !== undefined || normalizedConditions !== undefined) {
+    const baseNotes =
+      parsedPatch.data.notes !== undefined
+        ? writeActiveSpellEffects(
+            stripCombatantSystemNotes(parsedPatch.data.notes),
+            readActiveSpellEffects(existingRow.notes),
+          )
+        : existingRow.notes;
+
+    if (normalizedConditions !== undefined) {
+      const pruned = pruneActiveSpellEffectsForConditions(
+        baseNotes,
+        normalizedConditions,
+      );
+      if (parsedPatch.data.notes !== undefined || pruned.removedCount > 0) {
+        effectivePatch.notes = pruned.notes;
+      }
+    } else if (parsedPatch.data.notes !== undefined) {
+      effectivePatch.notes = baseNotes;
+    }
+  }
+
+  const { data: updated, error } = await admin
     .from("encounter_combatants")
     .update(effectivePatch)
     .eq("id", combatantId)
     .select(
-      "campaign_id, encounter_id, kind, character_id, name, hp_current, hp_max, hp_temp, armor_class, conditions, is_concentrating, death_save_successes, death_save_failures, notes",
+      "campaign_id, encounter_id, kind, character_id, name, hp_current, hp_max, hp_temp, armor_class, conditions, is_concentrating, death_save_successes, death_save_failures, notes, token_image, token_size",
     )
     .maybeSingle();
-  if (error) return { ok: false, error: error.message };
+  if (error || !updated) {
+    return {
+      ok: false,
+      error: error?.message ?? "Gagal menyimpan perubahan peserta combat.",
+    };
+  }
 
   // If DM manually turns off Concentration, immediately clear all Concentration spell effects cast by this combatant
-  if (updated && patch.is_concentrating === false) {
-    const adminClient = createAdminSupabaseClient();
+  if (parsedPatch.data.is_concentrating === false) {
     await clearConcentrationEffectsForCaster(
-      adminClient,
+      admin,
       updated.campaign_id,
       updated.encounter_id,
       combatantId,
     );
   }
 
-  if (updated?.kind === "pc" && updated.character_id) {
+  if (updated.character_id) {
     if (
-      patch.hp_current !== undefined ||
-      patch.hp_temp !== undefined ||
-      patch.death_save_successes !== undefined ||
-      patch.death_save_failures !== undefined ||
-      patch.conditions !== undefined
+      parsedPatch.data.hp_current !== undefined ||
+      parsedPatch.data.hp_temp !== undefined ||
+      parsedPatch.data.death_save_successes !== undefined ||
+      parsedPatch.data.death_save_failures !== undefined ||
+      normalizedConditions !== undefined
     ) {
       await syncPcCombatantToCharacter(updated.character_id, {
         hit_points_current: updated.hp_current,
         hit_points_temp: updated.hp_temp,
         death_save_successes: updated.death_save_successes,
         death_save_failures: updated.death_save_failures,
-        ...(patch.conditions !== undefined
-          ? { active_conditions: patch.conditions }
+        ...(normalizedConditions !== undefined
+          ? { active_conditions: normalizedConditions }
           : {}),
       });
       await broadcastCampaignEventServer(
@@ -2276,15 +2342,14 @@ export async function updateCombatantFieldsAction(
           characterId: updated.character_id,
           hpCurrent: updated.hp_current,
           hpTemp: updated.hp_temp,
-          ...(patch.conditions !== undefined
-            ? { activeConditions: patch.conditions }
+          ...(normalizedConditions !== undefined
+            ? { activeConditions: normalizedConditions }
             : {}),
         },
       );
     }
 
     // Build concise anti-clutter live pill notice for the owning player
-    const admin = createAdminSupabaseClient();
     const { data: charRow } = await admin
       .from("characters")
       .select("owner_id, name")
@@ -2293,12 +2358,15 @@ export async function updateCombatantFieldsAction(
 
     if (charRow?.owner_id && updated.campaign_id) {
       const parts: string[] = [];
-      if (patch.hp_current !== undefined || patch.hp_temp !== undefined) {
+      if (
+        parsedPatch.data.hp_current !== undefined ||
+        parsedPatch.data.hp_temp !== undefined
+      ) {
         parts.push(
           `HP ${updated.hp_current}/${updated.hp_max}${updated.hp_temp > 0 ? ` (+${updated.hp_temp})` : ""}`,
         );
       }
-      if (patch.conditions !== undefined) {
+      if (normalizedConditions !== undefined) {
         const conds = Array.isArray(updated.conditions)
           ? updated.conditions
           : [];
@@ -2308,10 +2376,10 @@ export async function updateCombatantFieldsAction(
             : "Status dibersihkan",
         );
       }
-      if (patch.armor_class !== undefined) {
+      if (parsedPatch.data.armor_class !== undefined) {
         parts.push(`AC ${updated.armor_class}`);
       }
-      if (patch.is_concentrating !== undefined) {
+      if (parsedPatch.data.is_concentrating !== undefined) {
         parts.push(
           updated.is_concentrating ? "Konsentrasi Aktif" : "Konsentrasi Berhenti",
         );
@@ -2332,7 +2400,14 @@ export async function updateCombatantFieldsAction(
     }
   }
 
-  if (updated?.campaign_id) {
+  if (updated.campaign_id) {
+    const broadcastPatch: Record<string, unknown> = {
+      ...effectivePatch,
+      ...(normalizedConditions !== undefined
+        ? { conditions: updated.conditions ?? normalizedConditions }
+        : {}),
+      ...(effectivePatch.notes !== undefined ? { notes: updated.notes } : {}),
+    };
     await broadcastCampaignEventServer(
       updated.campaign_id,
       "combat",
@@ -2340,7 +2415,7 @@ export async function updateCombatantFieldsAction(
       {
         combatantId,
         encounterId: updated.encounter_id,
-        patch,
+        patch: broadcastPatch,
       },
     );
   }

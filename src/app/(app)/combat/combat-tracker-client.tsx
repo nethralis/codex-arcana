@@ -98,7 +98,10 @@ import {
   stripEncounterSystemTags,
   type DuelVictoryPayload,
 } from "@/game/combat/duel-rules";
-import { stripCombatantSystemNotes } from "@/game/combat/spell-duration";
+import {
+  pruneActiveSpellEffectsForConditions,
+  stripCombatantSystemNotes,
+} from "@/game/combat/spell-duration";
 import type { MonsterCombatWeaponOption } from "@/game/items/srd-equipment-catalog";
 import type { MonsterSpellEntry } from "@/game/combat/monster-spells";
 import { evaluateCombatAttackEffects } from "@/game/combat/attack-effect-hints";
@@ -1878,9 +1881,18 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         toast.error(res.error ?? "Gagal memperbarui data peserta.");
         return;
       }
+      const prunedNotes = pruneActiveSpellEffectsForConditions(
+        editingComb.notes,
+        cleanedConditions,
+      );
       setLiveCombatantPatches((prev) => ({
         ...prev,
-        [editingComb.id]: { ...prev[editingComb.id], ...patch },
+        [editingComb.id]: {
+          ...prev[editingComb.id],
+          ...patch,
+          notes:
+            prunedNotes.removedCount > 0 ? prunedNotes.notes : patch.notes,
+        },
       }));
       toast.success(`"${trimmed}" berhasil diperbarui!`);
       setEditingComb(null);
@@ -2803,10 +2815,26 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   }
 
   function toggleCondition(comb: EncounterCombatantRow, cond: string) {
-    const next = comb.conditions.includes(cond)
-      ? comb.conditions.filter((c) => c !== cond)
-      : [...comb.conditions, cond];
-    patchCombatantOptimistic(comb.id, { conditions: next });
+    const key = cond.trim().toLowerCase();
+    const hasCond = (comb.conditions ?? []).some(
+      (c) => c.trim().toLowerCase() === key,
+    );
+    const next = hasCond
+      ? (comb.conditions ?? []).filter((c) => c.trim().toLowerCase() !== key)
+      : [...(comb.conditions ?? []), cond];
+    const pruned = pruneActiveSpellEffectsForConditions(comb.notes, next);
+    patchCombatantOptimistic(comb.id, {
+      conditions: next,
+      ...(pruned.removedCount > 0 ? { notes: pruned.notes } : {}),
+    });
+  }
+
+  function clearAllConditions(comb: EncounterCombatantRow) {
+    const pruned = pruneActiveSpellEffectsForConditions(comb.notes, []);
+    patchCombatantOptimistic(comb.id, {
+      conditions: [],
+      ...(pruned.removedCount > 0 ? { notes: pruned.notes } : {}),
+    });
   }
 
   function handleAddMonsterNow() {
@@ -5946,7 +5974,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                               {data.isDm && (
                                 <div className="flex flex-wrap gap-1">
                                   {COMBAT_CONDITIONS.slice(0, 8).map((cond) => {
-                                    const active = comb.conditions.includes(cond);
+                                    const key = cond.toLowerCase();
+                                    const active = (comb.conditions ?? []).some(
+                                      (c) => c.trim().toLowerCase() === key,
+                                    );
                                     return (
                                       <button
                                         key={cond}
@@ -5980,7 +6011,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                         Semua Kondisi D&amp;D
                                       </DropdownMenuLabel>
                                       {COMBAT_CONDITIONS.map((cond) => {
-                                        const active = comb.conditions.includes(cond);
+                                        const key = cond.toLowerCase();
+                                        const active = (comb.conditions ?? []).some(
+                                          (c) => c.trim().toLowerCase() === key,
+                                        );
                                         return (
                                           <DropdownMenuItem
                                             key={cond}
@@ -5996,6 +6030,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                       })}
                                     </DropdownMenuContent>
                                   </DropdownMenu>
+                                  {(comb.conditions ?? []).length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => clearAllConditions(comb)}
+                                      className="rounded border border-crimson-soft/50 bg-crimson-rpg/15 px-1.5 py-0.5 text-[10px] font-semibold text-red-200 hover:bg-crimson-rpg/30"
+                                    >
+                                      × Bersihkan Semua
+                                    </button>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -7432,35 +7475,43 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                     )}
                   </div>
                   <div className="flex flex-wrap gap-1">
-                    {Array.from(
-                      new Set<string>([
-                        ...EDIT_COMBATANT_CONDITIONS,
-                        ...editConditions,
-                      ]),
-                    ).map((cond) => {
-                      const active = editConditions.includes(cond);
-                      return (
-                        <button
-                          key={cond}
-                          type="button"
-                          onClick={() =>
-                            setEditConditions((prev) =>
-                              prev.includes(cond)
-                                ? prev.filter((c) => c !== cond)
-                                : [...prev, cond],
-                            )
-                          }
-                          className={cn(
-                            "rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors",
-                            active
-                              ? "border-crimson-soft bg-crimson-rpg/35 text-red-100 font-semibold"
-                              : "border-border bg-surface text-ink-secondary hover:border-gold/50 hover:text-parchment",
-                          )}
-                        >
-                          {active ? `✓ ${cond}` : cond}
-                        </button>
-                      );
-                    })}
+                    {(() => {
+                      const seen = new Set<string>();
+                      const merged: string[] = [];
+                      for (const c of [...EDIT_COMBATANT_CONDITIONS, ...editConditions]) {
+                        const k = c.trim().toLowerCase();
+                        if (!k || seen.has(k)) continue;
+                        seen.add(k);
+                        merged.push(c);
+                      }
+                      return merged.map((cond) => {
+                        const key = cond.trim().toLowerCase();
+                        const active = editConditions.some(
+                          (c) => c.trim().toLowerCase() === key,
+                        );
+                        return (
+                          <button
+                            key={cond}
+                            type="button"
+                            onClick={() =>
+                              setEditConditions((prev) =>
+                                prev.some((c) => c.trim().toLowerCase() === key)
+                                  ? prev.filter((c) => c.trim().toLowerCase() !== key)
+                                  : [...prev, cond],
+                              )
+                            }
+                            className={cn(
+                              "rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors",
+                              active
+                                ? "border-crimson-soft bg-crimson-rpg/35 text-red-100 font-semibold"
+                                : "border-border bg-surface text-ink-secondary hover:border-gold/50 hover:text-parchment",
+                            )}
+                          >
+                            {active ? `✓ ${cond}` : cond}
+                          </button>
+                        );
+                      });
+                    })()}
                   </div>
                 </div>
 

@@ -32,6 +32,10 @@ import {
   createServerSupabaseClient,
 } from "@/lib/supabase/server";
 import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
+import {
+  normalizeConditionList,
+  pruneActiveSpellEffectsForConditions,
+} from "@/game/combat/spell-duration";
 import type { Database, ItemCategory, ItemRarity, Json } from "@/types/database";
 
 async function syncCharacterToActiveCombats(
@@ -1065,13 +1069,16 @@ export async function updateConditionsAndDeathSavesAction(
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
 
-  const { data: charMeta } = await supabase
+  const admin = createAdminSupabaseClient();
+  const { data: charMeta } = await admin
     .from("characters")
-    .select("campaign_id")
+    .select("id, owner_id, campaign_id, hit_points_current, hit_points_temp")
     .eq("id", characterId)
     .maybeSingle();
-  if (charMeta?.campaign_id) {
-    const { data: membership } = await supabase
+  if (!charMeta) return { ok: false, error: "Karakter tidak ditemukan." };
+
+  if (charMeta.campaign_id) {
+    const { data: membership } = await admin
       .from("campaign_members")
       .select("role")
       .eq("campaign_id", charMeta.campaign_id)
@@ -1083,18 +1090,80 @@ export async function updateConditionsAndDeathSavesAction(
         error: "Hanya DM yang dapat mengubah kondisi atau Death Saves secara manual.",
       };
     }
+  } else if (charMeta.owner_id !== user.id) {
+    return {
+      ok: false,
+      error: "Kamu tidak memiliki izin mengubah karakter ini.",
+    };
   }
 
-  const { error } = await supabase
+  const nextConditions = normalizeConditionList(input.conditions).slice(0, 30);
+  const nextSucc = Math.min(Math.max(Math.trunc(input.deathSaveSuccesses), 0), 3);
+  const nextFail = Math.min(Math.max(Math.trunc(input.deathSaveFailures), 0), 3);
+
+  const { error } = await admin
     .from("characters")
     .update({
-      active_conditions: input.conditions.slice(0, 15),
-      death_save_successes: Math.min(Math.max(Math.trunc(input.deathSaveSuccesses), 0), 3),
-      death_save_failures: Math.min(Math.max(Math.trunc(input.deathSaveFailures), 0), 3),
+      active_conditions: nextConditions,
+      death_save_successes: nextSucc,
+      death_save_failures: nextFail,
     })
     .eq("id", characterId);
 
   if (error) return { ok: false, error: error.message };
+
+  if (charMeta.campaign_id) {
+    const { data: linkedCombatants } = await admin
+      .from("encounter_combatants")
+      .select("id, encounter_id, notes")
+      .eq("character_id", characterId)
+      .eq("campaign_id", charMeta.campaign_id);
+
+    for (const row of linkedCombatants ?? []) {
+      const pruned = pruneActiveSpellEffectsForConditions(
+        row.notes,
+        nextConditions,
+      );
+      const combPatch: {
+        conditions: string[];
+        death_save_successes: number;
+        death_save_failures: number;
+        notes?: string | null;
+      } = {
+        conditions: nextConditions,
+        death_save_successes: nextSucc,
+        death_save_failures: nextFail,
+        ...(pruned.removedCount > 0 ? { notes: pruned.notes } : {}),
+      };
+      await admin
+        .from("encounter_combatants")
+        .update(combPatch)
+        .eq("id", row.id);
+      await broadcastCampaignEventServer(
+        charMeta.campaign_id,
+        "combat",
+        "fields_updated",
+        {
+          combatantId: row.id,
+          encounterId: row.encounter_id,
+          patch: combPatch,
+        },
+      );
+    }
+
+    await broadcastCampaignEventServer(
+      charMeta.campaign_id,
+      "character",
+      "hp_updated",
+      {
+        characterId,
+        hpCurrent: charMeta.hit_points_current,
+        hpTemp: charMeta.hit_points_temp,
+        activeConditions: nextConditions,
+      },
+    );
+  }
+
   return { ok: true };
 }
 

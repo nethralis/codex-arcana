@@ -7,6 +7,10 @@ import {
 } from "@/lib/supabase/server";
 import { getCachedSrdSpells } from "@/lib/data/srd-cache";
 import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
+import {
+  normalizeConditionList,
+  pruneActiveSpellEffectsForConditions,
+} from "@/game/combat/spell-duration";
 import type { ItemCategory, ItemRarity, Json } from "@/types/database";
 
 export interface PartyActionResult<T = undefined> {
@@ -36,6 +40,7 @@ export interface DmInspectPlayerDetail {
   gp: number;
   sp: number;
   cp: number;
+  activeConditions: string[];
   spellSlots: Record<string, { max: number; used: number }>;
   savingThrowProficiencies: string[];
   abilities: {
@@ -285,6 +290,9 @@ export async function dmLoadPartyCharacterDetailAction(input: {
       gp: charRow.gp,
       sp: charRow.sp,
       cp: charRow.cp,
+      activeConditions: Array.isArray(charRow.active_conditions)
+        ? charRow.active_conditions
+        : [],
       spellSlots:
         (charRow.spell_slots as unknown as Record<
           string,
@@ -328,6 +336,7 @@ export async function dmUpdatePartyCharacterVitalsAction(input: {
   sp?: number;
   cp?: number;
   xp?: number;
+  activeConditions?: string[];
 }): Promise<
   PartyActionResult<{
     hpCurrent: number;
@@ -336,6 +345,7 @@ export async function dmUpdatePartyCharacterVitalsAction(input: {
     sp: number;
     cp: number;
     xp: number;
+    activeConditions: string[];
   }>
 > {
   const auth = await requireCampaignDmForCharacter(
@@ -369,6 +379,14 @@ export async function dmUpdatePartyCharacterVitalsAction(input: {
     typeof input.xp === "number"
       ? Math.max(0, Math.round(input.xp))
       : charRow.experience_points;
+  const prevConditions = Array.isArray(charRow.active_conditions)
+    ? charRow.active_conditions
+    : [];
+  const nextConditions =
+    input.activeConditions !== undefined
+      ? normalizeConditionList(input.activeConditions).slice(0, 30)
+      : prevConditions;
+  const conditionsChanged = input.activeConditions !== undefined;
 
   const { error } = await admin
     .from("characters")
@@ -379,28 +397,72 @@ export async function dmUpdatePartyCharacterVitalsAction(input: {
       sp: nextSp,
       cp: nextCp,
       experience_points: nextXp,
+      ...(conditionsChanged ? { active_conditions: nextConditions } : {}),
     })
     .eq("id", charRow.id);
 
   if (error) return { ok: false, error: error.message };
 
-  // Keep active/prep encounter combatants synced if HP changed
-  if (nextHp !== charRow.hit_points_current || nextTemp !== charRow.hit_points_temp) {
-    await admin
+  const hpChanged =
+    nextHp !== charRow.hit_points_current || nextTemp !== charRow.hit_points_temp;
+
+  // Keep active/prep encounter combatants synced when HP or Conditions changed (including pruning `[FX:...]` metadata!)
+  if (hpChanged || conditionsChanged) {
+    const { data: linkedCombatants } = await admin
       .from("encounter_combatants")
-      .update({ hp_current: nextHp, hp_temp: nextTemp })
+      .select("id, encounter_id, notes")
       .eq("character_id", charRow.id)
       .eq("campaign_id", input.campaignId);
-    await broadcastCampaignEventServer(
-      input.campaignId,
-      "combat",
-      "pc_hp_synced",
-      {
-        characterId: charRow.id,
-        hpCurrent: nextHp,
-        hpTemp: nextTemp,
-      },
-    );
+
+    for (const row of linkedCombatants ?? []) {
+      const combPatch: {
+        hp_current?: number;
+        hp_temp?: number;
+        conditions?: string[];
+        notes?: string | null;
+      } = {};
+      if (hpChanged) {
+        combPatch.hp_current = nextHp;
+        combPatch.hp_temp = nextTemp;
+      }
+      if (conditionsChanged) {
+        combPatch.conditions = nextConditions;
+        const pruned = pruneActiveSpellEffectsForConditions(
+          row.notes,
+          nextConditions,
+        );
+        if (pruned.removedCount > 0) {
+          combPatch.notes = pruned.notes;
+        }
+      }
+      await admin
+        .from("encounter_combatants")
+        .update(combPatch)
+        .eq("id", row.id);
+      await broadcastCampaignEventServer(
+        input.campaignId,
+        "combat",
+        "fields_updated",
+        {
+          combatantId: row.id,
+          encounterId: row.encounter_id,
+          patch: combPatch,
+        },
+      );
+    }
+
+    if (hpChanged) {
+      await broadcastCampaignEventServer(
+        input.campaignId,
+        "combat",
+        "pc_hp_synced",
+        {
+          characterId: charRow.id,
+          hpCurrent: nextHp,
+          hpTemp: nextTemp,
+        },
+      );
+    }
   }
 
   await admin.from("activity_log").insert({
@@ -409,7 +471,7 @@ export async function dmUpdatePartyCharacterVitalsAction(input: {
     verb: "character.dm_edited",
     entity_type: "character",
     entity_id: charRow.id,
-    summary: `DM memperbarui status ${charRow.name} (HP ${nextHp}/${charRow.hit_points_max}, ${nextGp} GP, ${nextXp} XP).`.slice(
+    summary: `DM memperbarui status ${charRow.name} (HP ${nextHp}/${charRow.hit_points_max}, ${nextGp} GP, ${nextXp} XP${conditionsChanged ? `, Status: ${nextConditions.length > 0 ? nextConditions.join(", ") : "Bersih"}` : ""}).`.slice(
       0,
       300,
     ),
@@ -417,9 +479,16 @@ export async function dmUpdatePartyCharacterVitalsAction(input: {
   });
 
   const changedParts: string[] = [];
-  if (nextHp !== charRow.hit_points_current || nextTemp !== charRow.hit_points_temp) {
+  if (hpChanged) {
     changedParts.push(
       `HP ${nextHp}/${charRow.hit_points_max}${nextTemp > 0 ? ` (+${nextTemp})` : ""}`,
+    );
+  }
+  if (conditionsChanged) {
+    changedParts.push(
+      nextConditions.length > 0
+        ? `Status ${nextConditions.slice(0, 3).join(", ")}`
+        : "Status dibersihkan",
     );
   }
   if (nextGp !== charRow.gp || nextSp !== charRow.sp || nextCp !== charRow.cp) {
@@ -435,7 +504,23 @@ export async function dmUpdatePartyCharacterVitalsAction(input: {
   await Promise.all([
     broadcastCampaignEventServer(input.campaignId, "character", "dm_edited", {
       characterId: charRow.id,
+      ...(conditionsChanged ? { activeConditions: nextConditions } : {}),
     }),
+    ...(hpChanged || conditionsChanged
+      ? [
+          broadcastCampaignEventServer(
+            input.campaignId,
+            "character",
+            "hp_updated",
+            {
+              characterId: charRow.id,
+              hpCurrent: nextHp,
+              hpTemp: nextTemp,
+              ...(conditionsChanged ? { activeConditions: nextConditions } : {}),
+            },
+          ),
+        ]
+      : []),
     broadcastCampaignEventServer(input.campaignId, "character", "dm_quick_notice", {
       targetUserId: charRow.owner_id,
       characterId: charRow.id,
@@ -444,6 +529,7 @@ export async function dmUpdatePartyCharacterVitalsAction(input: {
   ]);
 
   revalidatePath("/party");
+  revalidatePath("/combat");
   return {
     ok: true,
     data: {
@@ -453,6 +539,7 @@ export async function dmUpdatePartyCharacterVitalsAction(input: {
       sp: nextSp,
       cp: nextCp,
       xp: nextXp,
+      activeConditions: nextConditions,
     },
   };
 }

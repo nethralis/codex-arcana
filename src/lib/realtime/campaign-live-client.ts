@@ -7,6 +7,11 @@ import type {
   PlayerCombatLiveState,
 } from "@/lib/data/player-hud-data";
 import type { VillageShopCatalog } from "@/game/adventures/shops";
+import type {
+  PendingDamageRoll,
+  PersistedPendingAttackRequest,
+} from "@/game/combat/duel-rules";
+import type { PlayerActionProposal } from "@/stores/dm-live-feed-store";
 
 export interface CampaignLivePartyMember {
   userId: string;
@@ -35,6 +40,9 @@ export interface CampaignLiveApiResponse {
   activeHandouts?: ActiveCampaignHandout[];
   partyMembers?: CampaignLivePartyMember[];
   activePlayerCharacter: PlayerCharacterHudSnapshot | null;
+  pendingAttackRequests?: PersistedPendingAttackRequest[];
+  pendingDamageApprovals?: PendingDamageRoll[];
+  pendingProposals?: PlayerActionProposal[];
 }
 
 interface CacheEntry {

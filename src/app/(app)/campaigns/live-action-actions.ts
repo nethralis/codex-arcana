@@ -181,7 +181,7 @@ export async function submitPlayerActionProposalAction(
     }
   }
 
-  await broadcastCampaignEventServer(d.campaignId, "proposal", "created", {
+  const proposalPayload = {
     id: proposalId,
     campaignId: d.campaignId,
     userId: user.id,
@@ -200,7 +200,30 @@ export async function submitPlayerActionProposalAction(
     rangeStatus,
     rangeBadgeLabel,
     createdAt,
-  });
+  };
+
+  // Persist proposal in DB first so DM never loses it on tab switch / reconnect
+  try {
+    const adminLog = createAdminSupabaseClient();
+    await adminLog.from("activity_log").insert({
+      campaign_id: d.campaignId,
+      actor_id: user.id,
+      verb: "proposal.pending",
+      entity_type: "proposal",
+      entity_id: null,
+      summary: JSON.stringify(proposalPayload),
+      visibility: "dm",
+    });
+  } catch {
+    // Non-blocking fallback
+  }
+
+  await broadcastCampaignEventServer(
+    d.campaignId,
+    "proposal",
+    "created",
+    proposalPayload,
+  );
 
   return { ok: true, data: { proposalId } };
 }
@@ -255,6 +278,20 @@ export async function resolvePlayerActionProposalAction(
     return { ok: false, error: "Hanya Dungeon Master yang dapat menyetujui ajuan." };
   }
 
+  const admin = createAdminSupabaseClient();
+
+  // Clear persisted pending proposal row in DB so it never reappears after tab switch
+  try {
+    await admin
+      .from("activity_log")
+      .delete()
+      .eq("campaign_id", d.campaignId)
+      .eq("verb", "proposal.pending")
+      .ilike("summary", `%"id":"${d.proposalId}"%`);
+  } catch {
+    // Non-blocking cleanup
+  }
+
   if (d.decision === "reject") {
     const summary = `DM menolak ajuan ${d.characterName} untuk memakai ${d.label}.`;
     await broadcastCampaignEventServer(d.campaignId, "proposal", "rejected", {
@@ -268,8 +305,6 @@ export async function resolvePlayerActionProposalAction(
     });
     return { ok: true, data: { summary } };
   }
-
-  const admin = createAdminSupabaseClient();
 
   if (d.kind === "skill") {
     const rawKey = (d.skillKey ?? "").toLowerCase().trim();

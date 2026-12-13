@@ -1244,7 +1244,7 @@ export function PlayerQuickCharacterDrawer({
                                   ) : (
                                     <FlaskConical className="size-3" />
                                   )}
-                                  Pakai / Minum
+                                  Pakai
                                 </Button>
                               )}
 

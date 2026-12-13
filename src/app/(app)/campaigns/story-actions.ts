@@ -26,6 +26,15 @@ import {
   createServerSupabaseClient,
 } from "@/lib/supabase/server";
 import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
+import {
+  ALL_CLASS_COMBAT_FEATURES,
+  shouldResetClassFeatureOnRest,
+} from "@/game/character/class-profiles";
+import {
+  readClassFeatureUses,
+  writeClassFeatureUses,
+  writeFavoredEnemyUsed,
+} from "@/game/combat/spell-duration";
 import type { ItemCategory, ItemRarity, Json } from "@/types/database";
 
 export interface StoryActionResult<T = undefined> {
@@ -817,6 +826,86 @@ export async function applyPartyRestAction(
         ? `DM mengaktifkan Long Rest untuk ${restedCount} karakter${restedNames ? ` (${restedNames})` : ""}.${deadSuffix}`
         : `DM mengaktifkan Short Rest untuk ${restedCount} karakter${restedNames ? ` (${restedNames})` : ""}.${deadSuffix}`,
   });
+
+  // Reset class feature quotas & sync Spell Slots across any active/prep encounter combatants
+  try {
+    const admin = createAdminSupabaseClient();
+    const restedCharList = Array.isArray(raw.characters) ? raw.characters : [];
+    const restedCharIds = restedCharList
+      .map((c) => c.id)
+      .filter((id): id is string => typeof id === "string" && id.length > 0);
+    if (restedCharIds.length > 0) {
+      const [{ data: charRows }, { data: encRows }] = await Promise.all([
+        admin
+          .from("characters")
+          .select("id, level, class_slug, spell_slots, hit_points_current")
+          .in("id", restedCharIds),
+        admin
+          .from("encounters")
+          .select("id")
+          .eq("campaign_id", campaignId)
+          .in("status", ["prep", "active"]),
+      ]);
+
+      const charMetaById = new Map(
+        (charRows ?? []).map((c) => [c.id, c]),
+      );
+
+      // Broadcast updated spell_slots for every rested character so Battle Map & Avatar Hub refresh instantly
+      for (const ch of charRows ?? []) {
+        if (ch.spell_slots) {
+          await broadcastCampaignEventServer(campaignId, "combat", "slots_updated", {
+            characterId: ch.id,
+            spellSlots: ch.spell_slots,
+          });
+        }
+      }
+
+      const encIds = (encRows ?? []).map((e) => e.id);
+      if (encIds.length > 0) {
+        const { data: combs } = await admin
+          .from("encounter_combatants")
+          .select("id, encounter_id, character_id, notes, hp_current")
+          .in("encounter_id", encIds)
+          .in("character_id", restedCharIds);
+
+        for (const comb of combs ?? []) {
+          if (!comb.character_id) continue;
+          const chMeta = charMetaById.get(comb.character_id);
+          const lvl = chMeta?.level ?? 1;
+          const prevUses = readClassFeatureUses(comb.notes);
+          const nextUses: Record<string, number> = {};
+          for (const [featKey, count] of Object.entries(prevUses)) {
+            const spec = ALL_CLASS_COMBAT_FEATURES.find((f) => f.id === featKey);
+            if (!spec || !shouldResetClassFeatureOnRest(spec, lvl, restType)) {
+              nextUses[featKey] = count;
+            }
+          }
+          let nextNotes = writeClassFeatureUses(comb.notes, nextUses);
+          if (restType === "long") {
+            nextNotes = writeFavoredEnemyUsed(nextNotes, 0);
+          }
+          const nextHp =
+            typeof chMeta?.hit_points_current === "number"
+              ? chMeta.hit_points_current
+              : comb.hp_current;
+          if (nextNotes !== comb.notes || nextHp !== comb.hp_current) {
+            await admin
+              .from("encounter_combatants")
+              .update({ notes: nextNotes, hp_current: nextHp })
+              .eq("id", comb.id);
+            await broadcastCampaignEventServer(campaignId, "combat", "fields_updated", {
+              combatantId: comb.id,
+              encounterId: comb.encounter_id,
+              patch: { notes: nextNotes, hp_current: nextHp },
+            });
+          }
+        }
+      }
+    }
+  } catch {
+    // Best-effort live sync; rest RPC already succeeded
+  }
 
   await broadcastCampaignEventServer(campaignId, "rest", restType, {
     restType: raw.rest_type ?? restType,

@@ -579,6 +579,8 @@ export type ClassCombatFeatureId =
   | "warlock_magical_cunning"
   | "ranger_hunters_mark";
 
+export type ClassFeatureRestSchedule = "short" | "long" | "short_at_5" | "none";
+
 export interface ClassCombatFeatureSpec {
   id: ClassCombatFeatureId;
   classSlug: string;
@@ -586,6 +588,7 @@ export interface ClassCombatFeatureSpec {
   name: string;
   icon: string;
   economy: "action" | "bonus_action" | "free";
+  restReset: ClassFeatureRestSchedule;
   shortEffect: string;
   /** Condition tag or mechanical cue applied when activated in Battle Map */
   combatEffectKind:
@@ -611,6 +614,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Second Wind",
     icon: "💚",
     economy: "bonus_action",
+    restReset: "short",
     shortEffect: "Pulihkan 1d10 + Level HP sebagai Bonus Action.",
     combatEffectKind: "heal_self",
   },
@@ -621,6 +625,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Action Surge",
     icon: "⚡",
     economy: "free",
+    restReset: "short",
     shortEffect: "Reset Action utama (+1 Action penuh di giliran ini!).",
     combatEffectKind: "extra_action",
   },
@@ -633,6 +638,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Rage",
     icon: "🔥",
     economy: "bonus_action",
+    restReset: "long",
     shortEffect: "Bonus +2 DMG melee & Resistensi damage fisik.",
     combatEffectKind: "rage",
   },
@@ -643,6 +649,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Reckless Attack",
     icon: "🪓",
     economy: "free",
+    restReset: "none",
     shortEffect: "Advantage serangan melee giliran ini (musuh jg Adv padamu).",
     combatEffectKind: "buff_self",
   },
@@ -655,6 +662,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Cunning Dash",
     icon: "💨",
     economy: "bonus_action",
+    restReset: "none",
     shortEffect: "Cunning Action: Gerak 2× sq menggunakan Bonus Action.",
     combatEffectKind: "bonus_dash",
   },
@@ -665,6 +673,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Cunning Disengage",
     icon: "🌀",
     economy: "bonus_action",
+    restReset: "none",
     shortEffect: "Cunning Action: Mundur aman tanpa Opportunity Attack.",
     combatEffectKind: "bonus_disengage",
   },
@@ -675,6 +684,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Sneak Attack",
     icon: "🗡️",
     economy: "free",
+    restReset: "none",
     shortEffect: "Aktifkan bonus Sneak Attack (+d6) untuk serangan Finesse/Ranged.",
     combatEffectKind: "smite_boost",
   },
@@ -687,6 +697,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Flurry of Blows",
     icon: "👊",
     economy: "bonus_action",
+    restReset: "short",
     shortEffect: "Lepaskan 2× Unarmed Strike cepat (1 Focus Point).",
     combatEffectKind: "smite_boost",
   },
@@ -697,6 +708,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Patient Defense",
     icon: "🛡️",
     economy: "bonus_action",
+    restReset: "short",
     shortEffect: "Disengage + Dodge via Bonus Action (musuh Disadvantage).",
     combatEffectKind: "bonus_dodge",
   },
@@ -709,6 +721,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Lay on Hands",
     icon: "✨",
     economy: "bonus_action",
+    restReset: "long",
     shortEffect: "Pulihkan HP instan dari kolam kekuatan suci (5 × Lv).",
     combatEffectKind: "heal_self",
   },
@@ -719,7 +732,8 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Divine Smite",
     icon: "⚡",
     economy: "bonus_action",
-    shortEffect: "Tambahkan +2d8 Radiant damage pada serangan melee.",
+    restReset: "none",
+    shortEffect: "Tambahkan +2d8 Radiant damage pada serangan melee (1 Spell Slot).",
     combatEffectKind: "smite_boost",
   },
 
@@ -731,6 +745,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Bardic Inspiration",
     icon: "🎵",
     economy: "bonus_action",
+    restReset: "short_at_5",
     shortEffect: "Beri dadu inspirasi (d6–d12) ke sekutu di Battle Map.",
     combatEffectKind: "inspire_ally",
   },
@@ -743,7 +758,8 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Arcane Recovery",
     icon: "🔮",
     economy: "free",
-    shortEffect: "Pulihkan 1 Spell Slot terpakai dari cadangan arcane.",
+    restReset: "long",
+    shortEffect: "Pulihkan +1 Spell Slot terpakai (level terendah yang terpakai).",
     combatEffectKind: "recover_slot",
   },
 
@@ -755,6 +771,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Channel Divinity",
     icon: "☀️",
     economy: "action",
+    restReset: "short",
     shortEffect: "Divine Spark / Turn Undead — pulihkan HP atau usir Undead.",
     combatEffectKind: "heal_self",
   },
@@ -767,6 +784,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Wild Shape",
     icon: "🐻",
     economy: "bonus_action",
+    restReset: "short",
     shortEffect: "Berubah wujud satwa & raih Temporary HP pelindung.",
     combatEffectKind: "temp_hp_self",
   },
@@ -779,6 +797,7 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Innate Sorcery",
     icon: "🌟",
     economy: "bonus_action",
+    restReset: "long",
     shortEffect: "+1 Spell Save DC & Advantage pada Spell Attack (1 menit).",
     combatEffectKind: "buff_self",
   },
@@ -791,22 +810,150 @@ export const ALL_CLASS_COMBAT_FEATURES: ClassCombatFeatureSpec[] = [
     name: "Magical Cunning",
     icon: "👁️",
     economy: "free",
-    shortEffect: "Pulihkan 1 Pact Magic Spell Slot terpakai.",
+    restReset: "long",
+    shortEffect: "Pulihkan +1 Pact Magic Spell Slot terpakai.",
     combatEffectKind: "recover_slot",
   },
 
-  // RANGER
+  // RANGER (Favored Enemy grants free Hunter's Mark casts per Long Rest)
   {
     id: "ranger_hunters_mark",
     classSlug: "ranger",
     minLevel: 1,
-    name: "Hunter's Mark",
+    name: "Hunter's Mark (Favored Enemy)",
     icon: "🏹",
     economy: "bonus_action",
+    restReset: "long",
     shortEffect: "Tandai buruan untuk +1d6 damage ekstra tiap serangan kena.",
     combatEffectKind: "smite_boost",
   },
 ];
+
+/**
+ * Official D&D 5e (2024 SRD) maximum uses per Rest cycle for each combat class feature.
+ * Returns `null` when the feature has no Rest quota (e.g., Cunning Action, Sneak Attack,
+ * Reckless Attack, or Divine Smite which spends Spell Slots).
+ */
+export function getClassFeatureMaxUses(
+  featureId: ClassCombatFeatureId,
+  level: number | null | undefined,
+  chaModifier?: number,
+): number | null {
+  const lvl = Math.max(1, Math.floor(level ?? 1));
+  switch (featureId) {
+    case "fighter_action_surge":
+      return lvl >= 17 ? 2 : 1;
+    case "fighter_second_wind":
+      return lvl >= 10 ? 4 : lvl >= 4 ? 3 : 2;
+    case "barbarian_rage":
+      return lvl >= 17 ? 6 : lvl >= 12 ? 5 : lvl >= 6 ? 4 : lvl >= 3 ? 3 : 2;
+    case "paladin_lay_on_hands":
+      return 1;
+    case "wizard_arcane_recovery":
+      return 1;
+    case "warlock_magical_cunning":
+      return 1;
+    case "cleric_channel_divinity":
+      return lvl >= 18 ? 3 : lvl >= 6 ? 2 : 1;
+    case "druid_wild_shape":
+      return lvl >= 17 ? 4 : lvl >= 6 ? 3 : 2;
+    case "monk_flurry_of_blows":
+    case "monk_patient_defense":
+      return Math.max(2, lvl);
+    case "sorcerer_innate_sorcery":
+      return 2;
+    case "bard_inspiration":
+      return Math.max(1, typeof chaModifier === "number" ? chaModifier : 3);
+    case "ranger_hunters_mark":
+      return lvl >= 17 ? 6 : lvl >= 13 ? 5 : lvl >= 9 ? 4 : lvl >= 5 ? 3 : 2;
+    case "rogue_cunning_dash":
+    case "rogue_cunning_disengage":
+    case "rogue_sneak_attack":
+    case "barbarian_reckless_attack":
+    case "paladin_divine_smite":
+      return null;
+  }
+}
+
+export function getClassFeatureRestScheduleLabel(
+  spec: Pick<ClassCombatFeatureSpec, "restReset">,
+  level: number | null | undefined,
+): string {
+  const lvl = Math.max(1, Math.floor(level ?? 1));
+  if (spec.restReset === "short") return "Short/Long Rest";
+  if (spec.restReset === "long") return "Long Rest";
+  if (spec.restReset === "short_at_5") {
+    return lvl >= 5 ? "Short/Long Rest" : "Long Rest";
+  }
+  return "Tanpa Kuota Rest";
+}
+
+export function shouldResetClassFeatureOnRest(
+  spec: Pick<ClassCombatFeatureSpec, "restReset">,
+  level: number | null | undefined,
+  restType: "short" | "long",
+): boolean {
+  if (spec.restReset === "none") return false;
+  if (restType === "long") return true;
+  const lvl = Math.max(1, Math.floor(level ?? 1));
+  if (spec.restReset === "short") return true;
+  if (spec.restReset === "short_at_5") return lvl >= 5;
+  return false;
+}
+
+export interface ClassFeatureQuotaBadgeInfo {
+  max: number | null;
+  used: number;
+  remaining: number | null;
+  exhausted: boolean;
+  resetLabel: string;
+  label: string;
+}
+
+export function formatClassFeatureQuotaBadge(
+  spec: Pick<ClassCombatFeatureSpec, "id" | "restReset">,
+  level: number | null | undefined,
+  usedCount: number,
+  chaModifier?: number,
+): ClassFeatureQuotaBadgeInfo {
+  const max = getClassFeatureMaxUses(spec.id, level, chaModifier);
+  const resetLabel = getClassFeatureRestScheduleLabel(spec, level);
+  const used = Math.max(0, Math.floor(usedCount || 0));
+  if (max === null) {
+    return {
+      max: null,
+      used,
+      remaining: null,
+      exhausted: false,
+      resetLabel,
+      label:
+        spec.id === "paladin_divine_smite"
+          ? "1 Spell Slot · Long Rest"
+          : "Tanpa Kuota Rest",
+    };
+  }
+  const remaining = Math.max(0, max - used);
+  const exhausted = remaining <= 0;
+  if (exhausted) {
+    return {
+      max,
+      used,
+      remaining: 0,
+      exhausted: true,
+      resetLabel,
+      label: `Terpakai (0/${max})`,
+    };
+  }
+  const freeTag = spec.id === "ranger_hunters_mark" ? " Gratis" : "";
+  return {
+    max,
+    used,
+    remaining,
+    exhausted: false,
+    resetLabel,
+    label: `Sisa ${remaining}/${max}${freeTag} · ${resetLabel}`,
+  };
+}
 
 /**
  * Returns ONLY the active tactical combat features unlocked for a character's

@@ -588,6 +588,9 @@ export interface CombatAttackResolution {
   damageFormula: string;
   damageBreakdown: string | null;
   damageTotal: number;
+  /** Optional formatted hit breakdown when active buff dice apply (e.g. "d20(12) + 5 + Bless 1d4(3) = 20") */
+  attackBreakdown?: string | null;
+  blessBonus?: number;
 }
 
 /**

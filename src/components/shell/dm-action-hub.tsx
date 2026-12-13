@@ -185,6 +185,9 @@ export function DmActionHub({
   const addProposal = useDmLiveFeedStore((s) => s.addProposal);
   const setProposalStatus = useDmLiveFeedStore((s) => s.setProposalStatus);
   const removeProposal = useDmLiveFeedStore((s) => s.removeProposal);
+  const reconcilePendingProposals = useDmLiveFeedStore(
+    (s) => s.reconcilePendingProposals,
+  );
   const pushLog = useDmLiveFeedStore((s) => s.pushLog);
   const seedLogs = useDmLiveFeedStore((s) => s.seedLogs);
   const attackRequests = useCombatAttackApprovalStore((s) => s.pendingRequests);
@@ -205,6 +208,9 @@ export function DmActionHub({
   );
   const removeDamageApproval = useCombatAttackApprovalStore(
     (s) => s.removePendingDamageApproval,
+  );
+  const reconcilePendingFromServer = useCombatAttackApprovalStore(
+    (s) => s.reconcilePendingFromServer,
   );
   const [overriddenDamageIds, setOverriddenDamageIds] = useState<string[]>([]);
   const [damageLockNowMs, setDamageLockNowMs] = useState<number>(() => Date.now());
@@ -354,9 +360,60 @@ export function DmActionHub({
         activeHandouts: nextHandouts,
         partyMembers: Array.isArray(json.partyMembers) ? json.partyMembers : [],
       });
+
+      // Reconcile persisted DM pending requests/approvals from DB so tab switches never lose proposals!
+      if (
+        Array.isArray(json.pendingAttackRequests) ||
+        Array.isArray(json.pendingDamageApprovals)
+      ) {
+        reconcilePendingFromServer(
+          campaignId,
+          (json.pendingAttackRequests ?? []) as PendingAttackApproval[],
+          json.pendingDamageApprovals ?? [],
+        );
+      }
+      if (Array.isArray(json.pendingProposals)) {
+        reconcilePendingProposals(campaignId, json.pendingProposals);
+      }
     },
-    [campaignId],
+    [campaignId, reconcilePendingFromServer, reconcilePendingProposals],
   );
+
+  // Hydrate persisted DM pending approvals on mount
+  useEffect(() => {
+    void fetchLive(true);
+  }, [fetchLive]);
+
+  // Anti-delay & anti-loss: immediately re-fetch pending DM requests when returning to tab or refocusing window
+  useEffect(() => {
+    const handleTabReturn = () => {
+      if (document.visibilityState === "visible") {
+        void fetchLive(true);
+      }
+    };
+    const handleFocus = () => {
+      if (document.visibilityState === "visible") {
+        void fetchLive(true);
+      }
+    };
+    document.addEventListener("visibilitychange", handleTabReturn);
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", handleTabReturn);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [fetchLive]);
+
+  // Lightweight safety polling (4.5s) ONLY while tab is visible AND combat is active
+  useEffect(() => {
+    if (!effectiveHasCombat) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void fetchLive(true);
+      }
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [effectiveHasCombat, fetchLive]);
 
   // Ensure DM sees full multi-handout list & party members whenever opening the Hub or Skill Dialog
   useEffect(() => {
@@ -364,7 +421,8 @@ export function DmActionHub({
     void fetchLive(false);
   }, [hubOpen, skillDialogOpen, fetchLive]);
 
-  useCampaignRealtime({
+  const prevRealtimeStatusRef = useRef<string>("idle");
+  const realtimeStatus = useCampaignRealtime({
     campaignId,
     tables: ["skill_check_requests", "campaign_handouts", "campaigns", "encounters"],
     events: [
@@ -912,6 +970,15 @@ export function DmActionHub({
       void fetchLive(source === "soft_refresh");
     },
   });
+
+  // Immediately re-fetch persisted pending DM approvals whenever Supabase Realtime reconnects
+  useEffect(() => {
+    const prev = prevRealtimeStatusRef.current;
+    prevRealtimeStatusRef.current = realtimeStatus;
+    if (realtimeStatus === "live" && prev !== "live" && prev !== "idle") {
+      void fetchLive(true);
+    }
+  }, [realtimeStatus, fetchLive]);
 
   // 0ms local window bridge so DM's Active Handout panel updates instantaneously when projecting from Story Guide
   useEffect(() => {

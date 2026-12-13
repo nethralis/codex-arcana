@@ -1447,6 +1447,8 @@ const customItemSchema = z.object({
   dexCap: z.number().int().min(0).max(10).nullable().optional(),
   magicBonus: z.number().int().min(0).max(5).optional(),
   description: z.string().trim().max(2000).optional(),
+  priceGp: z.number().min(0).max(1000000).optional(),
+  imageUrl: z.string().trim().max(600).optional(),
 });
 
 export type CustomItemInput = z.infer<typeof customItemSchema>;
@@ -1475,6 +1477,14 @@ export async function addCustomInventoryItemAction(
   const d = parsed.data;
   const admin = createAdminSupabaseClient();
 
+  const customProperties: string[] = [];
+  if (d.imageUrl && (d.imageUrl.startsWith("/") || d.imageUrl.startsWith("http"))) {
+    customProperties.push(`img:${d.imageUrl}`);
+  }
+  if (typeof d.priceGp === "number" && d.priceGp > 0) {
+    customProperties.push(`Harga: ${d.priceGp} GP`);
+  }
+
   const { error } = await admin.from("character_inventory").insert({
     character_id: characterId,
     name: d.name,
@@ -1491,6 +1501,7 @@ export async function addCustomInventoryItemAction(
     dex_cap: d.dexCap ?? null,
     magic_bonus: d.magicBonus ?? 0,
     description: d.description || "",
+    ...(customProperties.length > 0 ? { properties: customProperties } : {}),
   });
 
   if (error) return { ok: false, error: error.message };

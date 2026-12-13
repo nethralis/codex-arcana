@@ -14,7 +14,38 @@ const OA_WINDOW_TAG_RE = /^\s*\[OA:(\{.*\})\]\s*$/gm;
 const APPROVAL_GRANT_TAG_RE = /^\s*\[APPR:(\[.*\])\]\s*$/gm;
 const BOSS_LOOT_TAG_RE = /^\s*\[LOOT:(\{.*\})\]\s*$/gm;
 const PENDING_DMG_TAG_RE = /^\s*\[DMG_PEND:(\[.*\])\]\s*$/gm;
+const PENDING_ATK_REQ_TAG_RE = /^\s*\[ATK_REQ:(\[.*\])\]\s*$/gm;
 const SESSION_NUM_TAG_RE = /^\s*\[SES:(\d+)\]\s*$/gm;
+
+export interface PersistedPendingAttackRequest {
+  requestId: string;
+  campaignId: string;
+  encounterId: string;
+  requesterUserId: string;
+  attackerId: string;
+  attackerName: string;
+  targetId: string;
+  targetName: string;
+  weaponName: string;
+  inventoryItemId: string | null;
+  spellId?: string | null;
+  isReaction?: boolean;
+  damageDice?: string | null;
+  damageType?: string | null;
+  rangeSummary?: string | null;
+  propertiesText?: string | null;
+  distanceSq?: number | null;
+  rangeStatus?: "in_range" | "long_range" | "out_of_range" | "unknown";
+  rangeBadgeLabel?: string | null;
+  combatEffects?: Array<{
+    label: string;
+    detail?: string;
+    tone?: "advantage" | "disadvantage" | "bonus" | "warning" | "info";
+  }>;
+  recommendedRollMode?: "normal" | "advantage" | "disadvantage";
+  createdAt: string;
+  exp: number;
+}
 
 export interface PendingDamageBonusPart {
   label: string;
@@ -204,6 +235,7 @@ export function stripEncounterSystemTags(
     .replace(APPROVAL_GRANT_TAG_RE, "")
     .replace(BOSS_LOOT_TAG_RE, "")
     .replace(PENDING_DMG_TAG_RE, "")
+    .replace(PENDING_ATK_REQ_TAG_RE, "")
     .replace(SESSION_NUM_TAG_RE, "")
     .trim();
 }
@@ -345,6 +377,31 @@ export function readEncounterPendingDamageRolls(
   }
 }
 
+export function readEncounterPendingAttackRequests(
+  description: string | null | undefined,
+): PersistedPendingAttackRequest[] {
+  if (!description) return [];
+  const m = description.match(/^\s*\[ATK_REQ:(\[.*\])\]\s*$/m);
+  if (!m?.[1]) return [];
+  try {
+    const parsed = JSON.parse(m[1]);
+    if (!Array.isArray(parsed)) return [];
+    const now = Date.now();
+    return parsed.filter(
+      (item): item is PersistedPendingAttackRequest =>
+        Boolean(item) &&
+        typeof item === "object" &&
+        typeof (item as PersistedPendingAttackRequest).requestId === "string" &&
+        typeof (item as PersistedPendingAttackRequest).attackerId === "string" &&
+        typeof (item as PersistedPendingAttackRequest).targetId === "string" &&
+        typeof (item as PersistedPendingAttackRequest).exp === "number" &&
+        (item as PersistedPendingAttackRequest).exp > now,
+    );
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Rebuilds `encounters.description` preserving user text + `[PVP_DUEL]` + all encounter system tags.
  */
@@ -356,6 +413,7 @@ export function writeEncounterSystemMeta(
     approvalGrants?: EncounterApprovalGrant[];
     bossLootPool?: StoredBossLootPool | null;
     pendingDamageRolls?: PendingDamageRoll[];
+    pendingAttackRequests?: PersistedPendingAttackRequest[];
     sessionNumberFallback?: number;
   },
 ): string | null {
@@ -391,6 +449,10 @@ export function writeEncounterSystemMeta(
     updates.pendingDamageRolls !== undefined
       ? updates.pendingDamageRolls
       : readEncounterPendingDamageRolls(description);
+  const nextPendingAtk =
+    updates.pendingAttackRequests !== undefined
+      ? updates.pendingAttackRequests
+      : readEncounterPendingAttackRequests(description);
 
   const parts: string[] = [];
   if (isDuel) {
@@ -416,6 +478,12 @@ export function writeEncounterSystemMeta(
     .slice(-8);
   if (activePendingDmg.length > 0) {
     parts.push(`[DMG_PEND:${JSON.stringify(activePendingDmg)}]`);
+  }
+  const activePendingAtk = nextPendingAtk
+    .filter((p) => p.exp > Date.now())
+    .slice(-10);
+  if (activePendingAtk.length > 0) {
+    parts.push(`[ATK_REQ:${JSON.stringify(activePendingAtk)}]`);
   }
   if (typeof nextSesNum === "number" && Number.isFinite(nextSesNum) && nextSesNum >= 1) {
     parts.push(`[SES:${Math.trunc(nextSesNum)}]`);

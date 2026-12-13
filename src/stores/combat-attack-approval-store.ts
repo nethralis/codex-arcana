@@ -120,6 +120,11 @@ interface CombatAttackApprovalState {
   addPendingDamageApproval: (dmg: PendingDamageRoll) => void;
   markPendingDamageAttackDismissed: (pendingId: string) => void;
   removePendingDamageApproval: (pendingId: string) => void;
+  reconcilePendingFromServer: (
+    campaignId: string,
+    serverRequests: PendingAttackApproval[],
+    serverDamageApprovals: PendingDamageRoll[],
+  ) => void;
   addReadyDamageRoll: (dmg: PendingDamageRoll) => void;
   removeReadyDamageRoll: (pendingId: string) => void;
   hydrateApprovedPrompts: () => void;
@@ -233,6 +238,34 @@ export const useCombatAttackApprovalStore = create<CombatAttackApprovalState>(
           (d) => d.pendingId !== pendingId,
         ),
       })),
+    reconcilePendingFromServer: (
+      campaignId,
+      serverRequests,
+      serverDamageApprovals,
+    ) =>
+      set((state) => {
+        const otherCampaignReqs = state.pendingRequests.filter(
+          (r) => r.campaignId !== campaignId,
+        );
+        const otherCampaignDmgs = state.pendingDamageApprovals.filter(
+          (d) => d.campaignId !== campaignId,
+        );
+        // Preserve attackResultDismissed = true if already observed locally via broadcast
+        const localDismissedIds = new Set(
+          state.pendingDamageApprovals
+            .filter((d) => d.attackResultDismissed === true)
+            .map((d) => d.pendingId),
+        );
+        const mergedDmgs = serverDamageApprovals.map((d) =>
+          localDismissedIds.has(d.pendingId)
+            ? { ...d, attackResultDismissed: true }
+            : d,
+        );
+        return {
+          pendingRequests: [...serverRequests, ...otherCampaignReqs].slice(0, 20),
+          pendingDamageApprovals: [...mergedDmgs, ...otherCampaignDmgs].slice(0, 20),
+        };
+      }),
     addReadyDamageRoll: (dmg) =>
       set((state) => {
         const filtered = state.readyDamageRolls.filter(

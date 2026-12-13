@@ -11,12 +11,16 @@ import {
   type AttackEffectHintTone,
 } from "@/game/combat/attack-effect-hints";
 import {
+  formatClassFeatureQuotaBadge,
   getActiveCombatClassFeatures,
   getDefaultWeaponProficienciesForClass,
   isWeaponProficientForClass,
 } from "@/game/character/class-profiles";
 import { getRangerFavoredEnemyFreeCasts } from "@/game/character/class-progression";
-import { readFavoredEnemyUsed } from "@/game/combat/spell-duration";
+import {
+  readClassFeatureUses,
+  readFavoredEnemyUsed,
+} from "@/game/combat/spell-duration";
 import { formatEnemyHealthForPlayer } from "@/game/combat/engine";
 import {
   classifyCombatSpell,
@@ -892,12 +896,24 @@ export function BattleMapTargetPopup({
                     ⭐ Fitur Khas {actorPc?.class_name ?? "Kelas"} (Lv {actorPc?.level ?? 1})
                   </p>
                   {classFeatures.map((feat) => {
+                    const cfUses = readClassFeatureUses(actor.notes);
+                    const usedCount =
+                      feat.id === "ranger_hunters_mark"
+                        ? Math.max(cfUses[feat.id] ?? 0, readFavoredEnemyUsed(actor.notes))
+                        : (cfUses[feat.id] ?? 0);
+                    const quota = formatClassFeatureQuotaBadge(
+                      feat,
+                      actorPc?.level ?? 1,
+                      usedCount,
+                    );
                     const economyBlocked =
                       !isDm &&
                       ((feat.economy === "action" && actor.action_used) ||
                         (feat.economy === "bonus_action" &&
                           actor.bonus_action_used));
-                    const canActivate = !isReadOnly && !economyBlocked;
+                    const quotaExhausted = !isDm && quota.exhausted;
+                    const canActivate =
+                      !isReadOnly && !economyBlocked && !quotaExhausted;
                     const glossKey = CLASS_FEATURE_GLOSSARY_KEY[feat.id] ?? "action";
                     return (
                       <div
@@ -912,8 +928,20 @@ export function BattleMapTargetPopup({
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-1 text-[11px] font-bold text-parchment">
                             <span>{feat.icon}</span>
-                            <GlossaryTerm term={glossKey}>{feat.name}</GlossaryTerm>
+                            <GlossaryTerm term={glossKey} costBadge={quota.label}>
+                              {feat.name}
+                            </GlossaryTerm>
                             {renderActionEconomyBadge(feat.economy)}
+                            <span
+                              className={cn(
+                                "rounded border px-1.5 py-0.5 text-[8.5px] font-semibold",
+                                quota.exhausted
+                                  ? "border-border/60 bg-surface/60 text-ink-muted"
+                                  : "border-gold/35 bg-gold/10 text-gold-bright",
+                              )}
+                            >
+                              {quota.label}
+                            </span>
                           </div>
                           <p className="text-[9.5px] text-ink-secondary leading-snug">
                             {feat.shortEffect}
@@ -927,13 +955,20 @@ export function BattleMapTargetPopup({
                             onClose();
                             onActivateClassFeature?.(actor, feat.id);
                           }}
-                          className="h-7 shrink-0 bg-gold px-2.5 text-[10.5px] font-bold text-abyss hover:bg-gold-bright disabled:opacity-45"
+                          className={cn(
+                            "h-7 shrink-0 px-2.5 text-[10.5px] font-bold disabled:opacity-60",
+                            quotaExhausted
+                              ? "bg-surface text-ink-muted border border-border/60 hover:bg-surface"
+                              : "bg-gold text-abyss hover:bg-gold-bright",
+                          )}
                         >
                           {isReadOnly
                             ? "🔒"
-                            : economyBlocked
-                              ? "Terpakai"
-                              : "Pakai"}
+                            : quotaExhausted
+                              ? quota.label
+                              : economyBlocked
+                                ? "Terpakai"
+                                : "Pakai"}
                         </Button>
                       </div>
                     );

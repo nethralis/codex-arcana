@@ -13,6 +13,7 @@ import {
   type SkillCheckType,
 } from "@/game/skills/check-engine";
 import type { SkillProficiencyLevel } from "@/game/character/calculations";
+import { rollGuidanceSkillBonus } from "@/game/combat/buff-auto-roll";
 import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
 
 export interface SkillCheckActionResult<T = undefined> {
@@ -359,17 +360,40 @@ export async function resolveSkillCheckRequestAction(input: {
       ? reqRow.roll_mode
       : "normal";
 
-  // Official D&D 5e Help rule: if character currently has "Dibantu (Advantage)" in active combat,
-  // grant Advantage on this skill check (cancelling Disadvantage to Normal) & consume the status!
+  // Official D&D 5e Help & Guidance rules:
+  // - If character has "Dibantu (Advantage)" in active combat → Advantage + consume tag.
+  // - If character has "Guidance" (in combat or character conditions) → auto-roll +1d4 on Skill/Ability check!
+  let hasGuidanceActive = false;
+  let guidanceCombatant: { id: string; encounterId: string; conditions: string[] } | null = null;
+  let guidanceCharConditions: string[] | null = null;
+
   if (effectiveCharId) {
-    const { data: activeEnc } = await admin
-      .from("encounters")
-      .select("id")
-      .eq("campaign_id", reqRow.campaign_id)
-      .eq("status", "active")
-      .order("updated_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    const [{ data: activeEnc }, { data: charCondRow }] = await Promise.all([
+      admin
+        .from("encounters")
+        .select("id")
+        .eq("campaign_id", reqRow.campaign_id)
+        .eq("status", "active")
+        .order("updated_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      admin
+        .from("characters")
+        .select("active_conditions")
+        .eq("id", effectiveCharId)
+        .maybeSingle(),
+    ]);
+
+    if (Array.isArray(charCondRow?.active_conditions)) {
+      guidanceCharConditions = charCondRow.active_conditions;
+      if (
+        charCondRow.active_conditions.some((c) =>
+          c.trim().toLowerCase().startsWith("guidance"),
+        )
+      ) {
+        hasGuidanceActive = true;
+      }
+    }
 
     if (activeEnc?.id) {
       const { data: pcComb } = await admin
@@ -379,15 +403,31 @@ export async function resolveSkillCheckRequestAction(input: {
         .eq("character_id", effectiveCharId)
         .maybeSingle();
 
-      const hasHelped = (pcComb?.conditions ?? []).some(
+      const combConds = pcComb?.conditions ?? [];
+      if (
+        pcComb &&
+        combConds.some((c) => c.trim().toLowerCase().startsWith("guidance"))
+      ) {
+        hasGuidanceActive = true;
+        guidanceCombatant = {
+          id: pcComb.id,
+          encounterId: activeEnc.id,
+          conditions: combConds,
+        };
+      }
+
+      const hasHelped = combConds.some(
         (c) => c === "Dibantu (Advantage)" || c.trim().toLowerCase() === "helped",
       );
       if (pcComb && hasHelped) {
         authoritativeMode =
           authoritativeMode === "disadvantage" ? "normal" : "advantage";
-        const cleaned = (pcComb.conditions ?? []).filter(
+        const cleaned = combConds.filter(
           (c) => c !== "Dibantu (Advantage)" && c.trim().toLowerCase() !== "helped",
         );
+        if (guidanceCombatant) {
+          guidanceCombatant = { ...guidanceCombatant, conditions: cleaned };
+        }
         await admin
           .from("encounter_combatants")
           .update({ conditions: cleaned })
@@ -407,11 +447,65 @@ export async function resolveSkillCheckRequestAction(input: {
   }
 
   // Deterministic CSPRNG roll on server
-  const rolled = resolveSkillCheckRoll({
+  const baseRolled = resolveSkillCheckRoll({
     modifier,
     dc: authoritativeDc,
     mode: authoritativeMode,
   });
+
+  // Auto-roll Guidance (+1d4) for Skill / Ability Checks (5e official: ability checks, not saving throws)
+  const guidanceRoll =
+    hasGuidanceActive && reqRow.check_type !== "saving_throw"
+      ? rollGuidanceSkillBonus(["Guidance"])
+      : { applied: false, bonus: 0, label: "Guidance", formula: "1d4", fragment: "" };
+
+  const rolled = guidanceRoll.applied
+    ? (() => {
+        const nextTotal = baseRolled.total + guidanceRoll.bonus;
+        const baseWithoutEq = baseRolled.breakdown.replace(/\s*=\s*-?\d+\s*$/, "");
+        return {
+          ...baseRolled,
+          total: nextTotal,
+          breakdown: `${baseWithoutEq} + ${guidanceRoll.fragment} = ${nextTotal}`,
+          isSuccess:
+            authoritativeDc !== null ? nextTotal >= authoritativeDc : null,
+        };
+      })()
+    : baseRolled;
+
+  // Consume Guidance buff once rolled (official 5e: applies to 1 ability check)
+  if (guidanceRoll.applied) {
+    if (guidanceCombatant) {
+      const stripped = guidanceCombatant.conditions.filter(
+        (c) => !c.trim().toLowerCase().startsWith("guidance"),
+      );
+      await admin
+        .from("encounter_combatants")
+        .update({ conditions: stripped })
+        .eq("id", guidanceCombatant.id);
+      await broadcastCampaignEventServer(
+        reqRow.campaign_id,
+        "combat",
+        "fields_updated",
+        {
+          combatantId: guidanceCombatant.id,
+          encounterId: guidanceCombatant.encounterId,
+          patch: { conditions: stripped },
+        },
+      );
+    }
+    if (effectiveCharId && guidanceCharConditions) {
+      const strippedChar = guidanceCharConditions.filter(
+        (c) => !c.trim().toLowerCase().startsWith("guidance"),
+      );
+      if (strippedChar.length !== guidanceCharConditions.length) {
+        await admin
+          .from("characters")
+          .update({ active_conditions: strippedChar })
+          .eq("id", effectiveCharId);
+      }
+    }
+  }
 
   // Atomic conditional update strictly on status = 'pending' -> prevents double/spam rolls!
   const { data: updated, error: updateErr } = await admin

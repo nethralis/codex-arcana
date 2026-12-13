@@ -143,6 +143,49 @@ export function checkCarryCapacityForLoot(opts: {
   };
 }
 
+/**
+ * Scopes every loot claim strictly per `encounter_id + character_id + loot_item_id`
+ * so every new encounter starts 100% fresh and owning an item of the same name from
+ * a previous combat never blocks claiming in a new encounter!
+ */
+export function buildEncounterLootClaimKey(
+  encounterId: string,
+  characterId: string,
+  lootItemId: string,
+): string {
+  return `${encounterId}:${characterId}:${lootItemId}`;
+}
+
+export function hasEncounterLootClaim(opts: {
+  claimedKeys: readonly string[];
+  encounterId: string;
+  characterId: string;
+  lootItemId: string;
+  mvpOnly?: boolean;
+}): boolean {
+  const scopedKey = buildEncounterLootClaimKey(
+    opts.encounterId,
+    opts.characterId,
+    opts.lootItemId,
+  );
+  if (opts.claimedKeys.includes(scopedKey)) return true;
+  // For MVP-exclusive items, keep single-claim within this encounter only
+  if (opts.mvpOnly) {
+    const encounterPrefix = `${opts.encounterId}:`;
+    const itemSuffix = `:${opts.lootItemId}`;
+    if (
+      opts.claimedKeys.some(
+        (k) =>
+          (k.startsWith(encounterPrefix) && k.endsWith(itemSuffix)) ||
+          k === opts.lootItemId,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Validates whether a player is allowed to claim a given victory loot item. */
 export function canPlayerClaimVictoryLoot(opts: {
   item: Pick<VictoryLootPoolItem, "lootId" | "mvpOnly">;

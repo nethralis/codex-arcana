@@ -31,179 +31,17 @@ import {
 } from "@/game/combat/boss-victory";
 import {
   buildSuggestedBossLoot,
-  OFFICIAL_RARE_LOOT_CATALOG,
   resolveItemIconUrl,
 } from "@/game/items/rare-loot-catalog";
 import {
-  SRD_ARMOR_CATALOG,
-  SRD_WEAPONS_CATALOG,
-} from "@/game/items/srd-equipment-catalog";
-
-type LootCatalogFilter = "all" | "magic" | "weapon" | "armor" | "consumable";
-
-interface UnifiedLootCatalogOption {
-  slug: string;
-  name: string;
-  category: VictoryLootPoolItem["category"];
-  filterGroup: Exclude<LootCatalogFilter, "all">;
-  rarity: VictoryLootPoolItem["rarity"];
-  weight: number;
-  iconUrl: string;
-  descriptionId: string;
-  damageDice?: string | null;
-  damageType?: string | null;
-  armorClassBase?: number | null;
-  magicBonus?: number;
-}
-
-const POTION_AND_SCROLL_LOOT_PRESETS: UnifiedLootCatalogOption[] = [
-  {
-    slug: "potion-of-healing",
-    name: "Potion of Healing",
-    category: "consumable",
-    filterGroup: "consumable",
-    rarity: "common",
-    weight: 0.5,
-    iconUrl: resolveItemIconUrl("Potion of Healing", "consumable"),
-    descriptionId: "Memulihkan 2d4+2 HP sebagai Bonus Action (bisa diberikan ke teman 1 sq).",
-  },
-  {
-    slug: "potion-of-greater-healing",
-    name: "Potion of Greater Healing",
-    category: "consumable",
-    filterGroup: "consumable",
-    rarity: "uncommon",
-    weight: 0.5,
-    iconUrl: resolveItemIconUrl("Potion of Greater Healing", "consumable"),
-    descriptionId: "Ramuan merah pekat yang memulihkan 4d4+4 HP seketika.",
-  },
-  {
-    slug: "potion-of-superior-healing",
-    name: "Potion of Superior Healing",
-    category: "consumable",
-    filterGroup: "consumable",
-    rarity: "rare",
-    weight: 0.5,
-    iconUrl: resolveItemIconUrl("Potion of Superior Healing", "consumable"),
-    descriptionId: "Ramuan langka pemulih luka parah (8d4+8 HP).",
-  },
-  {
-    slug: "antitoxin-vial",
-    name: "Antitoxin",
-    category: "consumable",
-    filterGroup: "consumable",
-    rarity: "common",
-    weight: 0.2,
-    iconUrl: resolveItemIconUrl("Antitoxin", "consumable"),
-    descriptionId: "Memberikan Advantage pada Saving Throw melawan racun selama 1 jam.",
-  },
-  {
-    slug: "spell-scroll-cure-wounds",
-    name: "Spell Scroll: Cure Wounds",
-    category: "consumable",
-    filterGroup: "consumable",
-    rarity: "common",
-    weight: 0.1,
-    iconUrl: resolveItemIconUrl("Spell Scroll", "consumable"),
-    descriptionId: "Gulungan sihir 1× pakai untuk merapal Cure Wounds tanpa Spell Slot.",
-  },
-  {
-    slug: "spell-scroll-shield",
-    name: "Spell Scroll: Shield",
-    category: "consumable",
-    filterGroup: "consumable",
-    rarity: "common",
-    weight: 0.1,
-    iconUrl: resolveItemIconUrl("Spell Scroll", "consumable"),
-    descriptionId: "Gulungan sihir 1× pakai untuk merapal Shield (+5 AC Reaction).",
-  },
-  {
-    slug: "spell-scroll-fireball",
-    name: "Spell Scroll: Fireball",
-    category: "consumable",
-    filterGroup: "consumable",
-    rarity: "uncommon",
-    weight: 0.1,
-    iconUrl: resolveItemIconUrl("Spell Scroll", "consumable"),
-    descriptionId: "Gulungan sihir ledakan api 8d6 Fire (DEX Save) tanpa Spell Slot.",
-  },
-  {
-    slug: "spell-scroll-revivify",
-    name: "Spell Scroll: Revivify",
-    category: "consumable",
-    filterGroup: "consumable",
-    rarity: "rare",
-    weight: 0.1,
-    iconUrl: resolveItemIconUrl("Spell Scroll", "consumable"),
-    descriptionId: "Gulungan suci untuk membangkitkan rekan yang gugur dalam 1 menit terakhir.",
-  },
-  {
-    slug: "alchemists-fire",
-    name: "Alchemist's Fire",
-    category: "consumable",
-    filterGroup: "consumable",
-    rarity: "common",
-    weight: 1,
-    iconUrl: resolveItemIconUrl("Alchemist's Fire", "consumable"),
-    descriptionId: "Botol cairan api lempar: membakar target 1d4 Fire setiap awal giliran.",
-  },
-  {
-    slug: "healers-kit",
-    name: "Healer's Kit (10×)",
-    category: "gear",
-    filterGroup: "consumable",
-    rarity: "common",
-    weight: 3,
-    iconUrl: resolveItemIconUrl("Healer's Kit", "gear"),
-    descriptionId: "Menstabilkan rekan di 0 HP secara otomatis tanpa cek Medicine.",
-  },
-];
-
-const EXPANDED_DM_LOOT_CATALOG: UnifiedLootCatalogOption[] = [
-  ...OFFICIAL_RARE_LOOT_CATALOG.map((item) => ({
-    slug: item.slug,
-    name: item.name,
-    category: item.category,
-    filterGroup: "magic" as const,
-    rarity: item.rarity,
-    weight: item.weight,
-    iconUrl: item.iconUrl,
-    descriptionId: item.descriptionId,
-    damageDice: item.damageDice ?? null,
-    damageType: item.damageType ?? null,
-    armorClassBase: item.armorClassBase ?? null,
-    magicBonus: item.magicBonus ?? 0,
-  })),
-  ...POTION_AND_SCROLL_LOOT_PRESETS,
-  ...SRD_WEAPONS_CATALOG.map((w) => ({
-    slug: `srd-wpn-${w.id}`,
-    name: w.name,
-    category: "weapon" as const,
-    filterGroup: "weapon" as const,
-    rarity: "common" as const,
-    weight: w.weightLb,
-    iconUrl: resolveItemIconUrl(w.name, "weapon"),
-    descriptionId: `Senjata SRD (${w.category}) · ${w.damageDice} ${w.damageType} · Jarak ${w.rangeSq} sq${w.properties.length > 0 ? ` · ${w.properties.join(", ")}` : ""}.`,
-    damageDice: w.damageDice,
-    damageType: w.damageType,
-    armorClassBase: null,
-    magicBonus: 0,
-  })),
-  ...SRD_ARMOR_CATALOG.map((a) => ({
-    slug: `srd-arm-${a.id}`,
-    name: a.name,
-    category: a.category === "Shield" ? ("shield" as const) : ("armor" as const),
-    filterGroup: "armor" as const,
-    rarity: "common" as const,
-    weight: a.weightLb,
-    iconUrl: resolveItemIconUrl(a.name, a.category === "Shield" ? "shield" : "armor"),
-    descriptionId: `Zirah SRD (${a.category}) · AC ${a.acFormula}.`,
-    damageDice: null,
-    damageType: null,
-    armorClassBase: a.acBase,
-    magicBonus: 0,
-  })),
-];
+  buildCrLootPackageItems,
+  CR_LOOT_PACKAGES,
+  formatOfficialPriceGp,
+  OFFICIAL_CATALOG_FILTER_TABS,
+  OFFICIAL_SRD_UNIFIED_CATALOG,
+  type CrLootPackageTier,
+  type OfficialCatalogFilterType,
+} from "@/game/items/official-srd-catalog";
 import { resolveCombatantVisual } from "@/components/monsters/monster-sprites";
 import { useBossVictoryStore } from "@/stores/boss-victory-store";
 import { FantasySelect } from "@/components/ui/fantasy-select";
@@ -405,7 +243,7 @@ function CombatRewardsDialogBody({
     },
   );
   const [pickerSlug, setPickerSlug] = useState<string>(
-    OFFICIAL_RARE_LOOT_CATALOG[0]?.slug ?? "flame-tongue",
+    OFFICIAL_SRD_UNIFIED_CATALOG[0]?.slug ?? "potion-of-healing",
   );
 
   // Compile Player Stats + Auto MVP
@@ -450,19 +288,32 @@ function CombatRewardsDialogBody({
     );
   }
 
-  const [lootFilter, setLootFilter] = useState<LootCatalogFilter>("all");
+  const [lootFilter, setLootFilter] = useState<OfficialCatalogFilterType>("all");
   const filteredLootCatalog = useMemo(
     () =>
       lootFilter === "all"
-        ? EXPANDED_DM_LOOT_CATALOG
-        : EXPANDED_DM_LOOT_CATALOG.filter((i) => i.filterGroup === lootFilter),
+        ? OFFICIAL_SRD_UNIFIED_CATALOG
+        : OFFICIAL_SRD_UNIFIED_CATALOG.filter((i) => i.filterType === lootFilter),
     [lootFilter],
   );
+  const selectedPickerItem = useMemo(
+    () =>
+      OFFICIAL_SRD_UNIFIED_CATALOG.find((i) => i.slug === pickerSlug) ??
+      filteredLootCatalog[0] ??
+      null,
+    [pickerSlug, filteredLootCatalog],
+  );
+
+  function handleApplyCrLootPackage(tier: CrLootPackageTier) {
+    const { preset, lootPool } = buildCrLootPackageItems(tier, rewardsUidSlug());
+    setVictoryLootPool(lootPool);
+    setTotalGp(String(preset.suggestedGp));
+    setTotalSp(String(preset.suggestedSp));
+    toast.success(`📦 Paket Loot Cepat ${preset.label} diterapkan (${lootPool.length} item + ${preset.suggestedGp} GP)!`);
+  }
 
   function handleAddFromCatalog(mvpOnly: boolean) {
-    const picked =
-      EXPANDED_DM_LOOT_CATALOG.find((i) => i.slug === pickerSlug) ??
-      filteredLootCatalog[0];
+    const picked = selectedPickerItem;
     if (!picked) return;
     setVictoryLootPool((prev) => {
       const base = mvpOnly ? prev.filter((x) => !x.mvpOnly) : prev;
@@ -474,8 +325,8 @@ function CombatRewardsDialogBody({
                 name: picked.name,
                 category: picked.category,
                 rarity: picked.rarity,
-                weight: picked.weight,
-                quantity: 1,
+                weight: picked.weightLb,
+                quantity: picked.quantity ?? 1,
                 iconUrl: picked.iconUrl,
                 description: picked.descriptionId,
                 damageDice: picked.damageDice ?? null,
@@ -493,8 +344,8 @@ function CombatRewardsDialogBody({
                 name: picked.name,
                 category: picked.category,
                 rarity: picked.rarity,
-                weight: picked.weight,
-                quantity: 1,
+                weight: picked.weightLb,
+                quantity: picked.quantity ?? 1,
                 iconUrl: picked.iconUrl,
                 description: picked.descriptionId,
                 damageDice: picked.damageDice ?? null,
@@ -512,7 +363,7 @@ function CombatRewardsDialogBody({
     const pool =
       filteredLootCatalog.length > 0
         ? filteredLootCatalog
-        : EXPANDED_DM_LOOT_CATALOG;
+        : OFFICIAL_SRD_UNIFIED_CATALOG;
     const picked = pool[Math.floor(Math.random() * pool.length)];
     if (!picked) return;
     setVictoryLootPool((prev) => [
@@ -522,8 +373,8 @@ function CombatRewardsDialogBody({
         name: picked.name,
         category: picked.category,
         rarity: picked.rarity,
-        weight: picked.weight,
-        quantity: 1,
+        weight: picked.weightLb,
+        quantity: picked.quantity ?? 1,
         iconUrl: picked.iconUrl,
         description: picked.descriptionId,
         damageDice: picked.damageDice ?? null,
@@ -803,42 +654,71 @@ function CombatRewardsDialogBody({
           </div>
         </div>
 
-        {/* Category Filter Pills for Expanded SRD + Magic + Potion/Scroll Catalog */}
+        {/* Paket Loot Cepat per Tingkat CR (CR 0-4 | CR 5-10 | CR 11+) */}
+        <div className="rounded-md border border-gold/30 bg-obsidian/70 p-2 space-y-1.5">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-gold-bright">
+            📦 Paket Loot Cepat (Official CR)
+          </p>
+          <div className="grid grid-cols-3 gap-1.5">
+            {CR_LOOT_PACKAGES.map((pkg) => (
+              <button
+                key={pkg.id}
+                type="button"
+                onClick={() => handleApplyCrLootPackage(pkg.id)}
+                title={pkg.subtitle}
+                className="rounded border border-gold/40 bg-gold/10 px-2 py-1.5 text-left transition-colors hover:border-gold-bright hover:bg-gold/20"
+              >
+                <span className="block text-[11px] font-bold text-gold-bright">
+                  {pkg.label}
+                </span>
+                <span className="block text-[9.5px] text-ink-secondary truncate">
+                  {pkg.suggestedGp} GP · {pkg.items.length} item
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Category Filter Pills for Complete Official SRD + DMG Catalog */}
         <div className="flex flex-wrap gap-1">
-          {(
-            [
-              ["all", `Semua (${EXPANDED_DM_LOOT_CATALOG.length})`],
-              ["magic", "✨ Magic & Rare"],
-              ["consumable", "🧪 Potion & Scroll"],
-              ["weapon", "⚔️ Senjata"],
-              ["armor", "🛡️ Zirah"],
-            ] as const
-          ).map(([k, lbl]) => (
+          {OFFICIAL_CATALOG_FILTER_TABS.map((tab) => (
             <button
-              key={k}
+              key={tab.id}
               type="button"
               onClick={() => {
-                setLootFilter(k);
+                setLootFilter(tab.id);
                 const nextList =
-                  k === "all"
-                    ? EXPANDED_DM_LOOT_CATALOG
-                    : EXPANDED_DM_LOOT_CATALOG.filter((i) => i.filterGroup === k);
+                  tab.id === "all"
+                    ? OFFICIAL_SRD_UNIFIED_CATALOG
+                    : OFFICIAL_SRD_UNIFIED_CATALOG.filter(
+                        (i) => i.filterType === tab.id,
+                      );
                 if (nextList[0]) setPickerSlug(nextList[0].slug);
               }}
               className={cn(
                 "rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors",
-                lootFilter === k
+                lootFilter === tab.id
                   ? "border-gold bg-gold text-abyss"
                   : "border-border bg-obsidian text-ink-secondary hover:text-parchment",
               )}
             >
-              {lbl}
+              {tab.id === "all"
+                ? `Semua (${OFFICIAL_SRD_UNIFIED_CATALOG.length})`
+                : tab.label}
             </button>
           ))}
         </div>
 
-        {/* Expanded SRD Item / Weapon / Armor / Potion / Scroll / Rare Loot Quick Picker */}
+        {/* Official SRD Single-Item Quick Picker with Artwork Preview & Official GP Price */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {selectedPickerItem && (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={selectedPickerItem.iconUrl}
+              alt={selectedPickerItem.name}
+              className="size-8 shrink-0 rounded border border-border bg-obsidian object-contain p-0.5"
+            />
+          )}
           <div className="flex-1 min-w-[180px]">
             <FantasySelect
               size="sm"
@@ -846,7 +726,7 @@ function CombatRewardsDialogBody({
               onValueChange={setPickerSlug}
               options={filteredLootCatalog.map((item) => ({
                 value: item.slug,
-                label: `${item.name} (${item.rarity.replace("_", " ")} · ${item.weight} lb)`,
+                label: `${item.name} · ${formatOfficialPriceGp(item.costGp)} (${item.rarity.replace("_", " ")})`,
               }))}
             />
           </div>

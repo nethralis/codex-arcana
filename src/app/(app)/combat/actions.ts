@@ -11,8 +11,14 @@ import {
 } from "@/game/character/calculations";
 import {
   getActiveCombatClassFeatures,
+  getClassFeatureMaxUses,
   type ClassCombatFeatureId,
 } from "@/game/character/class-profiles";
+import {
+  collectAutoBonusDamageParts,
+  formatAttackRollWithBlessBreakdown,
+  rollBlessAttackBonus,
+} from "@/game/combat/buff-auto-roll";
 import {
   advanceCombatTurn,
   applyCombatantHpDelta,
@@ -65,6 +71,7 @@ import {
   readEncounterApprovalPolicy,
   readEncounterBossLootPool,
   readEncounterOaWindow,
+  readEncounterPendingAttackRequests,
   readEncounterPendingDamageRolls,
   resolveDuelVictory,
   resolveEncounterSessionNumber,
@@ -72,6 +79,7 @@ import {
   type DuelVictoryPayload,
   type PendingDamageBonusPart,
   type PendingDamageRoll,
+  type PersistedPendingAttackRequest,
 } from "@/game/combat/duel-rules";
 import {
   buildMonsterSpellActionEntry,
@@ -99,7 +107,9 @@ import {
 } from "@/game/rules/grid-units";
 import { getConditionSummary } from "@/game/rules/glossary";
 import {
+  buildEncounterLootClaimKey,
   checkCarryCapacityForLoot,
+  hasEncounterLootClaim,
   type BossVictoryPayload,
 } from "@/game/combat/boss-victory";
 import {
@@ -3042,71 +3052,75 @@ export async function resolveAttackAction(
         autoCritOnHit: condMods.autoCritOnHit,
       });
     }
-    // Bonus +1d6 mark damage when hitting a target marked with Hunter's Mark or Hex (or attacker has Ranger Hunter's Mark feature)!
-    const consumedClassFeatureTags: string[] = [];
-    if (
-      resolution.isHit &&
-      attacker.kind === "pc" &&
-      ((target.conditions ?? []).some((c) => {
-        const l = c.trim().toLowerCase();
-        return l === "hunter's mark" || l === "hex";
-      }) ||
-        (attacker.conditions ?? []).some((c) =>
-          c.trim().toLowerCase().startsWith("hunter's mark"),
-        ))
-    ) {
-      const markRoll = roll(resolution.isCrit ? "2d6" : "1d6");
-      const markLabel = (target.conditions ?? []).some(
-        (c) => c.trim().toLowerCase() === "hex",
-      )
-        ? "Hex"
-        : "Hunter's Mark";
+    // Auto-roll Bless (+1d4) on Attack Roll when attacker has Bless buff!
+    const blessAtk = rollBlessAttackBonus(attacker.conditions);
+    if (blessAtk.applied) {
+      const nextTotal = resolution.attackTotal + blessAtk.bonus;
+      const nextIsHit = resolution.isFumble
+        ? false
+        : resolution.isCrit || nextTotal >= resolution.targetAc;
+      let nextDamageTotal = resolution.damageTotal;
+      let nextDamageBreakdown = resolution.damageBreakdown;
+      if (nextIsHit && !resolution.isHit) {
+        try {
+          const dmgRoll = roll(effectiveDamageDice);
+          nextDamageTotal = Math.max(1, dmgRoll.total);
+          nextDamageBreakdown = `${effectiveDamageDice}(${dmgRoll.total})`;
+        } catch {
+          nextDamageTotal = 1;
+          nextDamageBreakdown = "1";
+        }
+      }
       resolution = {
         ...resolution,
-        damageTotal: resolution.damageTotal + Math.max(1, markRoll.total),
-        damageBreakdown: `${resolution.damageBreakdown} + ${markRoll.total} (${markLabel})`,
+        attackTotal: nextTotal,
+        isHit: nextIsHit,
+        outcome: resolution.isCrit
+          ? "critical_hit"
+          : resolution.isFumble
+            ? "critical_miss"
+            : nextIsHit
+              ? "hit"
+              : "miss",
+        damageTotal: nextIsHit ? nextDamageTotal : 0,
+        damageBreakdown: nextIsHit ? nextDamageBreakdown : null,
+        blessBonus: blessAtk.bonus,
+        attackBreakdown: formatAttackRollWithBlessBreakdown({
+          naturalD20: resolution.naturalD20,
+          attackBonus: resolution.attackBonus,
+          bless: blessAtk,
+          total: nextTotal,
+        }),
       };
     }
-
-    // Mechanical Class Features on Hit: Rage (+N melee DMG), Sneak Attack (+Nd6), Divine Smite (+2d8 Radiant)!
+    // Auto-roll Bonus Damage from active buffs (Hunter's Mark, Hex, Rage, Sneak Attack, Divine Smite)
+    const consumedClassFeatureTags: string[] = [];
     if (resolution.isHit && attacker.kind === "pc") {
-      for (const rawCond of attacker.conditions ?? []) {
-        const rageMatch = isMeleeAttack
-          ? rawCond.match(/^Rage\s*\(\+(\d+)\s*DMG\)$/i)
-          : null;
-        if (rageMatch?.[1]) {
-          const rageBonus = Number.parseInt(rageMatch[1], 10) || 2;
+      const autoBonus = collectAutoBonusDamageParts({
+        attackerConditions: attacker.conditions,
+        targetConditions: target.conditions,
+        isMelee: isMeleeAttack,
+        isCrit: resolution.isCrit,
+      });
+      for (const part of autoBonus.bonusDamageParts) {
+        try {
+          const isFlat = /^\d+$/.test(part.dice.trim());
+          const bonusVal = isFlat
+            ? Number.parseInt(part.dice.trim(), 10)
+            : Math.max(1, roll(part.dice).total);
+          const partLabel = isFlat
+            ? `${part.label} +${bonusVal}`
+            : `${part.label} ${part.dice}(${bonusVal})`;
           resolution = {
             ...resolution,
-            damageTotal: resolution.damageTotal + rageBonus,
-            damageBreakdown: `${resolution.damageBreakdown} + ${rageBonus} (Rage)`,
+            damageTotal: resolution.damageTotal + bonusVal,
+            damageBreakdown: `${resolution.damageBreakdown ?? ""} + ${partLabel}`,
           };
-        }
-
-        const sneakMatch = rawCond.match(/^Sneak Attack\s*\(\+(\d+)d6\)$/i);
-        if (sneakMatch?.[1]) {
-          const diceCount = Math.max(1, Number.parseInt(sneakMatch[1], 10) || 1);
-          const sneakRoll = roll(`${resolution.isCrit ? diceCount * 2 : diceCount}d6`);
-          resolution = {
-            ...resolution,
-            damageTotal: resolution.damageTotal + Math.max(1, sneakRoll.total),
-            damageBreakdown: `${resolution.damageBreakdown} + ${sneakRoll.total} (Sneak Attack)`,
-          };
-          consumedClassFeatureTags.push(rawCond);
-        }
-
-        const smiteMatch = isMeleeAttack
-          ? rawCond.match(/^Divine Smite\s*\(\+(\d+)d8\)$/i)
-          : null;
-        if (smiteMatch?.[1]) {
-          const smiteDice = Math.max(2, Number.parseInt(smiteMatch[1], 10) || 2);
-          const smiteRoll = roll(`${resolution.isCrit ? smiteDice * 2 : smiteDice}d8`);
-          resolution = {
-            ...resolution,
-            damageTotal: resolution.damageTotal + Math.max(1, smiteRoll.total),
-            damageBreakdown: `${resolution.damageBreakdown} + ${smiteRoll.total} (Divine Smite Radiant)`,
-          };
-          consumedClassFeatureTags.push(rawCond);
+          if (part.consumeCondition) {
+            consumedClassFeatureTags.push(part.consumeCondition);
+          }
+        } catch {
+          // Ignore malformed bonus die
         }
       }
     }
@@ -3194,61 +3208,12 @@ export async function resolveAttackAction(
       resolution.isCrit,
     );
     const damageTypeLabel = effectiveWeaponDamageType ?? "slashing";
-    const bonusTags: string[] = [];
-    const bonusDamageParts: PendingDamageBonusPart[] = [];
-
-    const hasTargetMark = (target.conditions ?? []).some((c) => {
-      const l = c.trim().toLowerCase();
-      return l === "hunter's mark" || l === "hex";
+    const { bonusTags, bonusDamageParts } = collectAutoBonusDamageParts({
+      attackerConditions: attacker.conditions,
+      targetConditions: target.conditions,
+      isMelee: isMeleeAttack,
+      isCrit: resolution.isCrit,
     });
-    const hasAttackerMark = (attacker.conditions ?? []).some((c) =>
-      c.trim().toLowerCase().startsWith("hunter's mark"),
-    );
-    if (hasTargetMark || hasAttackerMark) {
-      const markLabel = (target.conditions ?? []).some(
-        (c) => c.trim().toLowerCase() === "hex",
-      )
-        ? "Hex"
-        : "Hunter's Mark";
-      const markDice = resolution.isCrit ? "2d6" : "1d6";
-      bonusTags.push(`${markLabel} +${markDice}`);
-      bonusDamageParts.push({ label: markLabel, dice: markDice });
-    }
-
-    for (const rawCond of attacker.conditions ?? []) {
-      const rageMatch = isMeleeAttack
-        ? rawCond.match(/^Rage\s*\(\+(\d+)\s*DMG\)$/i)
-        : null;
-      if (rageMatch?.[1]) {
-        const rageBonus = Number.parseInt(rageMatch[1], 10) || 2;
-        bonusTags.push(`Rage +${rageBonus}`);
-        bonusDamageParts.push({ label: "Rage", dice: String(rageBonus) });
-      }
-      const sneakMatch = rawCond.match(/^Sneak Attack\s*\(\+(\d+)d6\)$/i);
-      if (sneakMatch?.[1]) {
-        const cnt = Math.max(1, Number.parseInt(sneakMatch[1], 10) || 1);
-        const sDice = `${resolution.isCrit ? cnt * 2 : cnt}d6`;
-        bonusTags.push(`Sneak Attack +${sDice}`);
-        bonusDamageParts.push({
-          label: "Sneak Attack",
-          dice: sDice,
-          consumeCondition: rawCond,
-        });
-      }
-      const smiteMatch = isMeleeAttack
-        ? rawCond.match(/^Divine Smite\s*\(\+(\d+)d8\)$/i)
-        : null;
-      if (smiteMatch?.[1]) {
-        const cnt = Math.max(2, Number.parseInt(smiteMatch[1], 10) || 2);
-        const smDice = `${resolution.isCrit ? cnt * 2 : cnt}d8`;
-        bonusTags.push(`Divine Smite +${smDice} Radiant`);
-        bonusDamageParts.push({
-          label: "Divine Smite Radiant",
-          dice: smDice,
-          consumeCondition: rawCond,
-        });
-      }
-    }
 
     const { data: freshEnc } = await admin
       .from("encounters")
@@ -3299,12 +3264,14 @@ export async function resolveAttackAction(
       })
       .eq("id", encounter.id);
 
-    const hitTag = formatTwoStageCombatLog({
-      hitNaturalD20: resolution.naturalD20,
-      hitBonus: resolution.attackBonus,
-      hitTotal: resolution.attackTotal,
-      targetAc: resolution.targetAc,
-    });
+    const hitTag = resolution.attackBreakdown
+      ? `[Hit: ${resolution.attackBreakdown} vs AC ${resolution.targetAc}]`
+      : formatTwoStageCombatLog({
+          hitNaturalD20: resolution.naturalD20,
+          hitBonus: resolution.attackBonus,
+          hitTotal: resolution.attackTotal,
+          targetAc: resolution.targetAc,
+        });
     const hitSummary = `${attacker.name} (${pendingDamage.sourceName}) → ${target.name}: ${
       resolution.isCrit ? "CRITICAL HIT!" : "KENA!"
     } ${hitTag} — ${
@@ -4142,34 +4109,57 @@ export async function requestPlayerAttackApprovalAction(
   });
 
   const requestId = `atkreq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const createdAtIso = new Date().toISOString();
+  const requestPayload: PersistedPendingAttackRequest = {
+    requestId,
+    campaignId: d.campaignId,
+    encounterId: d.encounterId,
+    requesterUserId: user.id,
+    attackerId: attacker.id,
+    attackerName: attacker.name,
+    targetId: target.id,
+    targetName: target.name,
+    weaponName: chosenSpell?.name ?? d.weaponName,
+    inventoryItemId: d.inventoryItemId ?? null,
+    spellId: d.spellId ?? null,
+    isReaction: Boolean(d.isReaction),
+    damageDice: resolvedDamageDice,
+    damageType: resolvedDamageType,
+    rangeSummary: resolvedRangeSummary,
+    propertiesText: resolvedProperties,
+    distanceSq,
+    rangeStatus: rangeEval.status,
+    rangeBadgeLabel: rangeEval.label,
+    combatEffects: attackEffects.hints,
+    recommendedRollMode: attackEffects.recommendedRollMode,
+    createdAt: createdAtIso,
+    exp: Date.now() + 5 * 60_000,
+  };
+
+  // Persist to DB FIRST so DM never loses pending requests when switching tabs / reconnecting!
+  const { data: freshEncDesc } = await admin
+    .from("encounters")
+    .select("description")
+    .eq("id", d.encounterId)
+    .maybeSingle();
+  const existingAtkReqs = readEncounterPendingAttackRequests(freshEncDesc?.description);
+  await admin
+    .from("encounters")
+    .update({
+      description: writeEncounterSystemMeta(freshEncDesc?.description, {
+        pendingAttackRequests: [
+          ...existingAtkReqs.filter((r) => r.requestId !== requestId),
+          requestPayload,
+        ],
+      }),
+    })
+    .eq("id", d.encounterId);
+
   await broadcastCampaignEventServer(
     d.campaignId,
     "combat",
     "attack_requested",
-    {
-      requestId,
-      campaignId: d.campaignId,
-      encounterId: d.encounterId,
-      requesterUserId: user.id,
-      attackerId: attacker.id,
-      attackerName: attacker.name,
-      targetId: target.id,
-      targetName: target.name,
-      weaponName: chosenSpell?.name ?? d.weaponName,
-      inventoryItemId: d.inventoryItemId ?? null,
-      spellId: d.spellId ?? null,
-      isReaction: Boolean(d.isReaction),
-      damageDice: resolvedDamageDice,
-      damageType: resolvedDamageType,
-      rangeSummary: resolvedRangeSummary,
-      propertiesText: resolvedProperties,
-      distanceSq,
-      rangeStatus: rangeEval.status,
-      rangeBadgeLabel: rangeEval.label,
-      combatEffects: attackEffects.hints,
-      recommendedRollMode: attackEffects.recommendedRollMode,
-      createdAt: new Date().toISOString(),
-    },
+    requestPayload as unknown as Record<string, unknown>,
   );
 
   return { ok: true, data: { requestId } };
@@ -4216,34 +4206,39 @@ export async function respondPlayerAttackApprovalAction(
     return { ok: false, error: "Hanya DM yang dapat menyetujui serangan." };
   }
 
-  // Persist short-lived server approval grant when DM approves so resolveAttackAction / castCombatSpellAction enforce it!
-  if (d.decision === "approve") {
-    const admin = createAdminSupabaseClient();
-    const { data: encRow } = await admin
+  // Remove resolved requestId from DB & persist short-lived server approval grant when approved
+  const admin = createAdminSupabaseClient();
+  const { data: encRow } = await admin
+    .from("encounters")
+    .select("id, description")
+    .eq("id", d.encounterId)
+    .eq("campaign_id", d.campaignId)
+    .maybeSingle();
+  if (encRow) {
+    const remainingAtkReqs = readEncounterPendingAttackRequests(
+      encRow.description,
+    ).filter((r) => r.requestId !== d.requestId);
+    const existingGrants = readEncounterApprovalGrants(encRow.description);
+    const nextGrants =
+      d.decision === "approve"
+        ? [
+            ...existingGrants,
+            {
+              attackerId: d.attackerId,
+              targetId: d.targetId,
+              exp: Date.now() + 90_000,
+            },
+          ]
+        : existingGrants;
+    await admin
       .from("encounters")
-      .select("id, description")
-      .eq("id", d.encounterId)
-      .eq("campaign_id", d.campaignId)
-      .maybeSingle();
-    if (encRow) {
-      const existingGrants = readEncounterApprovalGrants(encRow.description);
-      const nextGrants = [
-        ...existingGrants,
-        {
-          attackerId: d.attackerId,
-          targetId: d.targetId,
-          exp: Date.now() + 90_000,
-        },
-      ];
-      await admin
-        .from("encounters")
-        .update({
-          description: writeEncounterSystemMeta(encRow.description, {
-            approvalGrants: nextGrants,
-          }),
-        })
-        .eq("id", encRow.id);
-    }
+      .update({
+        description: writeEncounterSystemMeta(encRow.description, {
+          pendingAttackRequests: remainingAtkReqs,
+          approvalGrants: nextGrants,
+        }),
+      })
+      .eq("id", encRow.id);
   }
 
   await broadcastCampaignEventServer(
@@ -4279,6 +4274,7 @@ export async function respondPlayerAttackApprovalAction(
 
 const claimBossVictoryLootSchema = z.object({
   campaignId: z.string().uuid(),
+  encounterId: z.string().uuid().optional(),
   characterId: z.string().uuid(),
   victoryId: z.string().min(1).max(80),
   lootId: z.string().min(1).max(80),
@@ -4386,12 +4382,15 @@ export async function claimBossVictoryLootAction(
     return { ok: false, error: "Karakter tidak ditemukan atau bukan milikmu." };
   }
 
-  // Server-authoritative Boss Victory Loot Pool & Single-Claim Idempotency!
-  // Never trust client-supplied item stats/rarity/quantity or mvpOnly flags.
-  const matchedEnc = (encsRes.data ?? []).find((e) => {
-    const pool = readEncounterBossLootPool(e.description);
-    return pool?.victoryId === d.victoryId;
-  });
+  // Server-authoritative Boss Victory Loot Pool scoped strictly per encounter_id + character_id + loot_item_id!
+  const matchedEnc =
+    (d.encounterId
+      ? (encsRes.data ?? []).find((e) => e.id === d.encounterId)
+      : undefined) ??
+    (encsRes.data ?? []).find((e) => {
+      const pool = readEncounterBossLootPool(e.description);
+      return pool?.victoryId === d.victoryId;
+    });
   const storedPool = matchedEnc
     ? readEncounterBossLootPool(matchedEnc.description)
     : null;
@@ -4408,14 +4407,27 @@ export async function claimBossVictoryLootAction(
     return { ok: false, error: "Item loot tidak ditemukan dalam daftar hadiah Boss." };
   }
 
-  if (storedPool.claimedIds.includes(d.lootId)) {
+  const isMvpOnly = Boolean(authoritativeItem.mvpOnly);
+  const claimScopeKey = buildEncounterLootClaimKey(
+    matchedEnc.id,
+    d.characterId,
+    d.lootId,
+  );
+  if (
+    hasEncounterLootClaim({
+      claimedKeys: storedPool.claimedIds,
+      encounterId: matchedEnc.id,
+      characterId: d.characterId,
+      lootItemId: d.lootId,
+      mvpOnly: isMvpOnly,
+    })
+  ) {
     return {
       ok: false,
-      error: `Item "${authoritativeItem.name}" sudah diklaim sebelumnya!`,
+      error: `Item "${authoritativeItem.name}" sudah diklaim pada pertarungan ini!`,
     };
   }
 
-  const isMvpOnly = Boolean(authoritativeItem.mvpOnly);
   if (
     isMvpOnly &&
     storedPool.mvpCharacterId &&
@@ -4464,10 +4476,10 @@ export async function claimBossVictoryLootAction(
     };
   }
 
-  // Atomic compare-and-swap on encounters.description so concurrent double-clicks cannot duplicate loot!
+  // Atomic compare-and-swap on encounters.description scoped by encounter_id + character_id + loot_item_id!
   const nextPool = {
     ...storedPool,
-    claimedIds: [...storedPool.claimedIds, d.lootId],
+    claimedIds: [...storedPool.claimedIds, claimScopeKey],
   };
   const nextDesc = writeEncounterSystemMeta(matchedEnc.description, {
     bossLootPool: nextPool,
@@ -4483,30 +4495,54 @@ export async function claimBossVictoryLootAction(
   if (!claimLocked) {
     return {
       ok: false,
-      error: `Item "${authoritativeItem.name}" baru saja diklaim oleh pemain lain!`,
+      error: `Klaim "${authoritativeItem.name}" sedang diproses — silakan coba sekali lagi!`,
     };
   }
 
-  const { error: insErr } = await admin.from("character_inventory").insert({
-    character_id: d.characterId,
-    item_id: null,
-    name: authoritativeItem.name,
-    category: authoritativeItem.category,
-    rarity: authoritativeItem.rarity,
-    quantity: authoritativeItem.quantity,
-    weight: authoritativeItem.weight,
-    equipped: false,
-    damage_dice: authoritativeItem.damageDice ?? null,
-    damage_type: authoritativeItem.damageType ?? null,
-    armor_class_base: authoritativeItem.armorClassBase ?? null,
-    magic_bonus: authoritativeItem.magicBonus ?? 0,
-    description:
-      authoritativeItem.description || "Loot hasil kemenangan melawan Boss.",
-    properties: isMvpOnly ? ["MVP Loot"] : ["Boss Loot"],
-  });
+  // Stack quantity for stackable categories (consumable/gear/treasure), or insert a new row for weapons/armor/magic
+  const isStackable =
+    authoritativeItem.category === "consumable" ||
+    authoritativeItem.category === "gear" ||
+    authoritativeItem.category === "treasure";
+  const existingStack = isStackable
+    ? currentInv.find(
+        (row) =>
+          row.name.trim().toLowerCase() ===
+            authoritativeItem.name.trim().toLowerCase() &&
+          row.category === authoritativeItem.category,
+      )
+    : undefined;
 
-  if (insErr) {
-    return { ok: false, error: insErr.message };
+  let invWriteErr: { message: string } | null = null;
+  if (existingStack) {
+    const { error: updErr } = await admin
+      .from("character_inventory")
+      .update({ quantity: existingStack.quantity + authoritativeItem.quantity })
+      .eq("id", existingStack.id);
+    invWriteErr = updErr;
+  } else {
+    const { error: insErr } = await admin.from("character_inventory").insert({
+      character_id: d.characterId,
+      item_id: null,
+      name: authoritativeItem.name,
+      category: authoritativeItem.category,
+      rarity: authoritativeItem.rarity,
+      quantity: authoritativeItem.quantity,
+      weight: authoritativeItem.weight,
+      equipped: false,
+      damage_dice: authoritativeItem.damageDice ?? null,
+      damage_type: authoritativeItem.damageType ?? null,
+      armor_class_base: authoritativeItem.armorClassBase ?? null,
+      magic_bonus: authoritativeItem.magicBonus ?? 0,
+      description:
+        authoritativeItem.description || "Loot hasil kemenangan melawan Boss.",
+      properties: isMvpOnly ? ["MVP Loot"] : ["Boss Loot"],
+    });
+    invWriteErr = insErr;
+  }
+
+  if (invWriteErr) {
+    return { ok: false, error: invWriteErr.message };
   }
 
   await admin.from("activity_log").insert({
@@ -5002,6 +5038,7 @@ export async function activateClassCombatFeatureAction(input: {
     featureName: string;
     summary: string;
     patch: Partial<EncounterCombatantRow>;
+    spellSlots?: SpellSlotsMap;
   }>
 > {
   const supabase = await createServerSupabaseClient();
@@ -5101,32 +5138,20 @@ export async function activateClassCombatFeatureAction(input: {
     return { ok: false, error: "Bonus Action giliran ini sudah terpakai." };
   }
 
-  // Enforce per-encounter resource usage caps (prevent infinite Action Surge / Second Wind / Lay on Hands / Arcane Recovery spam!)
-  const CLASS_FEATURE_MAX_USES: Partial<Record<ClassCombatFeatureId, number>> = {
-    fighter_action_surge: charRow.level >= 17 ? 2 : 1,
-    fighter_second_wind: charRow.level >= 10 ? 4 : charRow.level >= 4 ? 3 : 2,
-    barbarian_rage: charRow.level >= 12 ? 5 : charRow.level >= 6 ? 4 : charRow.level >= 3 ? 3 : 2,
-    paladin_lay_on_hands: 1,
-    wizard_arcane_recovery: 1,
-    warlock_magical_cunning: 1,
-    cleric_channel_divinity: charRow.level >= 6 ? 3 : 2,
-    druid_wild_shape: charRow.level >= 17 ? 4 : charRow.level >= 6 ? 3 : 2,
-    sorcerer_innate_sorcery: 2,
-    bard_inspiration: 3,
-  };
+  // Enforce official D&D 5e rest-cycle resource usage caps
   const cfUses = readClassFeatureUses(comb.notes);
-  const maxUses = CLASS_FEATURE_MAX_USES[spec.id];
+  const maxUses = getClassFeatureMaxUses(spec.id, charRow.level);
   const prevUses = cfUses[spec.id] ?? 0;
-  if (!isDm && maxUses !== undefined && prevUses >= maxUses) {
+  if (!isDm && maxUses !== undefined && maxUses !== null && prevUses >= maxUses) {
     return {
       ok: false,
-      error: `Kuota ${spec.name} untuk pertarungan ini sudah habis (${prevUses}/${maxUses})!`,
+      error: `Kuota ${spec.name} sudah terpakai (${prevUses}/${maxUses}) — pulih saat ${spec.restReset === "short" ? "Short/Long Rest" : "Long Rest"}!`,
     };
   }
   const nextCfUses =
-    maxUses !== undefined ? { ...cfUses, [spec.id]: prevUses + 1 } : cfUses;
+    maxUses !== null ? { ...cfUses, [spec.id]: prevUses + 1 } : cfUses;
   const nextNotesWithCf =
-    maxUses !== undefined
+    maxUses !== null
       ? writeClassFeatureUses(comb.notes, nextCfUses)
       : comb.notes;
 
@@ -5170,6 +5195,7 @@ export async function activateClassCombatFeatureAction(input: {
   let summary = `${comb.name} mengaktifkan ${spec.icon} ${spec.name}!`;
   let floatingText: string | null = null;
   let floatingKind: "heal" | "buff" = "buff";
+  let updatedSpellSlots: SpellSlotsMap | undefined;
 
   if (spec.economy === "action") nextActionUsed = true;
   if (spec.economy === "bonus_action") nextBonusUsed = true;
@@ -5275,17 +5301,34 @@ export async function activateClassCombatFeatureAction(input: {
           break;
         }
       }
-      if (restoredLvl) {
-        await admin
-          .from("characters")
-          .update({ spell_slots: nextSlots as unknown as NonNullable<Json> })
-          .eq("id", charRow.id);
-        summary = `${comb.name} memakai ${spec.icon} ${spec.name} dan memulihkan +1 Spell Slot Lv ${restoredLvl}!`;
-        floatingText = `+1 Slot Lv${restoredLvl}`;
-      } else {
-        summary = `${comb.name} memakai ${spec.icon} ${spec.name} (semua Spell Slot sudah penuh).`;
-        floatingText = "Slot Penuh";
+      if (!restoredLvl) {
+        return {
+          ok: false,
+          error: `Semua Spell Slot sudah penuh — ${spec.name} tidak jadi terpakai!`,
+        };
       }
+      const { error: slotErr } = await admin
+        .from("characters")
+        .update({ spell_slots: nextSlots as unknown as NonNullable<Json> })
+        .eq("id", charRow.id);
+      if (slotErr) {
+        return { ok: false, error: `Gagal memulihkan Spell Slot: ${slotErr.message}` };
+      }
+      updatedSpellSlots = nextSlots;
+      await broadcastCampaignEventServer(
+        encRes.data.campaign_id,
+        "combat",
+        "slots_updated",
+        { characterId: charRow.id, spellSlots: nextSlots },
+      );
+      await broadcastCampaignEventServer(
+        encRes.data.campaign_id,
+        "character",
+        "slots_updated",
+        { characterId: charRow.id, spellSlots: nextSlots },
+      );
+      summary = `${comb.name} memakai ${spec.icon} ${spec.name} dan memulihkan +1 Spell Slot Lv ${restoredLvl}!`;
+      floatingText = `+1 Slot Lv${restoredLvl}`;
       break;
     }
     case "cleric_channel_divinity": {
@@ -5383,6 +5426,7 @@ export async function activateClassCombatFeatureAction(input: {
       featureName: spec.name,
       summary,
       patch: combatantPatch,
+      ...(updatedSpellSlots ? { spellSlots: updatedSpellSlots } : {}),
     },
   };
 }
@@ -6983,6 +7027,33 @@ export async function castCombatSpellAction(input: {
         autoCritOnHit: condMods.autoCritOnHit,
       });
     }
+    // Auto-roll Bless (+1d4) on Spell Attack Roll when caster has Bless buff!
+    const blessSpellAtk = rollBlessAttackBonus(caster.conditions);
+    if (blessSpellAtk.applied) {
+      const nextTotal = resolution.attackTotal + blessSpellAtk.bonus;
+      const nextIsHit = resolution.isFumble
+        ? false
+        : resolution.isCrit || nextTotal >= resolution.targetAc;
+      resolution = {
+        ...resolution,
+        attackTotal: nextTotal,
+        isHit: nextIsHit,
+        outcome: resolution.isCrit
+          ? "critical_hit"
+          : resolution.isFumble
+            ? "critical_miss"
+            : nextIsHit
+              ? "hit"
+              : "miss",
+        blessBonus: blessSpellAtk.bonus,
+        attackBreakdown: formatAttackRollWithBlessBreakdown({
+          naturalD20: resolution.naturalD20,
+          attackBonus: atkBonus,
+          bless: blessSpellAtk,
+          total: nextTotal,
+        }),
+      };
+    }
 
     let targetHpAfter = target.hp_current;
     let targetConditions = [...(target.conditions ?? [])];
@@ -7091,12 +7162,14 @@ export async function castCombatSpellAction(input: {
         })
         .eq("id", input.encounterId);
 
-      const hitTag = formatTwoStageCombatLog({
-        hitNaturalD20: resolution.naturalD20,
-        hitBonus: atkBonus,
-        hitTotal: resolution.attackTotal,
-        targetAc: target.armor_class,
-      });
+      const hitTag = resolution.attackBreakdown
+        ? `[Hit: ${resolution.attackBreakdown} vs AC ${target.armor_class}]`
+        : formatTwoStageCombatLog({
+            hitNaturalD20: resolution.naturalD20,
+            hitBonus: atkBonus,
+            hitTotal: resolution.attackTotal,
+            targetAc: target.armor_class,
+          });
       const hitSummary = `✨ ${caster.name} merapal ${sp.name} → ${target.name}: ${
         resolution.isCrit ? "CRITICAL HIT!" : "KENA!"
       } ${hitTag} — ${
@@ -8829,9 +8902,17 @@ export async function resolveApprovedDamageRollAction(input: {
   const consumeConds: string[] = [];
   for (const part of pending.bonusDamageParts ?? []) {
     try {
-      const bonusRoll = roll(part.dice);
-      rawDamageTotal += Math.max(1, bonusRoll.total);
-      breakdownParts.push(`${part.label} ${part.dice}(${bonusRoll.total})`);
+      const isFlat = /^\d+$/.test(part.dice.trim());
+      if (isFlat) {
+        const flatVal = Number.parseInt(part.dice.trim(), 10) || 0;
+        rawDamageTotal += flatVal;
+        breakdownParts.push(`${part.label} +${flatVal}`);
+      } else {
+        const bonusRoll = roll(part.dice);
+        const bonusVal = Math.max(1, bonusRoll.total);
+        rawDamageTotal += bonusVal;
+        breakdownParts.push(`${part.label} ${part.dice}(${bonusVal})`);
+      }
       if (part.consumeCondition) consumeConds.push(part.consumeCondition);
     } catch {
       // Ignore malformed bonus part

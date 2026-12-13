@@ -15,6 +15,8 @@ import {
   Sparkles,
   Trash2,
   Undo2,
+  Upload,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
@@ -45,16 +47,15 @@ import {
   type InventoryHistoryState,
   type InventoryUndoEntry,
 } from "@/game/items/inventory-history";
+import { isQuestInventoryItem } from "@/game/items/quest-tag";
+import { resolveItemIconUrl } from "@/game/items/rare-loot-catalog";
 import {
-  isQuestInventoryItem,
-  matchesSrdModalCategory,
-  SRD_MODAL_CATEGORY_TABS,
-  type SrdModalCategoryTab,
-} from "@/game/items/quest-tag";
-import {
-  OFFICIAL_RARE_LOOT_CATALOG,
-  resolveItemIconUrl,
-} from "@/game/items/rare-loot-catalog";
+  formatOfficialPriceGp,
+  OFFICIAL_CATALOG_FILTER_TABS,
+  OFFICIAL_SRD_UNIFIED_CATALOG,
+  type OfficialCatalogFilterType,
+  type OfficialSrdCatalogItem,
+} from "@/game/items/official-srd-catalog";
 import { calculateInventorySummary } from "@/game/character/calculations";
 import { isRulesetId } from "@/game/rulesets";
 import { Button } from "@/components/ui/button";
@@ -129,12 +130,12 @@ export function InventoryTab({
   });
   const { locale } = useI18n();
 
-  // Modals & Undo/Redo state
-  const [srdOpen, setSrdOpen] = useState(false);
+  // Unified DM 2-Tab Add Item Modal & Undo/Redo state
+  const [addItemOpen, setAddItemOpen] = useState(false);
+  const [addItemTab, setAddItemTab] = useState<"srd" | "custom">("srd");
   const [srdSearch, setSrdSearch] = useState("");
-  const [srdCategoryTab, setSrdCategoryTab] =
-    useState<SrdModalCategoryTab>("all");
-  const [customOpen, setCustomOpen] = useState(false);
+  const [srdFilterType, setSrdFilterType] =
+    useState<OfficialCatalogFilterType>("all");
   const [pendingDeleteItem, setPendingDeleteItem] =
     useState<CharacterInventoryRow | null>(null);
   const [invHistory, setInvHistory] = useState<InventoryHistoryState>({
@@ -259,6 +260,9 @@ export function InventoryTab({
   const [cRanged, setCRanged] = useState(false);
   const [cAcBase, setCAcBase] = useState(12);
   const [cMagicBonus, setCMagicBonus] = useState(0);
+  const [cPriceGp, setCPriceGp] = useState(0);
+  const [cImageUrl, setCImageUrl] = useState<string>("");
+  const [uploadingImg, setUploadingImg] = useState(false);
   const [cDesc, setCDesc] = useState("");
 
   const rulesetId = isRulesetId(character.ruleset_id)
@@ -497,41 +501,74 @@ export function InventoryTab({
     });
   }
 
-  function handleAddSrd(item: ItemRow) {
+  function handleAddOfficialCatalogItem(
+    item: OfficialSrdCatalogItem & { dbItemId?: string | null },
+  ) {
     startTransition(async () => {
-      if (item.id.startsWith("rare-catalog:")) {
-        const res = await addCustomInventoryItemAction(character.id, {
-          name: item.name,
-          category: item.category,
-          rarity: item.rarity,
-          quantity: 1,
-          weight: Number(item.weight) || 1,
-          damageDice: item.damage_dice ?? undefined,
-          damageType: item.damage_type ?? undefined,
-          weaponFinesse: false,
-          weaponRanged: item.name.toLowerCase().includes("bow"),
-          armorClassBase: item.armor_class_base,
-          dexCap: item.category === "armor" ? 2 : null,
-          magicBonus: item.magic_bonus ?? 0,
-          description: item.description ?? "",
-        });
+      if (item.dbItemId) {
+        const res = await addSrdItemToCharacterAction(
+          character.id,
+          item.dbItemId,
+          item.quantity ?? 1,
+        );
         if (res.ok) {
-          toast.success(`Added ${item.name}`);
+          toast.success(`Ditambahkan: ${item.name}`);
           scheduleGlobalRouterRefresh(() => router.refresh());
         } else {
-          toast.error(res.error ?? "Could not add item");
+          toast.error(res.error ?? "Gagal menambahkan item SRD.");
         }
         return;
       }
 
-      const res = await addSrdItemToCharacterAction(character.id, item.id, 1);
+      const res = await addCustomInventoryItemAction(character.id, {
+        name: item.name,
+        category: item.category,
+        rarity: item.rarity,
+        quantity: item.quantity ?? 1,
+        weight: Number(item.weightLb) || 0,
+        damageDice: item.damageDice ?? undefined,
+        damageType: item.damageType ?? undefined,
+        weaponFinesse: Boolean(item.weaponFinesse),
+        weaponRanged: Boolean(item.weaponRanged),
+        armorClassBase: item.armorClassBase ?? null,
+        dexCap: item.category === "armor" ? 2 : null,
+        magicBonus: item.magicBonus ?? 0,
+        priceGp: item.costGp,
+        imageUrl: item.iconUrl,
+        description: item.descriptionId ?? "",
+      });
       if (res.ok) {
-        toast.success(`Added ${item.name}`);
+        toast.success(`Ditambahkan: ${item.name}`);
         scheduleGlobalRouterRefresh(() => router.refresh());
       } else {
-        toast.error(res.error ?? "Could not add item");
+        toast.error(res.error ?? "Gagal menambahkan item.");
       }
     });
+  }
+
+  async function handleUploadCustomItemImage(file: File) {
+    setUploadingImg(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("scope", "campaign");
+      form.append("folder", "items");
+      const res = await fetch("/api/upload-asset", {
+        method: "POST",
+        body: form,
+      });
+      const json = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+      if (!res.ok || !json.ok || !json.url) {
+        toast.error(json.error ?? "Gagal mengunggah gambar item.");
+        return;
+      }
+      setCImageUrl(json.url);
+      toast.success("Gambar item PNG berhasil diunggah!");
+    } catch {
+      toast.error("Gagal mengunggah gambar item.");
+    } finally {
+      setUploadingImg(false);
+    }
   }
 
   function handleCreateCustom(e: React.FormEvent) {
@@ -553,16 +590,20 @@ export function InventoryTab({
             : null,
         dexCap: cCategory === "armor" ? 2 : null,
         magicBonus: Number(cMagicBonus) || 0,
+        priceGp: Number(cPriceGp) || 0,
+        imageUrl: cImageUrl.trim() || undefined,
         description: cDesc,
       });
       if (!res.ok) {
-        toast.error(res.error ?? "Could not create item");
+        toast.error(res.error ?? "Gagal membuat item kustom.");
         return;
       }
-      toast.success(`Added ${cName}`);
+      toast.success(`Item kustom "${cName}" berhasil ditambahkan!`);
       setCName("");
       setCDesc("");
-      setCustomOpen(false);
+      setCPriceGp(0);
+      setCImageUrl("");
+      setAddItemOpen(false);
       scheduleGlobalRouterRefresh(() => router.refresh());
     });
   }
@@ -572,49 +613,78 @@ export function InventoryTab({
     Math.round((summary.carriedWeightLb / Math.max(1, summary.capacityLb)) * 100),
   );
 
-  const mergedCompendiumItems = useMemo(() => {
-    const existingNames = new Set(
-      compendiumItems.map((i) => i.name.trim().toLowerCase()),
+  const mergedUnifiedCatalog = useMemo(() => {
+    const dbByLower = new Map(
+      compendiumItems.map((i) => [i.name.trim().toLowerCase(), i]),
     );
-    const extras: ItemRow[] = OFFICIAL_RARE_LOOT_CATALOG.filter(
-      (r) => !existingNames.has(r.name.trim().toLowerCase()),
-    ).map((r) => ({
-      id: `rare-catalog:${r.slug}`,
-      ruleset_id: rulesetId,
-      source_id: "srd-5.2",
-      owner_id: null,
-      slug: r.slug,
-      name: r.name,
-      category: r.category,
-      rarity: r.rarity,
-      weight: r.weight,
-      cost_gp: r.costGp,
-      damage_dice: r.damageDice ?? null,
-      damage_type: r.damageType ?? null,
-      weapon_finesse: false,
-      weapon_ranged: r.name.toLowerCase().includes("bow"),
-      armor_class_base: r.armorClassBase ?? null,
-      dex_cap: r.category === "armor" ? 2 : null,
-      magic_bonus: r.magicBonus ?? 0,
-      properties: [],
-      description: locale === "en" ? r.descriptionEn : r.descriptionId,
-      created_at: "",
-    }));
-    return [...compendiumItems, ...extras];
-  }, [compendiumItems, rulesetId, locale]);
+    const seen = new Set<string>();
+    const rows: Array<OfficialSrdCatalogItem & { dbItemId?: string | null }> = [];
+
+    for (const entry of OFFICIAL_SRD_UNIFIED_CATALOG) {
+      const key = entry.name.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const dbMatch = dbByLower.get(key);
+      rows.push({
+        ...entry,
+        dbItemId: dbMatch?.id ?? null,
+      });
+    }
+
+    // Also include any DB compendium items not already covered above
+    for (const dbItem of compendiumItems) {
+      const key = dbItem.name.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const lower = key;
+      const filterType: Exclude<OfficialCatalogFilterType, "all"> =
+        lower.includes("scroll")
+          ? "scroll"
+          : dbItem.category === "weapon"
+            ? "weapon"
+            : dbItem.category === "armor" || dbItem.category === "shield"
+              ? "armor"
+              : dbItem.category === "consumable"
+                ? "consumable"
+                : dbItem.category === "magic" || dbItem.rarity !== "common"
+                  ? "magic"
+                  : dbItem.category === "treasure"
+                    ? "treasure"
+                    : "gear";
+      rows.push({
+        slug: `db-${dbItem.slug || dbItem.id}`,
+        name: dbItem.name,
+        category: dbItem.category,
+        filterType,
+        rarity: dbItem.rarity,
+        costGp: Number(dbItem.cost_gp) || 0,
+        weightLb: Number(dbItem.weight) || 0,
+        iconUrl: resolveItemIconUrl(dbItem.name, dbItem.category),
+        descriptionId: dbItem.description ?? "",
+        damageDice: dbItem.damage_dice,
+        damageType: dbItem.damage_type,
+        weaponFinesse: Boolean(dbItem.weapon_finesse),
+        weaponRanged: Boolean(dbItem.weapon_ranged),
+        armorClassBase: dbItem.armor_class_base,
+        magicBonus: dbItem.magic_bonus ?? 0,
+        dbItemId: dbItem.id,
+      });
+    }
+    return rows;
+  }, [compendiumItems]);
 
   const filteredSrd = useMemo(() => {
     const q = srdSearch.trim().toLowerCase();
-    return mergedCompendiumItems.filter((i) => {
-      if (!matchesSrdModalCategory(i, srdCategoryTab)) return false;
+    return mergedUnifiedCatalog.filter((i) => {
+      if (srdFilterType !== "all" && i.filterType !== srdFilterType) return false;
       if (!q) return true;
       return (
         i.name.toLowerCase().includes(q) ||
         i.category.toLowerCase().includes(q) ||
-        (i.description ?? "").toLowerCase().includes(q)
+        i.descriptionId.toLowerCase().includes(q)
       );
     });
-  }, [mergedCompendiumItems, srdSearch, srdCategoryTab]);
+  }, [mergedUnifiedCatalog, srdSearch, srdFilterType]);
 
   return (
     <div className="space-y-5">
@@ -757,25 +827,17 @@ export function InventoryTab({
           )}
 
           {canAddManualItems ? (
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => setSrdOpen(true)}
-                className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
-              >
-                <PackagePlus className="size-4" /> + Item SRD (DM)
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setCustomOpen(true)}
-                className="border-border bg-surface text-parchment"
-              >
-                <Plus className="size-4 text-gold" /> + Item Kustom
-              </Button>
-            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setAddItemTab("srd");
+                setAddItemOpen(true);
+              }}
+              className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+            >
+              <PackagePlus className="size-4" /> + Tambah Item (DM)
+            </Button>
           ) : isOwner ? (
             <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-obsidian/70 px-2.5 py-1 text-[11px] text-ink-muted">
               🔒 Item diperoleh dari Toko atau diberikan oleh DM
@@ -842,8 +904,19 @@ export function InventoryTab({
                     : "border-border bg-abyss/60",
                 )}
               >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={resolveItemIconUrl(
+                      item.name,
+                      item.category,
+                      Array.isArray(item.properties) ? item.properties : null,
+                    )}
+                    alt={item.name}
+                    className="size-9 shrink-0 rounded-md border border-border bg-obsidian object-contain p-0.5 mt-0.5"
+                  />
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
                     <ItemDetailTooltip
                       locale={locale}
                       item={{
@@ -898,11 +971,12 @@ export function InventoryTab({
                       </span>
                     )}
                   </div>
-                  {item.description && (
-                    <p className="text-xs text-ink-secondary line-clamp-2">
-                      {item.description}
-                    </p>
-                  )}
+                    {item.description && (
+                      <p className="text-xs text-ink-secondary line-clamp-2">
+                        {item.description}
+                      </p>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
@@ -1031,289 +1105,388 @@ export function InventoryTab({
         </DialogContent>
       </Dialog>
 
-      {/* Add SRD Item Modal */}
-      <Dialog open={srdOpen} onOpenChange={setSrdOpen}>
-        <DialogContent className="border-border bg-obsidian text-parchment sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="font-display text-xl text-parchment">
-              Add Official SRD Item
+      {/* Unified DM 2-Tab Add Item Modal (Tab 1: Katalog SRD | Tab 2: Buat Item Kustom + Upload PNG) */}
+      <Dialog open={addItemOpen} onOpenChange={setAddItemOpen}>
+        <DialogContent className="border-border bg-obsidian text-parchment sm:max-w-xl max-h-[88dvh] flex flex-col overflow-hidden">
+          <DialogHeader className="shrink-0">
+            <DialogTitle className="font-display text-xl text-gold-bright">
+              Tambah Item ke Tas Pemain (DM)
             </DialogTitle>
-            <DialogDescription className="text-ink-secondary">
-              Select weapons, armor, shields, tools, consumables, or magic items.
+            <DialogDescription className="text-xs text-ink-secondary">
+              Pilih langsung dari Katalog Official SRD/DMG atau buat item kustom dengan gambar PNG.
             </DialogDescription>
           </DialogHeader>
-          <Input
-            value={srdSearch}
-            onChange={(e) => setSrdSearch(e.target.value)}
-            placeholder="Cari item resmi SRD…"
-            className="bg-surface border-border"
-          />
-          <div className="flex flex-wrap gap-1.5">
-            {SRD_MODAL_CATEGORY_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setSrdCategoryTab(tab.id)}
-                className={cn(
-                  "rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
-                  srdCategoryTab === tab.id
-                    ? "border-gold bg-gold/20 text-gold-bright"
-                    : "border-border bg-abyss text-ink-secondary hover:text-parchment",
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
+
+          {/* 2 Tabs */}
+          <div className="grid grid-cols-2 gap-1 rounded-md border border-border bg-abyss p-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setAddItemTab("srd")}
+              className={cn(
+                "rounded py-1.5 text-xs font-semibold transition-colors",
+                addItemTab === "srd"
+                  ? "bg-gold text-abyss"
+                  : "text-ink-secondary hover:text-parchment",
+              )}
+            >
+              Pilih dari Katalog SRD ({mergedUnifiedCatalog.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddItemTab("custom")}
+              className={cn(
+                "rounded py-1.5 text-xs font-semibold transition-colors",
+                addItemTab === "custom"
+                  ? "bg-gold text-abyss"
+                  : "text-ink-secondary hover:text-parchment",
+              )}
+            >
+              Buat Item Kustom (+ PNG)
+            </button>
           </div>
-          <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
-            {filteredSrd.length === 0 ? (
-              <p className="py-6 text-center text-xs text-ink-muted">
-                Tidak ada item SRD yang cocok di kategori ini.
-              </p>
-            ) : (
-              filteredSrd.map((item) => (
+
+          {addItemTab === "srd" ? (
+            <div className="flex flex-col min-h-0 flex-1 space-y-2.5 overflow-hidden">
+              <div className="relative shrink-0">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-ink-muted" />
+                <Input
+                  value={srdSearch}
+                  onChange={(e) => setSrdSearch(e.target.value)}
+                  placeholder="Cari senjata, armor, potion, scroll, magic item…"
+                  className="bg-surface border-border pl-8 h-9 text-xs"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1 shrink-0">
+                {OFFICIAL_CATALOG_FILTER_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSrdFilterType(tab.id)}
+                    className={cn(
+                      "rounded-md border px-2 py-1 text-[10.5px] font-medium transition-colors",
+                      srdFilterType === tab.id
+                        ? "border-gold bg-gold/20 text-gold-bright"
+                        : "border-border bg-abyss text-ink-secondary hover:text-parchment",
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
               <div
-                key={item.id}
-                className="flex items-center justify-between rounded border border-border bg-abyss/70 px-3 py-2 text-xs"
+                style={{ WebkitOverflowScrolling: "touch" }}
+                className="flex-1 min-h-0 space-y-1.5 overflow-y-auto overscroll-contain touch-pan-y pr-1"
               >
-                <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={resolveItemIconUrl(item.name, item.category)}
-                    alt={item.name}
-                    className="size-8 shrink-0 rounded border border-border bg-obsidian object-contain p-0.5"
-                  />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <ItemDetailTooltip
-                        locale={locale}
-                        item={{
-                          name: item.name,
-                          category: item.category,
-                          rarity: item.rarity,
-                          weight: Number(item.weight),
-                          description: item.description,
-                          damageDice: item.damage_dice,
-                          damageType: item.damage_type,
-                          armorClassBase: item.armor_class_base,
-                          dexCap: item.dex_cap,
-                        }}
-                        className="font-semibold text-parchment truncate"
+                {filteredSrd.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-ink-muted">
+                    Tidak ada item SRD yang cocok dengan pencarian ini.
+                  </p>
+                ) : (
+                  filteredSrd.map((item) => (
+                    <div
+                      key={item.slug}
+                      className="flex items-center justify-between gap-2 rounded-md border border-border bg-abyss/75 px-2.5 py-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={item.iconUrl}
+                          alt={item.name}
+                          className="size-9 shrink-0 rounded border border-border bg-obsidian object-contain p-0.5"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <ItemDetailTooltip
+                              locale={locale}
+                              item={{
+                                name: item.name,
+                                category: item.category,
+                                rarity: item.rarity,
+                                weight: item.weightLb,
+                                description: item.descriptionId,
+                                damageDice: item.damageDice ?? null,
+                                damageType: item.damageType ?? null,
+                                armorClassBase: item.armorClassBase ?? null,
+                              }}
+                              className="font-semibold text-parchment truncate"
+                            >
+                              {item.name}
+                            </ItemDetailTooltip>
+                            {item.rarity !== "common" && (
+                              <Badge
+                                variant="outline"
+                                className="border-gold/40 bg-gold/10 px-1 py-0 text-[9px] capitalize text-gold-bright"
+                              >
+                                {item.rarity.replace("_", " ")}
+                              </Badge>
+                            )}
+                            <Badge
+                              variant="outline"
+                              className="border-amber-400/35 bg-amber-500/10 px-1.5 py-0 text-[9.5px] font-mono text-gold-bright"
+                            >
+                              {formatOfficialPriceGp(item.costGp)}
+                            </Badge>
+                          </div>
+                          <p className="text-[10.5px] text-ink-muted truncate">
+                            {item.category} · {item.weightLb} lb
+                            {item.damageDice ? ` · ${item.damageDice} ${item.damageType ?? ""}` : ""}
+                            {item.armorClassBase ? ` · AC ${item.armorClassBase}` : ""}
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="xs"
+                        disabled={isPending}
+                        onClick={() => handleAddOfficialCatalogItem(item)}
+                        className="bg-gold text-abyss font-semibold hover:bg-gold-bright shrink-0"
                       >
-                        {item.name}
-                      </ItemDetailTooltip>
-                      {item.rarity !== "common" && (
-                        <Badge
-                          variant="outline"
-                          className="border-gold/40 bg-gold/10 px-1 py-0 text-[9px] capitalize text-gold-bright"
-                        >
-                          {item.rarity.replace("_", " ")}
-                        </Badge>
-                      )}
+                        <Plus className="size-3" /> Tambah
+                      </Button>
                     </div>
-                    <p className="text-[11px] text-ink-muted capitalize">
-                      {item.category} · {Number(item.weight)} lb · {Number(item.cost_gp)} GP
-                    </p>
+                  ))
+                )}
+              </div>
+            </div>
+          ) : (
+            <form
+              onSubmit={handleCreateCustom}
+              style={{ WebkitOverflowScrolling: "touch" }}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y space-y-3 pr-1"
+            >
+              {/* Custom Item PNG Upload + Fallback Icon Preview */}
+              <div className="flex items-center gap-3 rounded-md border border-border bg-abyss/70 p-2.5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={cImageUrl || resolveItemIconUrl(cName || "item", cCategory)}
+                  alt="Preview ikon item"
+                  className="size-12 shrink-0 rounded-md border border-gold/40 bg-obsidian object-contain p-1"
+                />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-[11px] font-semibold text-parchment">
+                    Gambar Item (Opsional PNG/JPG)
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-gold/45 bg-gold/15 px-2.5 py-1 text-[11px] font-semibold text-gold-bright hover:bg-gold/25">
+                      {uploadingImg ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <Upload className="size-3" />
+                      )}
+                      {uploadingImg ? "Mengunggah…" : "Upload PNG"}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        disabled={uploadingImg}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleUploadCustomItemImage(f);
+                          e.currentTarget.value = "";
+                        }}
+                      />
+                    </label>
+                    {cImageUrl && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => setCImageUrl("")}
+                        className="h-6 px-1.5 text-[10.5px] text-ink-muted hover:text-crimson-soft"
+                      >
+                        <X className="size-3" /> Pakai Ikon Bawaan
+                      </Button>
+                    )}
                   </div>
                 </div>
-                <Button
-                  type="button"
-                  size="xs"
-                  disabled={isPending}
-                  onClick={() => handleAddSrd(item)}
-                  className="bg-gold text-abyss font-semibold hover:bg-gold-bright shrink-0"
-                >
-                  <Plus className="size-3" /> Add
-                </Button>
-              </div>
-              ))
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* Add Custom Item Modal */}
-      <Dialog open={customOpen} onOpenChange={setCustomOpen}>
-        <DialogContent className="border-border bg-obsidian text-parchment sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="font-display text-xl text-parchment">
-              Create Custom Item
-            </DialogTitle>
-            <DialogDescription className="text-ink-secondary">
-              Add custom loot, treasure, weapons, or campaign relics to your inventory.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleCreateCustom} className="space-y-3.5">
-            <div className="space-y-1">
-              <Label htmlFor="ci-name">Item Name</Label>
-              <Input
-                id="ci-name"
-                required
-                value={cName}
-                onChange={(e) => setCName(e.target.value)}
-                placeholder="Sunforged Blade"
-                className="bg-surface border-border"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label htmlFor="ci-cat">Category</Label>
-                <FantasySelect
-                  id="ci-cat"
-                  size="sm"
-                  value={cCategory}
-                  onValueChange={(v) => setCCategory(v as ItemCategory)}
-                  options={CATEGORIES.filter((c) => c.value !== "all").map((c) => ({
-                    value: c.value,
-                    label: c.label,
-                  }))}
-                />
               </div>
 
               <div className="space-y-1">
-                <Label htmlFor="ci-rar">Rarity</Label>
-                <FantasySelect
-                  id="ci-rar"
-                  size="sm"
-                  value={cRarity}
-                  onValueChange={(v) => setCRarity(v as ItemRarity)}
-                  options={[
-                    { value: "common", label: "Common" },
-                    { value: "uncommon", label: "Uncommon" },
-                    { value: "rare", label: "Rare" },
-                    { value: "very_rare", label: "Very Rare" },
-                    { value: "legendary", label: "Legendary" },
-                    { value: "artifact", label: "Artifact" },
-                  ]}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <Label htmlFor="ci-qty">Qty</Label>
+                <Label htmlFor="ci-name">Nama Item</Label>
                 <Input
-                  id="ci-qty"
-                  type="number"
-                  min={1}
-                  value={cQty}
-                  onChange={(e) => setCQty(Number(e.target.value) || 1)}
-                  className="bg-surface border-border font-mono"
+                  id="ci-name"
+                  required
+                  value={cName}
+                  onChange={(e) => setCName(e.target.value)}
+                  placeholder="Sunforged Blade"
+                  className="bg-surface border-border"
                 />
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="ci-wt">Weight (lb)</Label>
-                <Input
-                  id="ci-wt"
-                  type="number"
-                  step="0.1"
-                  min={0}
-                  value={cWeight}
-                  onChange={(e) => setCWeight(Number(e.target.value) || 0)}
-                  className="bg-surface border-border font-mono"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="ci-mag">Magic +</Label>
-                <Input
-                  id="ci-mag"
-                  type="number"
-                  min={0}
-                  max={5}
-                  value={cMagicBonus}
-                  onChange={(e) => setCMagicBonus(Number(e.target.value) || 0)}
-                  className="bg-surface border-border font-mono"
-                />
-              </div>
-            </div>
 
-            {cCategory === "weapon" && (
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label htmlFor="ci-dice">Damage Dice</Label>
+                  <Label htmlFor="ci-cat">Tipe / Kategori</Label>
+                  <FantasySelect
+                    id="ci-cat"
+                    size="sm"
+                    value={cCategory}
+                    onValueChange={(v) => setCCategory(v as ItemCategory)}
+                    options={CATEGORIES.filter(
+                      (c) => c.value !== "all" && c.value !== "quest",
+                    ).map((c) => ({
+                      value: c.value,
+                      label: c.label,
+                    }))}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="ci-rar">Rarity</Label>
+                  <FantasySelect
+                    id="ci-rar"
+                    size="sm"
+                    value={cRarity}
+                    onValueChange={(v) => setCRarity(v as ItemRarity)}
+                    options={[
+                      { value: "common", label: "Common (~100 GP)" },
+                      { value: "uncommon", label: "Uncommon (~400 GP)" },
+                      { value: "rare", label: "Rare (~2.500 GP)" },
+                      { value: "very_rare", label: "Very Rare (~20.000 GP)" },
+                      { value: "legendary", label: "Legendary" },
+                      { value: "artifact", label: "Artifact" },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor="ci-qty">Jumlah</Label>
                   <Input
-                    id="ci-dice"
-                    value={cDmgDice}
-                    onChange={(e) => setCDmgDice(e.target.value)}
-                    placeholder="1d8"
+                    id="ci-qty"
+                    type="number"
+                    min={1}
+                    value={cQty}
+                    onChange={(e) => setCQty(Number(e.target.value) || 1)}
                     className="bg-surface border-border font-mono"
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="ci-dtype">Damage Type</Label>
+                  <Label htmlFor="ci-price">Harga (GP)</Label>
                   <Input
-                    id="ci-dtype"
-                    value={cDmgType}
-                    onChange={(e) => setCDmgType(e.target.value)}
-                    placeholder="radiant"
-                    className="bg-surface border-border"
+                    id="ci-price"
+                    type="number"
+                    step="0.5"
+                    min={0}
+                    value={cPriceGp}
+                    onChange={(e) => setCPriceGp(Number(e.target.value) || 0)}
+                    className="bg-surface border-border font-mono"
                   />
                 </div>
-                <label className="flex items-center gap-2 text-xs text-ink-secondary">
-                  <input
-                    type="checkbox"
-                    checked={cFinesse}
-                    onChange={(e) => setCFinesse(e.target.checked)}
+                <div className="space-y-1">
+                  <Label htmlFor="ci-wt">Berat (lb)</Label>
+                  <Input
+                    id="ci-wt"
+                    type="number"
+                    step="0.1"
+                    min={0}
+                    value={cWeight}
+                    onChange={(e) => setCWeight(Number(e.target.value) || 0)}
+                    className="bg-surface border-border font-mono"
                   />
-                  Finesse
-                </label>
-                <label className="flex items-center gap-2 text-xs text-ink-secondary">
-                  <input
-                    type="checkbox"
-                    checked={cRanged}
-                    onChange={(e) => setCRanged(e.target.checked)}
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="ci-mag">Magic +</Label>
+                  <Input
+                    id="ci-mag"
+                    type="number"
+                    min={0}
+                    max={5}
+                    value={cMagicBonus}
+                    onChange={(e) => setCMagicBonus(Number(e.target.value) || 0)}
+                    className="bg-surface border-border font-mono"
                   />
-                  Ranged
-                </label>
+                </div>
               </div>
-            )}
 
-            {(cCategory === "armor" || cCategory === "shield") && (
+              {cCategory === "weapon" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="ci-dice">Dadu Damage</Label>
+                    <Input
+                      id="ci-dice"
+                      value={cDmgDice}
+                      onChange={(e) => setCDmgDice(e.target.value)}
+                      placeholder="1d8"
+                      className="bg-surface border-border font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="ci-dtype">Tipe Damage</Label>
+                    <Input
+                      id="ci-dtype"
+                      value={cDmgType}
+                      onChange={(e) => setCDmgType(e.target.value)}
+                      placeholder="radiant"
+                      className="bg-surface border-border"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-ink-secondary">
+                    <input
+                      type="checkbox"
+                      checked={cFinesse}
+                      onChange={(e) => setCFinesse(e.target.checked)}
+                    />
+                    Finesse
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-ink-secondary">
+                    <input
+                      type="checkbox"
+                      checked={cRanged}
+                      onChange={(e) => setCRanged(e.target.checked)}
+                    />
+                    Ranged
+                  </label>
+                </div>
+              )}
+
+              {(cCategory === "armor" || cCategory === "shield") && (
+                <div className="space-y-1">
+                  <Label htmlFor="ci-ac">Base AC</Label>
+                  <Input
+                    id="ci-ac"
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={cAcBase}
+                    onChange={(e) => setCAcBase(Number(e.target.value) || 10)}
+                    className="bg-surface border-border font-mono"
+                  />
+                </div>
+              )}
+
               <div className="space-y-1">
-                <Label htmlFor="ci-ac">Base AC</Label>
-                <Input
-                  id="ci-ac"
-                  type="number"
-                  min={1}
-                  max={30}
-                  value={cAcBase}
-                  onChange={(e) => setCAcBase(Number(e.target.value) || 10)}
-                  className="bg-surface border-border font-mono"
+                <Label htmlFor="ci-desc">Deskripsi</Label>
+                <Textarea
+                  id="ci-desc"
+                  rows={2}
+                  value={cDesc}
+                  onChange={(e) => setCDesc(e.target.value)}
+                  placeholder="Efek khusus atau cerita singkat item ini…"
+                  className="bg-surface border-border"
                 />
               </div>
-            )}
 
-            <div className="space-y-1">
-              <Label htmlFor="ci-desc">Description</Label>
-              <Textarea
-                id="ci-desc"
-                rows={2}
-                value={cDesc}
-                onChange={(e) => setCDesc(e.target.value)}
-                className="bg-surface border-border"
-              />
-            </div>
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setCustomOpen(false)}
-                className="border-border bg-surface"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={isPending}
-                className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
-              >
-                {isPending && <Loader2 className="size-4 animate-spin" />}
-                Save Item
-              </Button>
-            </DialogFooter>
-          </form>
+              <DialogFooter className="pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setAddItemOpen(false)}
+                  className="border-border bg-surface"
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isPending || uploadingImg}
+                  className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                >
+                  {isPending && <Loader2 className="size-4 animate-spin" />}
+                  Simpan Item
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
     </div>

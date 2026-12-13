@@ -3,6 +3,10 @@
 import { useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { getGlossaryEntry, type GlossaryBi } from "@/game/rules/glossary";
+import {
+  findBeginnerGlossaryCard,
+  type BeginnerGlossaryCard,
+} from "@/game/rules/glossary-guide";
 import { useI18n } from "@/lib/i18n/use-i18n";
 import { useTooltipPreferences } from "@/components/ui/tooltip-preferences-provider";
 import {
@@ -21,6 +25,10 @@ interface GlossaryTermProps {
   description?: string | GlossaryBi;
   /** Optional quick rule line */
   rule?: string | GlossaryBi;
+  /** Optional live cost/quota badge override (e.g. "Sisa 2/2 Gratis · Long Rest") */
+  costBadge?: string;
+  /** Optional explicit 4-row beginner card override */
+  guide?: Partial<BeginnerGlossaryCard>;
   children: React.ReactNode;
   className?: string;
   align?: "start" | "center" | "end";
@@ -33,15 +41,17 @@ function pickBi(val: string | GlossaryBi | undefined, locale: "id" | "en"): stri
 }
 
 /**
- * Baldur's Gate 3–inspired inline glossary term:
+ * Baldur's Gate 3–inspired inline glossary term (v1.34.0 — 4-Row Beginner Format):
  * Clean dotted underline (`underline decoration-dotted decoration-gold/50 underline-offset-4 cursor-help`)
- * with ZERO `?` icon clutter. Opens on desktop hover and mobile tap cleanly.
+ * displaying 4 concise, scannable rows: Apa Ini · Pakai Apa · Efek Utama · Tips.
  */
 export function GlossaryTerm({
   term,
   title,
   description,
   rule,
+  costBadge,
+  guide,
   children,
   className,
   align = "center",
@@ -52,6 +62,10 @@ export function GlossaryTerm({
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const entry = term ? getGlossaryEntry(term) : null;
+  const curated =
+    findBeginnerGlossaryCard(term) ??
+    findBeginnerGlossaryCard(pickBi(title, "id"));
+
   const resolvedTitle =
     pickBi(title, locale) || (entry ? entry.title[locale] : "");
   const resolvedDesc =
@@ -59,7 +73,12 @@ export function GlossaryTerm({
   const resolvedRule =
     pickBi(rule, locale) || (entry?.rule ? entry.rule[locale] : "");
 
-  if (!glossaryEnabled || !resolvedDesc) {
+  const whatIsIt = guide?.whatIsIt || curated?.whatIsIt || resolvedDesc;
+  const costAndReset = costBadge || guide?.costAndReset || curated?.costAndReset || "";
+  const mainEffect = guide?.mainEffect || curated?.mainEffect || resolvedRule || "";
+  const tip = guide?.tip || curated?.tip || "";
+
+  if (!glossaryEnabled || !whatIsIt) {
     return <span className={cn(className, "no-underline")}>{children}</span>;
   }
 
@@ -111,21 +130,57 @@ export function GlossaryTerm({
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
         onClick={(e) => e.stopPropagation()}
-        className="w-64 sm:w-72 max-h-[65dvh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-gold/45 bg-obsidian p-2.5 sm:p-3 text-parchment shadow-2xl space-y-1.5 text-left"
+        className="w-72 sm:w-80 max-h-[65dvh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-gold/50 bg-obsidian p-3 text-parchment shadow-2xl space-y-2 text-left"
       >
         {resolvedTitle && (
-          <p className="font-display text-xs font-bold text-gold-bright tracking-wide">
+          <p className="font-display text-xs font-bold text-gold-bright tracking-wide border-b border-gold/25 pb-1">
             {resolvedTitle}
           </p>
         )}
-        <p className="text-xs leading-relaxed text-parchment/95">
-          {resolvedDesc}
-        </p>
-        {resolvedRule && (
-          <p className="mt-1 rounded border border-gold/30 bg-abyss/85 px-2 py-1 font-mono text-[10.5px] text-gold-bright leading-snug flex items-start gap-1">
-            <Sparkles className="mt-0.5 size-3 shrink-0 text-gold" />
-            <span>{resolvedRule}</span>
-          </p>
+
+        {/* Baris 1: Apa Ini */}
+        <div className="space-y-0.5 text-[11px] leading-snug">
+          <span className="text-[9.5px] font-bold uppercase tracking-wider text-gold">
+            Apa Ini
+          </span>
+          <p className="text-parchment/95">{whatIsIt}</p>
+        </div>
+
+        {/* Baris 2: Pakai Apa */}
+        {costAndReset && (
+          <div className="space-y-0.5 text-[11px]">
+            <span className="block text-[9.5px] font-bold uppercase tracking-wider text-sky-300">
+              Pakai Apa
+            </span>
+            <span className="inline-flex items-center rounded border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-100">
+              {costAndReset}
+            </span>
+          </div>
+        )}
+
+        {/* Baris 3: Efek Utama */}
+        {mainEffect && (
+          <div className="space-y-0.5 text-[11px] leading-snug">
+            <span className="block text-[9.5px] font-bold uppercase tracking-wider text-emerald-300">
+              Efek Utama
+            </span>
+            <p className="rounded border border-emerald-400/30 bg-emerald-950/35 px-2 py-1 text-emerald-100">
+              • {mainEffect}
+            </p>
+          </div>
+        )}
+
+        {/* Baris 4: Tips / Catatan Penting */}
+        {tip && (
+          <div className="space-y-0.5 text-[10.5px] leading-snug">
+            <span className="block text-[9.5px] font-bold uppercase tracking-wider text-amber-300">
+              Tips Penting
+            </span>
+            <p className="rounded border border-gold/30 bg-abyss/85 px-2 py-1 text-amber-100/95 flex items-start gap-1">
+              <Sparkles className="mt-0.5 size-3 shrink-0 text-gold" />
+              <span>{tip}</span>
+            </p>
+          </div>
         )}
       </PopoverContent>
     </Popover>

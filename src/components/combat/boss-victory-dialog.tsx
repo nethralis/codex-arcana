@@ -131,7 +131,8 @@ export function BossVictoryDialog({
     activeCharacterId ??
     victory.playerStats.find((p) => p.userId === currentUserId)?.characterId ??
     null;
-  const claimedIds = claimedByVictory[victory.victoryId] ?? [];
+  const scopedVictoryClaimBucket = `${victory.encounterId}:${victory.victoryId}:${myCharacterId ?? "anon"}`;
+  const claimedIds = claimedByVictory[scopedVictoryClaimBucket] ?? [];
 
   const mvpItems = victory.lootPool.filter((it) => it.mvpOnly);
   const sharedItems = victory.lootPool.filter((it) => !it.mvpOnly);
@@ -194,6 +195,7 @@ export function BossVictoryDialog({
       try {
         const res = await claimBossVictoryLootAction({
           campaignId: victory.campaignId,
+          encounterId: victory.encounterId,
           characterId: myCharacterId,
           victoryId: victory.victoryId,
           lootId: item.lootId,
@@ -233,7 +235,7 @@ export function BossVictoryDialog({
         }
 
         if (res.data.claimed) {
-          markLootClaimed(victory.victoryId, item.lootId);
+          markLootClaimed(scopedVictoryClaimBucket, item.lootId);
           setOverweightState(null);
           toast.success(
             `🎁 ${item.quantity}× ${item.name} berhasil masuk ke Tas karaktermu!`,
@@ -293,6 +295,7 @@ export function BossVictoryDialog({
       >
         <DialogContent
           showCloseButton={false}
+          onTouchMove={(e) => e.stopPropagation()}
           onPointerDownOutside={(e) => {
             if (isCloseLocked) {
               e.preventDefault();
@@ -311,8 +314,8 @@ export function BossVictoryDialog({
           className={cn(
             "!flex !flex-col !overflow-hidden border-2 border-gold/65 bg-obsidian !p-0 !gap-0 text-parchment shadow-[0_24px_80px_rgba(0,0,0,0.94)]",
             isLandscapeFullscreen
-              ? "!w-[min(440px,92%)] !max-w-[440px] !h-[min(270px,86dvh)] !max-h-[88%]"
-              : "w-[95vw] max-w-2xl h-[78dvh] max-h-[620px]",
+              ? "!w-[min(460px,90%)] !max-w-[90%] !h-[86%] !max-h-[86%]"
+              : "w-[95vw] max-w-2xl h-[85dvh] max-h-[85dvh] sm:h-[78dvh] sm:max-h-[640px]",
           )}
         >
           {/* Fixed Super-Thin Header + Tabs (never shifts height or width when switching tabs!) */}
@@ -502,12 +505,13 @@ export function BossVictoryDialog({
             </div>
           </DialogHeader>
 
-          {/* Fixed-Size Internal Scrollable Body (iOS Safari smooth scroll + bottom padding so last Loot item is always reachable!) */}
+          {/* Fixed-Size Internal Scrollable Body (iOS Safari smooth scroll + stopPropagation so Battle Map never traps vertical swipe!) */}
           <div
+            onTouchMove={(e) => e.stopPropagation()}
             style={{ WebkitOverflowScrolling: "touch" }}
             className={cn(
               "flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden text-xs",
-              isLandscapeFullscreen ? "p-2.5 pb-5 space-y-2" : "p-3.5 pb-6 space-y-3",
+              isLandscapeFullscreen ? "p-2.5 pb-6 space-y-2" : "p-3.5 pb-8 space-y-3",
             )}
           >
             {tab === "summary" ? (

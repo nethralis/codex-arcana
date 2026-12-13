@@ -397,11 +397,21 @@ export function buildSuggestedBossLoot(maxCr: number): {
   };
 }
 
-/** Resolves a crisp icon path for any SRD/Rare/Quest item by name or category. */
+/** Resolves a crisp icon path for any SRD/Rare/Quest/Custom item by name, category, or custom `img:` tag. */
 export function resolveItemIconUrl(
   name: string,
   category?: string | null,
+  properties?: string[] | null,
 ): string {
+  if (Array.isArray(properties)) {
+    const imgProp = properties.find((p) => typeof p === "string" && p.startsWith("img:"));
+    if (imgProp) {
+      const url = imgProp.slice(4).trim();
+      if (url.startsWith("/") || url.startsWith("https://") || url.startsWith("http://")) {
+        return url;
+      }
+    }
+  }
   const lower = name.trim().toLowerCase();
   const exact = OFFICIAL_RARE_LOOT_CATALOG.find(
     (item) =>

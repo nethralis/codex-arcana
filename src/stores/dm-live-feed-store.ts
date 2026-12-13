@@ -50,6 +50,10 @@ interface DmLiveFeedState {
     status: "pending" | "approved" | "rejected",
   ) => void;
   removeProposal: (proposalId: string) => void;
+  reconcilePendingProposals: (
+    campaignId: string,
+    serverPending: PlayerActionProposal[],
+  ) => void;
   pushLog: (entry: LiveFeedEntry) => void;
   seedLogs: (entries: LiveFeedEntry[]) => void;
 }
@@ -74,6 +78,20 @@ export const useDmLiveFeedStore = create<DmLiveFeedState>((set) => ({
     set((state) => ({
       proposals: state.proposals.filter((p) => p.id !== proposalId),
     })),
+  reconcilePendingProposals: (campaignId, serverPending) =>
+    set((state) => {
+      const otherCampaign = state.proposals.filter(
+        (p) => p.campaignId !== campaignId || p.status !== "pending",
+      );
+      const normalized = serverPending.map((p) => ({
+        ...p,
+        campaignId,
+        status: "pending" as const,
+      }));
+      return {
+        proposals: [...normalized, ...otherCampaign].slice(0, MAX_PROPOSALS),
+      };
+    }),
   pushLog: (entry) =>
     set((state) => {
       if (state.liveLogs.some((item) => item.id === entry.id)) {

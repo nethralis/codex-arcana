@@ -46,11 +46,13 @@ import {
   resolveDefaultBattleMapUrl,
 } from "@/components/monsters/monster-sprites";
 import {
+  formatClassFeatureQuotaBadge,
   getActiveCombatClassFeatures,
   getDefaultWeaponProficienciesForClass,
   isWeaponProficientForClass,
   type ClassCombatFeatureId,
 } from "@/game/character/class-profiles";
+import { readClassFeatureUses, readFavoredEnemyUsed } from "@/game/combat/spell-duration";
 import { explainDiceFormulaForBeginners } from "@/game/combat/pity-rng";
 import type { CombatConditionOrigin } from "@/game/combat/condition-meta";
 import { CombatConditionBadge } from "@/components/combat/combat-condition-badge";
@@ -4794,31 +4796,48 @@ export function BattleMapPanel({
                               </div>
                               <div className="space-y-1 max-h-40 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                                 {unlockedClassFeatures.map((feat) => {
+                                  const cfUses = readClassFeatureUses(controlled.notes);
+                                  const usedCount =
+                                    feat.id === "ranger_hunters_mark"
+                                      ? Math.max(
+                                          cfUses[feat.id] ?? 0,
+                                          readFavoredEnemyUsed(controlled.notes),
+                                        )
+                                      : (cfUses[feat.id] ?? 0);
+                                  const quota = formatClassFeatureQuotaBadge(
+                                    feat,
+                                    controlledPc?.level ?? 1,
+                                    usedCount,
+                                  );
                                   const economyBlocked =
                                     !isDm &&
                                     ((feat.economy === "action" &&
                                       controlled.action_used) ||
                                       (feat.economy === "bonus_action" &&
                                         controlled.bonus_action_used));
+                                  const blocked = economyBlocked || (!isDm && quota.exhausted);
                                   return (
                                     <button
                                       key={feat.id}
                                       type="button"
-                                      disabled={isPending || economyBlocked}
+                                      disabled={isPending || blocked}
                                       onClick={() => {
                                         setClassTrayOpen(false);
                                         onActivateClassFeature(controlled, feat.id);
                                       }}
                                       className={cn(
                                         "flex w-full items-start justify-between gap-1.5 rounded-lg border px-2 py-1.5 text-left transition-colors",
-                                        economyBlocked
-                                          ? "border-border/50 bg-abyss/40 opacity-50 cursor-not-allowed"
+                                        blocked
+                                          ? "border-border/50 bg-abyss/40 opacity-55 cursor-not-allowed"
                                           : "border-gold/35 bg-abyss/90 hover:border-gold-bright hover:bg-gold/15",
                                       )}
                                     >
                                       <div className="min-w-0 flex-1">
                                         <p className="text-[10.5px] font-semibold text-parchment truncate">
                                           {feat.icon} {feat.name}
+                                        </p>
+                                        <p className="text-[9px] text-gold-bright/90 truncate">
+                                          {quota.label}
                                         </p>
                                         <p className="text-[9.5px] text-ink-secondary line-clamp-1">
                                           {feat.shortEffect}
@@ -4827,18 +4846,22 @@ export function BattleMapPanel({
                                       <span
                                         className={cn(
                                           "shrink-0 rounded px-1 py-0.5 text-[8.5px] font-bold uppercase",
-                                          feat.economy === "bonus_action"
-                                            ? "bg-amber-500/20 text-amber-200 border border-amber-400/40"
-                                            : feat.economy === "action"
-                                              ? "bg-emerald-500/20 text-emerald-200 border border-emerald-400/40"
-                                              : "bg-sky-500/20 text-sky-200 border border-sky-400/40",
+                                          quota.exhausted
+                                            ? "bg-surface text-ink-muted border border-border/60"
+                                            : feat.economy === "bonus_action"
+                                              ? "bg-amber-500/20 text-amber-200 border border-amber-400/40"
+                                              : feat.economy === "action"
+                                                ? "bg-emerald-500/20 text-emerald-200 border border-emerald-400/40"
+                                                : "bg-sky-500/20 text-sky-200 border border-sky-400/40",
                                         )}
                                       >
-                                        {feat.economy === "bonus_action"
-                                          ? "Bonus"
-                                          : feat.economy === "action"
-                                            ? "Aksi"
-                                            : "Gratis"}
+                                        {quota.exhausted
+                                          ? `0/${quota.max}`
+                                          : feat.economy === "bonus_action"
+                                            ? "Bonus"
+                                            : feat.economy === "action"
+                                              ? "Aksi"
+                                              : "Gratis"}
                                       </span>
                                     </button>
                                   );

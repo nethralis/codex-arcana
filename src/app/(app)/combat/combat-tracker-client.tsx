@@ -2613,6 +2613,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         mode: r.mode,
         modifier: r.attackBonus,
         total: r.attackTotal,
+        breakdown: r.attackBreakdown ?? undefined,
         outcomeLabel:
           r.outcome === "critical_hit"
             ? "CRITICAL HIT!"
@@ -3049,6 +3050,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           mode: r.mode,
           modifier: r.attackBonus,
           total: r.attackTotal,
+          breakdown: r.attackBreakdown ?? undefined,
           outcomeLabel: r.isCrit ? "CRITICAL HIT!" : "KENA!",
           outcomeTone: r.isCrit ? "crit" : "success",
           extraLine: pendingDmg.approved
@@ -3111,6 +3113,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         mode: r.mode,
         modifier: r.attackBonus,
         total: r.attackTotal,
+        breakdown: r.attackBreakdown ?? undefined,
         outcomeLabel:
           r.outcome === "critical_hit"
             ? "CRITICAL HIT!"
@@ -3378,6 +3381,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           ...res.data!.patch,
         },
       }));
+      if (res.data.spellSlots && comb.character_id) {
+        setLiveSpellSlots((prev) => ({
+          ...prev,
+          [comb.character_id!]: res.data!.spellSlots!,
+        }));
+      }
       if (useLandscapePortalStore.getState().isFullscreen) {
         useLandscapePortalStore
           .getState()
@@ -4048,6 +4057,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             mode: r.mode,
             modifier: r.attackBonus,
             total: r.attackTotal,
+            breakdown: r.attackBreakdown ?? undefined,
             outcomeLabel: r.isCrit ? "CRITICAL HIT!" : "KENA!",
             outcomeTone: r.isCrit ? "crit" : "success",
             extraLine: pendingDmg.approved
@@ -4100,9 +4110,13 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             mode: r.mode,
             modifier: r.attackBonus,
             total: r.attackTotal,
-            breakdown: r.isHit
-              ? `Damage: ${r.damageTotal} (${r.damageBreakdown ?? r.damageFormula})`
-              : `vs AC ${r.targetAc}`,
+            breakdown: r.attackBreakdown
+              ? r.isHit
+                ? `${r.attackBreakdown} · Damage: ${r.damageTotal} (${r.damageBreakdown ?? r.damageFormula})`
+                : `${r.attackBreakdown} vs AC ${r.targetAc}`
+              : r.isHit
+                ? `Damage: ${r.damageTotal} (${r.damageBreakdown ?? r.damageFormula})`
+                : `vs AC ${r.targetAc}`,
             outcomeLabel: r.isCrit
               ? `CRITICAL HIT! -${r.damageTotal} HP`
               : r.isHit

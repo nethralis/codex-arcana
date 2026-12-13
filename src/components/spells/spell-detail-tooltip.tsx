@@ -10,6 +10,7 @@ import {
   translateSpellHigherLevel,
 } from "@/lib/i18n/srd-id";
 import { formatRangeFeetTooltip } from "@/game/rules/grid-units";
+import { buildBeginnerSpellGuide } from "@/game/rules/glossary-guide";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -78,6 +79,17 @@ export function SpellDetailTooltip({
   const durationLabel = spell.duration
     ? `${spell.concentration ? "Concentration, " : ""}${translateDuration(spell.duration, locale)}`
     : null;
+  const beginnerGuide = buildBeginnerSpellGuide({
+    name: spell.name,
+    slug: spell.slug,
+    level: spell.level,
+    castingTime: spell.castingTime,
+    rangeText: spell.rangeText,
+    duration: spell.duration,
+    concentration: spell.concentration,
+    ritual: spell.ritual,
+    description: translatedDesc,
+  });
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -161,40 +173,70 @@ export function SpellDetailTooltip({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5 rounded border border-border bg-abyss/80 px-2.5 py-2 text-[10.5px]">
-          <div>
-            <span className="text-ink-muted">Waktu Rapal: </span>
-            <span className="font-medium text-parchment">{castTimeLabel}</span>
+        <div className="space-y-1.5 text-[11px] leading-snug">
+          {/* 1. Apa Ini */}
+          <div className="rounded border border-border/60 bg-abyss/60 px-2 py-1.5">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-ink-muted block">
+              Apa Ini
+            </span>
+            <p className="text-parchment/95 mt-0.5">{beginnerGuide.whatIsIt}</p>
           </div>
-          <div>
-            <span className="text-ink-muted">Range: </span>
-            <GlossaryTerm
-              term="sq"
-              className="font-medium text-parchment"
-            >
-              <span title={formatRangeFeetTooltip(spell.rangeText, locale)}>
-                {rangeLabel}
+
+          {/* 2. Pakai Apa + Waktu Rapal / Range / Durasi */}
+          <div className="rounded border border-gold/25 bg-gold/5 px-2 py-1.5 space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-gold">
+                Pakai Apa:
               </span>
-            </GlossaryTerm>
-          </div>
-          {durationLabel && (
-            <div className="col-span-2">
-              <span className="text-ink-muted">Durasi: </span>
-              <span className="font-medium text-parchment">{durationLabel}</span>
+              <span className="rounded border border-gold/30 bg-obsidian/80 px-1.5 py-0.5 text-[10px] font-semibold text-gold-bright">
+                {beginnerGuide.costAndReset}
+              </span>
             </div>
-          )}
+            <div className="grid grid-cols-2 gap-1 text-[10px] pt-0.5">
+              <div>
+                <span className="text-ink-muted">Rapal: </span>
+                <span className="font-medium text-parchment">{castTimeLabel}</span>
+              </div>
+              <div>
+                <span className="text-ink-muted">Range: </span>
+                <GlossaryTerm term="sq" className="font-medium text-parchment">
+                  <span title={formatRangeFeetTooltip(spell.rangeText, locale)}>
+                    {rangeLabel}
+                  </span>
+                </GlossaryTerm>
+              </div>
+              {durationLabel && (
+                <div className="col-span-2">
+                  <span className="text-ink-muted">Durasi: </span>
+                  <span className="font-medium text-parchment">{durationLabel}</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 3. Efek Utama */}
+          <div className="rounded border border-emerald-500/25 bg-emerald-950/20 px-2 py-1.5">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-300 block">
+              Efek Utama
+            </span>
+            <p className="text-parchment/95 mt-0.5">• {beginnerGuide.mainEffect}</p>
+          </div>
+
+          {/* 4. Tips Penting */}
+          <div className="rounded border border-sky-500/25 bg-sky-950/20 px-2 py-1.5">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-sky-300 block">
+              Tips Penting
+            </span>
+            <p className="text-sky-100/90 mt-0.5">{beginnerGuide.tip}</p>
+          </div>
         </div>
 
-        <p className="text-xs leading-relaxed text-parchment/95">
-          {translatedDesc}
-        </p>
-
         {translatedHigher && (
-          <div className="rounded border border-gold/30 bg-gold/5 px-2.5 py-1.5 text-[11px] leading-snug">
+          <div className="rounded border border-gold/30 bg-gold/5 px-2.5 py-1.5 text-[10.5px] leading-snug">
             <span className="font-semibold text-gold">
               {locale === "en"
-                ? "Using a Higher-Level Spell Slot: "
-                : "Memakai Spell Slot Level Lebih Tinggi: "}
+                ? "Higher-Level Slot: "
+                : "Slot Lebih Tinggi: "}
             </span>
             <span className="text-ink-secondary">{translatedHigher}</span>
           </div>

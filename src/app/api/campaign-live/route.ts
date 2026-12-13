@@ -1,11 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  createAdminSupabaseClient,
+  createServerSupabaseClient,
+} from "@/lib/supabase/server";
 import { getCampaignSkillCheckRequests } from "@/lib/data/skill-checks-data";
 import { getActiveCampaignHandouts } from "@/lib/data/handouts-data";
 import {
   getCampaignLiveExtras,
   getPlayerCharacterHudSnapshot,
 } from "@/lib/data/player-hud-data";
+import {
+  readEncounterPendingAttackRequests,
+  readEncounterPendingDamageRolls,
+  type PendingDamageRoll,
+  type PersistedPendingAttackRequest,
+} from "@/game/combat/duel-rules";
 
 export const dynamic = "force-dynamic";
 
@@ -96,6 +105,58 @@ export async function GET(req: NextRequest) {
     activePlayerCharacter?.id ?? null,
   );
 
+  // Hydrate persisted DM pending approvals (attacks, stage-2 damage rolls, exploration proposals)
+  // so switching tabs / reconnects NEVER lose a player's submission!
+  let pendingAttackRequests: PersistedPendingAttackRequest[] = [];
+  let pendingDamageApprovals: PendingDamageRoll[] = [];
+  const pendingProposals: Record<string, unknown>[] = [];
+
+  if (isDm) {
+    try {
+      const admin = createAdminSupabaseClient();
+      const fifteenMinAgo = new Date(Date.now() - 15 * 60_000).toISOString();
+      const [encDescRes, pendingPropRes] = await Promise.all([
+        extras.activeEncounterId
+          ? admin
+              .from("encounters")
+              .select("description")
+              .eq("id", extras.activeEncounterId)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+        admin
+          .from("activity_log")
+          .select("summary")
+          .eq("campaign_id", campaignId)
+          .eq("verb", "proposal.pending")
+          .gte("created_at", fifteenMinAgo)
+          .order("created_at", { ascending: false })
+          .limit(15),
+      ]);
+
+      if (encDescRes.data?.description) {
+        pendingAttackRequests = readEncounterPendingAttackRequests(
+          encDescRes.data.description,
+        );
+        pendingDamageApprovals = readEncounterPendingDamageRolls(
+          encDescRes.data.description,
+        ).filter((d) => !d.approved);
+      }
+
+      for (const row of pendingPropRes.data ?? []) {
+        try {
+          const parsed = JSON.parse(row.summary) as Record<string, unknown>;
+          if (parsed && typeof parsed.id === "string") {
+            pendingProposals.push({ ...parsed, status: "pending" });
+          }
+        } catch {
+          // Ignore malformed log entry
+        }
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
   return NextResponse.json(
     {
       ok: true,
@@ -116,6 +177,13 @@ export async function GET(req: NextRequest) {
       activeHandouts,
       partyMembers,
       activePlayerCharacter,
+      ...(isDm
+        ? {
+            pendingAttackRequests,
+            pendingDamageApprovals,
+            pendingProposals,
+          }
+        : {}),
     },
     {
       headers: {

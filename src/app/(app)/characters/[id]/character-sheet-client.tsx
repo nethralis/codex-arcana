@@ -1561,6 +1561,7 @@ export function CharacterSheetClient({
           <InventoryTab
             character={character}
             isOwner={isOwner}
+            isCampaignDm={sheet.isCampaignDm}
             strengthScore={liveAbilities.str}
             inventory={liveInventory}
             compendiumItems={sheet.compendiumItems}

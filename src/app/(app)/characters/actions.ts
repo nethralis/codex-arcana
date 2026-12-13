@@ -36,7 +36,13 @@ import {
   normalizeConditionList,
   pruneActiveSpellEffectsForConditions,
 } from "@/game/combat/spell-duration";
-import type { Database, ItemCategory, ItemRarity, Json } from "@/types/database";
+import {
+  buildHomebrewSpellDescription,
+  buildHomebrewSpellSlug,
+  HOMEBREW_ALL_CASTER_CLASSES,
+  HOMEBREW_SPELL_SCHOOLS,
+} from "@/game/spells/homebrew-spell";
+import type { Database, ItemCategory, ItemRarity, Json, SpellRow, SpellSchool } from "@/types/database";
 
 async function syncCharacterToActiveCombats(
   characterId: string,
@@ -1227,13 +1233,99 @@ export async function deleteCharacterAction(
 // Inventory & Equipment Mutations
 // =============================================================================
 
+async function checkCharacterInventoryPermission(characterId: string): Promise<{
+  ok: boolean;
+  error?: string;
+  isDm: boolean;
+  isOwner: boolean;
+  campaignId: string | null;
+  userId?: string;
+}> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return {
+      ok: false,
+      error: "Kamu harus masuk terlebih dahulu.",
+      isDm: false,
+      isOwner: false,
+      campaignId: null,
+    };
+  }
+
+  const admin = createAdminSupabaseClient();
+  const { data: char } = await admin
+    .from("characters")
+    .select("id, owner_id, campaign_id")
+    .eq("id", characterId)
+    .maybeSingle();
+
+  if (!char) {
+    return {
+      ok: false,
+      error: "Karakter tidak ditemukan.",
+      isDm: false,
+      isOwner: false,
+      campaignId: null,
+    };
+  }
+
+  const isOwner = char.owner_id === user.id;
+  let campaignId = char.campaign_id;
+  if (!campaignId) {
+    const { data: link } = await admin
+      .from("campaign_members")
+      .select("campaign_id")
+      .eq("character_id", characterId)
+      .limit(1)
+      .maybeSingle();
+    campaignId = link?.campaign_id ?? null;
+  }
+
+  let isDm = false;
+  if (campaignId) {
+    const { data: member } = await admin
+      .from("campaign_members")
+      .select("role")
+      .eq("campaign_id", campaignId)
+      .eq("user_id", user.id)
+      .maybeSingle();
+    isDm = member?.role === "dm";
+  }
+
+  if (!isDm && !isOwner) {
+    return {
+      ok: false,
+      error: "Kamu tidak memiliki izin mengubah inventaris karakter ini.",
+      isDm: false,
+      isOwner: false,
+      campaignId,
+      userId: user.id,
+    };
+  }
+
+  return { ok: true, isDm, isOwner, campaignId, userId: user.id };
+}
+
 export async function addSrdItemToCharacterAction(
   characterId: string,
   itemId: string,
   quantity = 1,
 ): Promise<CharacterActionResult> {
+  const perm = await checkCharacterInventoryPermission(characterId);
+  if (!perm.ok) return { ok: false, error: perm.error ?? "Akses ditolak." };
+  if (!perm.isDm) {
+    return {
+      ok: false,
+      error:
+        "Hanya DM yang dapat menambahkan item secara manual. Pemain mendapatkan item dari Toko atau diberikan oleh DM.",
+    };
+  }
+
   const qty = Math.min(Math.max(Math.trunc(quantity), 1), 999);
-  const supabase = await createServerSupabaseClient();
+  const admin = createAdminSupabaseClient();
 
   // Support guaranteed built-in Essential SRD fallback items seamlessly
   const essential = findEssentialSrdItemById(itemId);
@@ -1241,7 +1333,7 @@ export async function addSrdItemToCharacterAction(
     const addQty = essential.defaultQuantity > 1 && qty === 1
       ? essential.defaultQuantity
       : qty;
-    const { data: existingByName } = await supabase
+    const { data: existingByName } = await admin
       .from("character_inventory")
       .select("id, quantity")
       .eq("character_id", characterId)
@@ -1250,13 +1342,13 @@ export async function addSrdItemToCharacterAction(
       .maybeSingle();
 
     if (existingByName) {
-      const { error } = await supabase
+      const { error } = await admin
         .from("character_inventory")
         .update({ quantity: Math.min(9999, existingByName.quantity + addQty) })
         .eq("id", existingByName.id);
       if (error) return { ok: false, error: error.message };
     } else {
-      const { error } = await supabase.from("character_inventory").insert({
+      const { error } = await admin.from("character_inventory").insert({
         character_id: characterId,
         name: essential.name,
         category: essential.category,
@@ -1269,10 +1361,11 @@ export async function addSrdItemToCharacterAction(
       });
       if (error) return { ok: false, error: error.message };
     }
+    revalidatePath(`/characters/${characterId}`);
     return { ok: true };
   }
 
-  const { data: item } = await supabase
+  const { data: item } = await admin
     .from("items")
     .select("*")
     .eq("id", itemId)
@@ -1280,7 +1373,7 @@ export async function addSrdItemToCharacterAction(
 
   if (!item) return { ok: false, error: "Item not found in SRD catalog." };
 
-  const { data: existing } = await supabase
+  const { data: existing } = await admin
     .from("character_inventory")
     .select("id, quantity")
     .eq("character_id", characterId)
@@ -1289,13 +1382,13 @@ export async function addSrdItemToCharacterAction(
     .maybeSingle();
 
   if (existing && item.category !== "armor" && item.category !== "shield" && item.category !== "weapon") {
-    const { error } = await supabase
+    const { error } = await admin
       .from("character_inventory")
       .update({ quantity: existing.quantity + qty })
       .eq("id", existing.id);
     if (error) return { ok: false, error: error.message };
   } else {
-    const { error } = await supabase.from("character_inventory").insert({
+    const { error } = await admin.from("character_inventory").insert({
       character_id: characterId,
       item_id: item.id,
       name: item.name,
@@ -1317,6 +1410,7 @@ export async function addSrdItemToCharacterAction(
     if (error) return { ok: false, error: error.message };
   }
 
+  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -1359,6 +1453,16 @@ export async function addCustomInventoryItemAction(
   characterId: string,
   input: CustomItemInput,
 ): Promise<CharacterActionResult> {
+  const perm = await checkCharacterInventoryPermission(characterId);
+  if (!perm.ok) return { ok: false, error: perm.error ?? "Akses ditolak." };
+  if (!perm.isDm) {
+    return {
+      ok: false,
+      error:
+        "Hanya DM yang dapat menambahkan item kustom secara manual. Pemain mendapatkan item dari Toko atau diberikan oleh DM.",
+    };
+  }
+
   const parsed = customItemSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -1367,9 +1471,9 @@ export async function addCustomInventoryItemAction(
     };
   }
   const d = parsed.data;
-  const supabase = await createServerSupabaseClient();
+  const admin = createAdminSupabaseClient();
 
-  const { error } = await supabase.from("character_inventory").insert({
+  const { error } = await admin.from("character_inventory").insert({
     character_id: characterId,
     name: d.name,
     category: d.category as ItemCategory,
@@ -1388,6 +1492,7 @@ export async function addCustomInventoryItemAction(
   });
 
   if (error) return { ok: false, error: error.message };
+  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
 }
 
@@ -1396,8 +1501,11 @@ export async function toggleEquipInventoryItemAction(
   inventoryId: string,
   equipped: boolean,
 ): Promise<CharacterActionResult> {
-  const supabase = await createServerSupabaseClient();
-  const { data: target } = await supabase
+  const perm = await checkCharacterInventoryPermission(characterId);
+  if (!perm.ok) return { ok: false, error: perm.error ?? "Akses ditolak." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: target } = await admin
     .from("character_inventory")
     .select("id, category")
     .eq("id", inventoryId)
@@ -1408,14 +1516,14 @@ export async function toggleEquipInventoryItemAction(
 
   // Unequip any existing armor/shield of the same slot when equipping a new one
   if (equipped && (target.category === "armor" || target.category === "shield")) {
-    await supabase
+    await admin
       .from("character_inventory")
       .update({ equipped: false })
       .eq("character_id", characterId)
       .eq("category", target.category);
   }
 
-  const { error } = await supabase
+  const { error } = await admin
     .from("character_inventory")
     .update({ equipped })
     .eq("id", inventoryId)
@@ -1433,28 +1541,31 @@ export async function updateInventoryQuantityAction(
   quantity: number,
   usageContext?: string,
 ): Promise<CharacterActionResult> {
-  const nextQty = Math.trunc(quantity);
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const perm = await checkCharacterInventoryPermission(characterId);
+  if (!perm.ok) return { ok: false, error: perm.error ?? "Akses ditolak." };
 
-  const [existingItemRes, charMetaRes] = await Promise.all([
-    supabase
-      .from("character_inventory")
-      .select("name, quantity, category")
-      .eq("id", inventoryId)
-      .eq("character_id", characterId)
-      .maybeSingle(),
-    supabase
-      .from("characters")
-      .select("campaign_id")
-      .eq("id", characterId)
-      .maybeSingle(),
-  ]);
+  const nextQty = Math.trunc(quantity);
+  const admin = createAdminSupabaseClient();
+
+  const { data: existing } = await admin
+    .from("character_inventory")
+    .select("name, quantity, category")
+    .eq("id", inventoryId)
+    .eq("character_id", characterId)
+    .maybeSingle();
+
+  if (!existing) return { ok: false, error: "Item tidak ditemukan di inventaris." };
+
+  if (!perm.isDm && nextQty > existing.quantity) {
+    return {
+      ok: false,
+      error:
+        "Hanya DM yang dapat menambah jumlah item secara manual. Pemain dapat mengurangi, memakai, atau membuang item.",
+    };
+  }
 
   if (nextQty <= 0) {
-    const { error } = await supabase
+    const { error } = await admin
       .from("character_inventory")
       .delete()
       .eq("id", inventoryId)
@@ -1462,7 +1573,7 @@ export async function updateInventoryQuantityAction(
     if (error) return { ok: false, error: error.message };
     await recomputeAndSaveArmorClass(characterId);
   } else {
-    const { error } = await supabase
+    const { error } = await admin
       .from("character_inventory")
       .update({ quantity: Math.min(nextQty, 9999) })
       .eq("id", inventoryId)
@@ -1471,16 +1582,14 @@ export async function updateInventoryQuantityAction(
   }
 
   // Automatically record item consumption in Character History ("Riwayat Aksi & Item")
-  const existing = existingItemRes.data;
-  if (existing && nextQty < existing.quantity) {
+  if (nextQty < existing.quantity) {
     const usedDelta = existing.quantity - Math.max(0, nextQty);
     const ctx = usageContext?.trim()
       ? ` ${usageContext.trim()}`
       : " (dipakai dari Tas Karakter)";
-    const admin = createAdminSupabaseClient();
     await admin.from("activity_log").insert({
-      campaign_id: charMetaRes.data?.campaign_id ?? null,
-      actor_id: user?.id ?? null,
+      campaign_id: perm.campaignId ?? null,
+      actor_id: perm.userId ?? null,
       verb: "character.item_used",
       entity_type: "character",
       entity_id: characterId,
@@ -1496,8 +1605,11 @@ export async function removeInventoryItemAction(
   characterId: string,
   inventoryId: string,
 ): Promise<CharacterActionResult> {
-  const supabase = await createServerSupabaseClient();
-  const { error } = await supabase
+  const perm = await checkCharacterInventoryPermission(characterId);
+  if (!perm.ok) return { ok: false, error: perm.error ?? "Akses ditolak." };
+
+  const admin = createAdminSupabaseClient();
+  const { error } = await admin
     .from("character_inventory")
     .delete()
     .eq("id", inventoryId)
@@ -1838,8 +1950,7 @@ export async function addSpellToCharacterAction(
     }
   }
 
-  const supabase = await createServerSupabaseClient();
-  const { error } = await supabase.from("character_spells").upsert(
+  const { error } = await admin.from("character_spells").upsert(
     {
       character_id: characterId,
       spell_id: spellId,
@@ -1848,6 +1959,8 @@ export async function addSpellToCharacterAction(
     { onConflict: "character_id,spell_id" },
   );
   if (error) return { ok: false, error: error.message };
+  revalidatePath(`/characters/${characterId}`);
+  revalidatePath("/spells");
   return { ok: true };
 }
 
@@ -1955,5 +2068,142 @@ export async function toggleGlobalSpellFavoriteAction(
     if (error) return { ok: false, error: error.message };
   }
 
+  return { ok: true };
+}
+
+const createCustomSpellSchema = z.object({
+  name: z.string().trim().min(2, "Nama Spell minimal 2 karakter").max(100),
+  level: z.number().int().min(0).max(9),
+  school: z.enum(HOMEBREW_SPELL_SCHOOLS as unknown as [SpellSchool, ...SpellSchool[]]),
+  castingTime: z.string().trim().min(1).max(60),
+  rangeText: z.string().trim().min(1).max(60),
+  components: z.string().trim().min(1).max(80).default("V, S"),
+  duration: z.string().trim().min(1).max(60),
+  concentration: z.boolean().default(false),
+  ritual: z.boolean().default(false),
+  effectKind: z.enum(["damage", "heal", "utility"]).default("damage"),
+  diceFormula: z.string().trim().max(60).optional(),
+  classes: z.array(z.string().trim().toLowerCase()).optional(),
+  description: z.string().trim().min(4, "Isi deskripsi efek Spell").max(3000),
+  higherLevel: z.string().trim().max(1000).optional(),
+});
+
+export type CreateCustomSpellInput = z.infer<typeof createCustomSpellSchema>;
+
+export async function createCustomSpellAction(
+  input: CreateCustomSpellInput,
+): Promise<CharacterActionResult<{ spell: SpellRow }>> {
+  const parsed = createCustomSpellSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Data Spell kustom tidak valid.",
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: dmRows } = await admin
+    .from("campaign_members")
+    .select("campaign_id")
+    .eq("user_id", user.id)
+    .eq("role", "dm")
+    .limit(1);
+
+  if (!dmRows || dmRows.length === 0) {
+    return {
+      ok: false,
+      error: "Hanya Dungeon Master (DM) yang dapat membuat Spell Kustom (Homebrew).",
+    };
+  }
+
+  const d = parsed.data;
+  const slug = buildHomebrewSpellSlug(d.name);
+  const fullDesc = buildHomebrewSpellDescription({
+    description: d.description,
+    diceFormula: d.diceFormula,
+    effectKind: d.effectKind,
+    rangeText: d.rangeText,
+  });
+  const classList =
+    d.classes && d.classes.length > 0
+      ? d.classes
+      : [...HOMEBREW_ALL_CASTER_CLASSES];
+
+  const { data: created, error } = await admin
+    .from("spells")
+    .insert({
+      ruleset_id: "dnd5e-2024",
+      source_id: "homebrew",
+      slug,
+      name: d.name,
+      level: d.level,
+      school: d.school,
+      casting_time: d.castingTime,
+      range_text: d.rangeText,
+      components: d.components || "V, S",
+      duration: d.duration,
+      concentration: d.concentration,
+      ritual: d.ritual,
+      classes: classList,
+      description: fullDesc,
+      higher_level: d.higherLevel?.trim() || null,
+    })
+    .select("*")
+    .single();
+
+  if (error || !created) {
+    return {
+      ok: false,
+      error: error?.message ?? "Gagal menyimpan Spell Kustom.",
+    };
+  }
+
+  revalidatePath("/spells");
+  revalidatePath("/compendium");
+  revalidatePath("/monsters");
+  revalidatePath("/combat");
+  revalidatePath("/characters");
+  return { ok: true, data: { spell: created } };
+}
+
+export async function deleteCustomSpellAction(
+  spellId: string,
+): Promise<CharacterActionResult> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: dmRows } = await admin
+    .from("campaign_members")
+    .select("campaign_id")
+    .eq("user_id", user.id)
+    .eq("role", "dm")
+    .limit(1);
+
+  if (!dmRows || dmRows.length === 0) {
+    return { ok: false, error: "Hanya DM yang dapat menghapus Spell Kustom." };
+  }
+
+  const { error } = await admin
+    .from("spells")
+    .delete()
+    .eq("id", spellId)
+    .eq("source_id", "homebrew");
+
+  if (error) return { ok: false, error: error.message };
+
+  revalidatePath("/spells");
+  revalidatePath("/compendium");
+  revalidatePath("/monsters");
+  revalidatePath("/combat");
   return { ok: true };
 }

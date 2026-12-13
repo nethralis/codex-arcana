@@ -1486,9 +1486,10 @@ export function PlayerActionHub({
                   setShopNoticeOpen(false);
                   setShopModalOpen(true);
                 }}
-                className="w-full bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90"
+                className="w-full min-w-0 max-w-full bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90"
               >
-                <Store className="size-4" /> Buka Toko &amp; Belanja Sekarang
+                <Store className="size-4 shrink-0" />
+                <span className="truncate min-w-0">Buka Toko / Belanja</span>
               </Button>
             ) : (
               <p className="rounded border border-amber-500/40 bg-amber-950/30 p-2.5 text-xs text-amber-200">
@@ -1970,10 +1971,10 @@ export function PlayerActionHub({
                           setHubOpen(false);
                           setShopModalOpen(true);
                         }}
-                        className="w-full bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90"
+                        className="w-full min-w-0 max-w-full bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90"
                       >
-                        <Store className="size-3.5" />
-                        Belanja di {effectiveShopCatalog.name.id}
+                        <Store className="size-3.5 shrink-0" />
+                        <span className="truncate min-w-0">Buka Toko / Belanja</span>
                       </Button>
                     </div>
                   )}

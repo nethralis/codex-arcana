@@ -2,22 +2,39 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { BookOpen, Check, ChevronDown, Plus, Search, SlidersHorizontal, Star } from "lucide-react";
+import {
+  BookOpen,
+  Check,
+  ChevronDown,
+  Loader2,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Star,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import type { SpellbookPageData } from "@/lib/data/character-data";
-import type { SpellRow } from "@/types/database";
+import type { SpellRow, SpellSchool } from "@/types/database";
 import {
   addSpellToCharacterAction,
+  createCustomSpellAction,
+  deleteCustomSpellAction,
   toggleGlobalSpellFavoriteAction,
 } from "@/app/(app)/characters/actions";
+import type { HomebrewSpellEffectKind } from "@/game/spells/homebrew-spell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { FantasySelect } from "@/components/ui/fantasy-select";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -91,6 +108,83 @@ export function SpellbookBrowser({
     data.myCharacters[0]?.id ?? "",
   );
   const [detailSpell, setDetailSpell] = useState<SpellRow | null>(null);
+
+  // Create Custom Homebrew Spell modal (DM-only)
+  const [createOpen, setCreateOpen] = useState(false);
+  const [hbName, setHbName] = useState("");
+  const [hbLevel, setHbLevel] = useState<number>(1);
+  const [hbSchool, setHbSchool] = useState<SpellSchool>("Evocation");
+  const [hbCastingTime, setHbCastingTime] = useState("Action");
+  const [hbRange, setHbRange] = useState("60 feet");
+  const [hbDuration, setHbDuration] = useState("Instantaneous");
+  const [hbComponents, setHbComponents] = useState("V, S");
+  const [hbConcentration, setHbConcentration] = useState(false);
+  const [hbRitual, setHbRitual] = useState(false);
+  const [hbEffectKind, setHbEffectKind] =
+    useState<HomebrewSpellEffectKind>("damage");
+  const [hbDiceFormula, setHbDiceFormula] = useState("2d6 fire");
+  const [hbDescription, setHbDescription] = useState("");
+  const [hbHigherLevel, setHbHigherLevel] = useState("");
+
+  function resetHomebrewForm() {
+    setHbName("");
+    setHbLevel(1);
+    setHbSchool("Evocation");
+    setHbCastingTime("Action");
+    setHbRange("60 feet");
+    setHbDuration("Instantaneous");
+    setHbComponents("V, S");
+    setHbConcentration(false);
+    setHbRitual(false);
+    setHbEffectKind("damage");
+    setHbDiceFormula("2d6 fire");
+    setHbDescription("");
+    setHbHigherLevel("");
+  }
+
+  function handleCreateCustomSpell(e: React.FormEvent) {
+    e.preventDefault();
+    startTransition(async () => {
+      const res = await createCustomSpellAction({
+        name: hbName,
+        level: hbLevel,
+        school: hbSchool,
+        castingTime: hbCastingTime,
+        rangeText: hbRange,
+        components: hbComponents,
+        duration: hbDuration,
+        concentration: hbConcentration,
+        ritual: hbRitual,
+        effectKind: hbEffectKind,
+        diceFormula: hbDiceFormula,
+        description: hbDescription,
+        higherLevel: hbHigherLevel,
+      });
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal membuat Spell Kustom.");
+        return;
+      }
+      toast.success(
+        `✨ Spell Kustom "${hbName}" tersimpan! Sekarang bisa dipakai Monster/Boss & diberikan ke pemain.`,
+      );
+      resetHomebrewForm();
+      setCreateOpen(false);
+      router.refresh();
+    });
+  }
+
+  function handleDeleteHomebrewSpell(spell: SpellRow) {
+    startTransition(async () => {
+      const res = await deleteCustomSpellAction(spell.id);
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal menghapus Spell Kustom.");
+        return;
+      }
+      toast.success(`Spell Kustom "${spell.name}" dihapus.`);
+      setDetailSpell(null);
+      router.refresh();
+    });
+  }
 
   const favoriteSet = useMemo(
     () => new Set(data.favoriteSpellIds),
@@ -268,11 +362,32 @@ export function SpellbookBrowser({
                     onValueChange={setTargetCharacterId}
                     options={data.myCharacters.map((c) => ({
                       value: c.id,
-                      label: `${c.name} (Lv ${c.level})`,
+                      label: c.isPartyCharacter
+                        ? `${c.name} (Lv ${c.level} · Party)`
+                        : `${c.name} (Lv ${c.level})`,
                     }))}
                   />
                 </div>
               </div>
+            )}
+
+            {data.isDm && (
+              <ActionTooltip
+                title="Buat Spell Homebrew"
+                content="Buat Spell kustom milikmu sendiri untuk Spellbook, Monster/Boss, atau hadiah ke pemain."
+              >
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    resetHomebrewForm();
+                    setCreateOpen(true);
+                  }}
+                  className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                >
+                  <Plus className="size-4" /> Spell Kustom
+                </Button>
+              </ActionTooltip>
             )}
           </div>
         </div>
@@ -306,7 +421,7 @@ export function SpellbookBrowser({
             options={[
               { value: "all", label: t.spells.allLevels },
               { value: "0", label: t.spells.cantripOption },
-              ...[1, 2, 3, 4, 5].map((lvl) => ({
+              ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((lvl) => ({
                 value: String(lvl),
                 label: `${t.spells.levelPrefix} ${lvl}`,
               })),
@@ -393,6 +508,14 @@ export function SpellbookBrowser({
                     </button>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {sp.source_id === "homebrew" && (
+                        <Badge
+                          variant="outline"
+                          className="border-fuchsia-400/50 bg-fuchsia-500/15 text-[10px] font-semibold text-fuchsia-200"
+                        >
+                          <Sparkles className="mr-0.5 size-2.5" /> Homebrew
+                        </Badge>
+                      )}
                       <Badge
                         variant="outline"
                         className="border-gold/30 text-[10px] text-gold"
@@ -644,8 +767,236 @@ export function SpellbookBrowser({
               <p className="text-xs capitalize text-ink-muted">
                 {t.spells.classesLabel}: {detailSpell.classes.join(", ")}
               </p>
+              {data.isDm && detailSpell.source_id === "homebrew" && (
+                <DialogFooter className="border-t border-border pt-3">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isPending}
+                    onClick={() => handleDeleteHomebrewSpell(detailSpell)}
+                    className="border-crimson-rpg/50 bg-crimson-rpg/10 text-crimson-soft hover:bg-crimson-rpg/25"
+                  >
+                    <Trash2 className="size-3.5" /> Hapus Spell Kustom
+                  </Button>
+                </DialogFooter>
+              )}
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Create Custom Homebrew Spell Modal (DM-only) */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto border-gold/40 bg-obsidian text-parchment sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl text-gold-bright flex items-center gap-2">
+              <Sparkles className="size-4 text-gold" /> Buat Spell Kustom (Homebrew)
+            </DialogTitle>
+            <DialogDescription className="text-ink-secondary">
+              Spell buatan DM otomatis muncul di Spellbook, dapat dipasang pada Monster/Boss, dan dapat diberikan ke karakter pemain.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleCreateCustomSpell} className="space-y-3.5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2 space-y-1">
+                <Label className="text-xs text-parchment">Nama Spell</Label>
+                <Input
+                  required
+                  value={hbName}
+                  onChange={(e) => setHbName(e.target.value)}
+                  placeholder="cth. Tombak Petir Kuno"
+                  className="bg-surface border-border"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs text-parchment">Level Spell</Label>
+                <FantasySelect
+                  size="sm"
+                  value={String(hbLevel)}
+                  onValueChange={(v) => setHbLevel(Number(v))}
+                  options={[
+                    { value: "0", label: "Cantrip (Lv 0)" },
+                    ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((lvl) => ({
+                      value: String(lvl),
+                      label: `Level ${lvl}`,
+                    })),
+                  ]}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label className="text-xs text-parchment">
+                  Aliran Sihir (School of Magic)
+                </Label>
+                <FantasySelect
+                  size="sm"
+                  value={hbSchool}
+                  onValueChange={(v) => setHbSchool(v as SpellSchool)}
+                  options={SCHOOLS.map((s) => ({
+                    value: s,
+                    label: t.spells.schools[s] ?? s,
+                  }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs text-parchment">
+                  Waktu Rapal (Casting Time)
+                </Label>
+                <FantasySelect
+                  size="sm"
+                  value={hbCastingTime}
+                  onValueChange={setHbCastingTime}
+                  options={[
+                    { value: "Action", label: "🟢 1 Action" },
+                    { value: "Bonus Action", label: "🟠 1 Bonus Action" },
+                    { value: "Reaction", label: "🟣 1 Reaction" },
+                    { value: "1 Minute", label: "⏱️ 1 Minute" },
+                  ]}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="space-y-1">
+                <Label className="text-xs text-parchment">Jarak (Range)</Label>
+                <Input
+                  required
+                  value={hbRange}
+                  onChange={(e) => setHbRange(e.target.value)}
+                  placeholder="Self / Touch / 60 feet"
+                  className="bg-surface border-border text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs text-parchment">Durasi</Label>
+                <Input
+                  required
+                  value={hbDuration}
+                  onChange={(e) => setHbDuration(e.target.value)}
+                  placeholder="Instantaneous / 1 minute"
+                  className="bg-surface border-border text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs text-parchment">Komponen</Label>
+                <Input
+                  required
+                  value={hbComponents}
+                  onChange={(e) => setHbComponents(e.target.value)}
+                  placeholder="V, S, M"
+                  className="bg-surface border-border text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 rounded-md border border-border bg-abyss/60 px-3 py-2 text-xs">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hbConcentration}
+                  onChange={(e) => setHbConcentration(e.target.checked)}
+                  className="size-3.5 accent-amber-400"
+                />
+                <span className="text-parchment font-medium">Concentration</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hbRitual}
+                  onChange={(e) => setHbRitual(e.target.checked)}
+                  className="size-3.5 accent-amber-400"
+                />
+                <span className="text-parchment font-medium">Ritual</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label className="text-xs text-parchment">Tipe Efek</Label>
+                <FantasySelect
+                  size="sm"
+                  value={hbEffectKind}
+                  onValueChange={(v) =>
+                    setHbEffectKind(v as HomebrewSpellEffectKind)
+                  }
+                  options={[
+                    { value: "damage", label: "⚔️ Damage (Serangan)" },
+                    { value: "heal", label: "💚 Heal (Pemulihan HP)" },
+                    { value: "utility", label: "✨ Buff / Utilitas" },
+                  ]}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs text-parchment">
+                  Dadu Damage / Heal (opsional)
+                </Label>
+                <Input
+                  value={hbDiceFormula}
+                  onChange={(e) => setHbDiceFormula(e.target.value)}
+                  placeholder={
+                    hbEffectKind === "heal"
+                      ? "cth. 2d8 + 3"
+                      : "cth. 2d6 lightning / 3d8 fire"
+                  }
+                  className="bg-surface border-border font-mono text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs text-parchment">Deskripsi Efek</Label>
+              <Textarea
+                required
+                rows={3}
+                value={hbDescription}
+                onChange={(e) => setHbDescription(e.target.value)}
+                placeholder="Jelaskan cara kerja Spell, efek tambahan, atau syarat lemparan..."
+                className="bg-surface border-border text-xs"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs text-parchment">
+                Pada Level Lebih Tinggi (opsional)
+              </Label>
+              <Input
+                value={hbHigherLevel}
+                onChange={(e) => setHbHigherLevel(e.target.value)}
+                placeholder="cth. +1d6 damage untuk setiap slot di atas Level 1."
+                className="bg-surface border-border text-xs"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCreateOpen(false)}
+                className="border-border bg-surface text-parchment"
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                disabled={isPending}
+                className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+              >
+                {isPending ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" /> Menyimpan...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="size-4" /> Simpan Spell Kustom
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

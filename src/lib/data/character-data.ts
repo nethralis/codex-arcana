@@ -272,11 +272,12 @@ export async function getFullCharacterSheetData(
 export interface SpellbookPageData {
   spells: SpellRow[];
   favoriteSpellIds: string[];
-  myCharacters: Pick<
+  myCharacters: (Pick<
     CharacterRow,
     "id" | "name" | "class_name" | "class_slug" | "level"
-  >[];
+  > & { isPartyCharacter?: boolean })[];
   characterSpellPairs: { character_id: string; spell_id: string }[];
+  isDm: boolean;
 }
 
 export async function getSpellbookPageData(): Promise<SpellbookPageData> {
@@ -286,7 +287,9 @@ export async function getSpellbookPageData(): Promise<SpellbookPageData> {
   ]);
   if (!user) redirect("/login");
 
-  const [spells, favsRes, charsRes] = await Promise.all([
+  const admin = createAdminSupabaseClient();
+
+  const [spells, favsRes, charsRes, dmMembershipsRes] = await Promise.all([
     getCachedSrdSpells(),
     supabase
       .from("user_favorite_spells")
@@ -297,17 +300,46 @@ export async function getSpellbookPageData(): Promise<SpellbookPageData> {
       .select("id, name, class_name, class_slug, level")
       .eq("owner_id", user.id)
       .order("name"),
+    admin
+      .from("campaign_members")
+      .select("campaign_id")
+      .eq("user_id", user.id)
+      .eq("role", "dm"),
   ]);
 
-  const myChars = charsRes.data ?? [];
+  const dmCampaignIds = (dmMembershipsRes.data ?? []).map((m) => m.campaign_id);
+  const isDm = dmCampaignIds.length > 0;
+
+  const ownChars = (charsRes.data ?? []).map((c) => ({
+    ...c,
+    isPartyCharacter: false,
+  }));
+  const seenCharIds = new Set(ownChars.map((c) => c.id));
+  const combinedChars = [...ownChars];
+
+  // Allow DM to grant any Spell (including Homebrew Spells!) directly to party characters
+  if (dmCampaignIds.length > 0) {
+    const { data: partyChars } = await admin
+      .from("characters")
+      .select("id, name, class_name, class_slug, level")
+      .in("campaign_id", dmCampaignIds)
+      .order("name");
+    for (const pc of partyChars ?? []) {
+      if (!seenCharIds.has(pc.id)) {
+        seenCharIds.add(pc.id);
+        combinedChars.push({ ...pc, isPartyCharacter: true });
+      }
+    }
+  }
+
   let charSpellPairs: { character_id: string; spell_id: string }[] = [];
-  if (myChars.length > 0) {
-    const { data } = await supabase
+  if (combinedChars.length > 0) {
+    const { data } = await admin
       .from("character_spells")
       .select("character_id, spell_id")
       .in(
         "character_id",
-        myChars.map((c) => c.id),
+        combinedChars.map((c) => c.id),
       );
     charSpellPairs = data ?? [];
   }
@@ -315,7 +347,8 @@ export async function getSpellbookPageData(): Promise<SpellbookPageData> {
   return {
     spells,
     favoriteSpellIds: (favsRes.data ?? []).map((f) => f.spell_id),
-    myCharacters: myChars,
+    myCharacters: combinedChars,
     characterSpellPairs: charSpellPairs,
+    isDm,
   };
 }

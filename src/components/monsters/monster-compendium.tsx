@@ -21,10 +21,15 @@ import { toast } from "sonner";
 import type { MonsterCompendiumData } from "@/lib/data/combat-data";
 import type { MonsterRow } from "@/types/database";
 import {
+  addMercenaryToEncounterAction,
   addMonsterToEncounterAction,
   createCustomMonsterAction,
   updateCustomMonsterAction,
 } from "@/app/(app)/combat/actions";
+import {
+  MERCENARY_PRESETS,
+  type MercenaryPreset,
+} from "@/game/combat/mercenary-presets";
 import { formatChallengeRating } from "@/game/combat/engine";
 import { abilityModifier, formatModifier } from "@/game/rules/core";
 import {
@@ -109,6 +114,11 @@ export function MonsterCompendium({
   ].filter(Boolean).length;
 
   const [selectedMonster, setSelectedMonster] = useState<MonsterRow | null>(null);
+  const [selectedMercenary, setSelectedMercenary] =
+    useState<MercenaryPreset | null>(null);
+  const [catalogMode, setCatalogMode] = useState<"monsters" | "mercenaries">(
+    "monsters",
+  );
   const [targetEncounterId, setTargetEncounterId] = useState<string>(
     data.encounters[0]?.id ?? "",
   );
@@ -247,18 +257,61 @@ export function MonsterCompendium({
     });
   }, [data.monsters, query, crFilter, typeFilter, sizeFilter, envFilter]);
 
-  function handleAddToEncounter(mon: MonsterRow) {
+  const filteredMercenaries = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return MERCENARY_PRESETS;
+    return MERCENARY_PRESETS.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.roleLabel.toLowerCase().includes(q) ||
+        m.description.toLowerCase().includes(q) ||
+        m.weapons.some((w) => w.name.toLowerCase().includes(q)) ||
+        m.spells.some((s) => s.name.toLowerCase().includes(q)),
+    );
+  }, [query]);
+
+  function handleAddToEncounter(mon: MonsterRow, asAlly = false) {
     if (!targetEncounterId) {
       toast.error(t.monsters.toastNeedEncounter);
       return;
     }
     startTransition(async () => {
-      const res = await addMonsterToEncounterAction(targetEncounterId, mon.id, 1);
+      const res = await addMonsterToEncounterAction(
+        targetEncounterId,
+        mon.id,
+        1,
+        asAlly,
+      );
       if (res.ok) {
-        toast.success(`${t.monsters.toastAddedPrefix} ${mon.name}`);
+        toast.success(
+          asAlly
+            ? `🤝 ${mon.name} ditambahkan sebagai Sekutu (Ally) ke Battle Map!`
+            : `${t.monsters.toastAddedPrefix} ${mon.name}`,
+        );
         router.refresh();
       } else {
         toast.error(res.error ?? t.monsters.toastAddFailed);
+      }
+    });
+  }
+
+  function handleDeployMercenary(preset: MercenaryPreset) {
+    if (!targetEncounterId) {
+      toast.error(t.monsters.toastNeedEncounter);
+      return;
+    }
+    startTransition(async () => {
+      const res = await addMercenaryToEncounterAction(
+        targetEncounterId,
+        preset.slug,
+      );
+      if (res.ok) {
+        toast.success(
+          `🤝 ${preset.name} hadir sebagai Sekutu Party di Battle Map!`,
+        );
+        router.refresh();
+      } else {
+        toast.error(res.error ?? "Gagal menambahkan Mercenary.");
       }
     });
   }
@@ -475,15 +528,160 @@ export function MonsterCompendium({
         </div>
       </div>
 
-      <div className="flex items-center justify-between text-xs text-ink-muted">
-        <span>
-          {t.monsters.showingPrefix} {filtered.length} {t.monsters.showingSuffix}
+      {/* Mode Switcher: Monster & Boss vs Mercenary (NPC Pengawal / Sekutu) */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-md border border-border bg-abyss p-1">
+          <button
+            type="button"
+            onClick={() => setCatalogMode("monsters")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold transition-colors",
+              catalogMode === "monsters"
+                ? "bg-gold text-abyss shadow-sm"
+                : "text-ink-secondary hover:text-parchment",
+            )}
+          >
+            <Skull className="size-3.5" /> Monster &amp; Boss ({filtered.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setCatalogMode("mercenaries")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold transition-colors",
+              catalogMode === "mercenaries"
+                ? "bg-emerald-rpg text-parchment shadow-sm"
+                : "text-ink-secondary hover:text-parchment",
+            )}
+          >
+            <Shield className="size-3.5" /> Mercenary / Sekutu (
+            {filteredMercenaries.length})
+          </button>
+        </div>
+        <span className="text-xs text-ink-muted">
+          {catalogMode === "mercenaries"
+            ? "NPC Pengawal bayaran · Siap masuk sebagai Sekutu di Battle Map"
+            : t.monsters.sourceBadge}
         </span>
-        <span>{t.monsters.sourceBadge}</span>
       </div>
 
-      {/* Monster Cards Grid */}
-      {filtered.length === 0 ? (
+      {/* Mercenary Presets Grid */}
+      {catalogMode === "mercenaries" ? (
+        filteredMercenaries.length === 0 ? (
+          <div className="panel-stone rounded-md p-10 text-center space-y-2">
+            <Shield className="mx-auto size-7 text-emerald-400" />
+            <p className="text-sm text-ink-secondary">
+              Tidak ada preset Mercenary yang cocok dengan pencarianmu.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {filteredMercenaries.map((merc) => (
+              <article
+                key={merc.slug}
+                className="panel-stone rounded-md border-emerald-500/35 p-4 flex flex-col justify-between gap-3 hover:border-emerald-400/65 transition-colors"
+              >
+                <div className="flex items-start gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMercenary(merc)}
+                    aria-label={merc.name}
+                    className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-emerald-400/60 bg-[radial-gradient(circle_at_50%_40%,#162b26_0%,#0f1218_100%)] transition-transform hover:scale-105"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={merc.tokenImageUrl}
+                      alt={merc.name}
+                      className="size-full object-cover"
+                    />
+                  </button>
+
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-start justify-between gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedMercenary(merc)}
+                        className="text-left font-display text-base font-semibold leading-tight text-parchment hover:text-emerald-300"
+                      >
+                        {merc.roleEmoji} {merc.name}
+                      </button>
+                      <Badge className="border border-gold/50 bg-gold/15 font-mono text-[10px] font-bold text-gold-bright shrink-0">
+                        💰 {merc.hireCostGp} GP/{merc.hireCostUnit}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-emerald-300/90 font-medium">
+                      {merc.roleLabel} · CR{" "}
+                      {formatChallengeRating(merc.challengeRating)}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-3 font-mono text-xs pt-0.5">
+                      <span className="inline-flex items-center gap-1 text-gold">
+                        <Shield className="size-3" /> AC {merc.armorClass}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-emerald-soft">
+                        <Heart className="size-3" /> HP {merc.hitPoints}
+                      </span>
+                      <span className="text-ink-muted">
+                        {Math.round(merc.speedFt / 5)} sq ({merc.speedFt} ft)
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <p className="text-xs text-ink-secondary leading-relaxed">
+                  {merc.description}
+                </p>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {merc.weapons.map((w) => (
+                    <Badge
+                      key={w.id}
+                      variant="outline"
+                      className="border-gold/30 bg-abyss/80 font-mono text-[10px] text-parchment"
+                    >
+                      {w.isRanged ? "🏹" : "⚔️"} {w.name} ({w.damageDice} ·{" "}
+                      {w.rangeSq} sq)
+                    </Badge>
+                  ))}
+                  {merc.spells.length > 0 && (
+                    <Badge
+                      variant="outline"
+                      className="border-sky-400/50 bg-sky-500/15 font-mono text-[10px] text-sky-200"
+                    >
+                      ✨ {merc.spells.length} Spell (
+                      {merc.spells.map((s) => s.name).join(", ")})
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMercenary(merc)}
+                    className="text-emerald-300 hover:underline"
+                  >
+                    Lihat Statblock
+                  </button>
+                  {data.isDm && targetEncounterId ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      disabled={isPending}
+                      onClick={() => handleDeployMercenary(merc)}
+                      className="bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90"
+                    >
+                      🤝 Tambah sebagai Sekutu
+                    </Button>
+                  ) : data.isDm ? (
+                    <span className="text-[11px] text-ink-muted">
+                      Buat Encounter dulu untuk deploy
+                    </span>
+                  ) : null}
+                </div>
+              </article>
+            ))}
+          </div>
+        )
+      ) : /* Monster Cards Grid */
+      filtered.length === 0 ? (
         <div className="panel-stone rounded-md p-10 text-center space-y-2">
           <Skull className="mx-auto size-7 text-gold" />
           <p className="text-sm text-ink-secondary">{t.monsters.emptyState}</p>
@@ -831,6 +1029,195 @@ export function MonsterCompendium({
                     ))}
                   </div>
                 ))}
+
+              {data.isDm && targetEncounterId && (
+                <DialogFooter className="border-t border-border pt-3 flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isPending}
+                    onClick={() => {
+                      handleAddToEncounter(selectedMonster, true);
+                      setSelectedMonster(null);
+                    }}
+                    className="border-emerald-500/50 bg-emerald-950/30 text-emerald-200 hover:bg-emerald-900/40"
+                  >
+                    🤝 Tambah sebagai Sekutu (Ally)
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={isPending}
+                    onClick={() => {
+                      handleAddToEncounter(selectedMonster, false);
+                      setSelectedMonster(null);
+                    }}
+                    className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+                  >
+                    <Swords className="size-3.5" /> {t.monsters.addToEncounterBtn}
+                  </Button>
+                </DialogFooter>
+              )}
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Mercenary Statblock Modal */}
+      <Dialog
+        open={Boolean(selectedMercenary)}
+        onOpenChange={(o) => !o && setSelectedMercenary(null)}
+      >
+        <DialogContent className="max-h-[90dvh] overflow-y-auto border-emerald-500/45 bg-obsidian text-parchment sm:max-w-xl">
+          {selectedMercenary && (
+            <>
+              <DialogHeader>
+                <div className="flex items-center gap-3.5">
+                  <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-emerald-400/60 bg-abyss">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={selectedMercenary.tokenImageUrl}
+                      alt={selectedMercenary.name}
+                      className="size-full object-cover"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <DialogTitle className="font-display text-xl text-emerald-300">
+                        {selectedMercenary.roleEmoji} {selectedMercenary.name}
+                      </DialogTitle>
+                      <Badge className="border border-gold/50 bg-gold/15 font-mono text-xs text-gold-bright">
+                        💰 {selectedMercenary.hireCostGp} GP/
+                        {selectedMercenary.hireCostUnit}
+                      </Badge>
+                    </div>
+                    <DialogDescription className="text-ink-secondary italic">
+                      {selectedMercenary.roleLabel} ·{" "}
+                      {selectedMercenary.size} {selectedMercenary.creatureType},{" "}
+                      {selectedMercenary.alignment}
+                    </DialogDescription>
+                  </div>
+                </div>
+              </DialogHeader>
+
+              <div className="grid grid-cols-3 gap-2 rounded border border-border bg-abyss p-3 text-xs">
+                <div>
+                  <span className="text-ink-muted block">Armor Class</span>
+                  <span className="font-mono font-semibold text-gold">
+                    {selectedMercenary.armorClass} ({selectedMercenary.armorLabel})
+                  </span>
+                </div>
+                <div>
+                  <span className="text-ink-muted block">Hit Points</span>
+                  <span className="font-mono font-semibold text-emerald-soft">
+                    {selectedMercenary.hitPoints} ({selectedMercenary.hitDice})
+                  </span>
+                </div>
+                <div>
+                  <span className="text-ink-muted block">Kecepatan</span>
+                  <span className="font-mono text-parchment">
+                    {selectedMercenary.speedFt} ft (
+                    {Math.round(selectedMercenary.speedFt / 5)} sq)
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-6 gap-1.5 text-center">
+                {(
+                  [
+                    ["STR", selectedMercenary.str],
+                    ["DEX", selectedMercenary.dex],
+                    ["CON", selectedMercenary.con],
+                    ["INT", selectedMercenary.int],
+                    ["WIS", selectedMercenary.wis],
+                    ["CHA", selectedMercenary.cha],
+                  ] as const
+                ).map(([label, score]) => (
+                  <div
+                    key={label}
+                    className="rounded border border-border bg-abyss/80 py-2"
+                  >
+                    <p className="text-[10px] font-semibold text-ink-muted">
+                      {label}
+                    </p>
+                    <p className="font-mono text-sm font-bold text-parchment">
+                      {score}
+                    </p>
+                    <p className="font-mono text-[11px] text-gold">
+                      {formatModifier(abilityModifier(score))}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="border-b border-emerald-500/30 pb-1 font-display text-sm font-semibold text-emerald-300">
+                  Senjata SRD
+                </h4>
+                {selectedMercenary.weapons.map((w) => (
+                  <p key={w.id} className="text-xs text-ink-secondary">
+                    <span className="font-semibold text-parchment">
+                      {w.name}.
+                    </span>{" "}
+                    {w.isRanged ? "Serangan Jarak Jauh" : "Serangan Jarak Dekat"}: +
+                    {w.attackBonus} to hit, jarak {w.rangeSq} sq. Damage:{" "}
+                    <span className="font-mono text-gold">
+                      {w.damageDice} {w.damageType}
+                    </span>
+                    .
+                  </p>
+                ))}
+              </div>
+
+              {selectedMercenary.spells.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="border-b border-sky-500/30 pb-1 font-display text-sm font-semibold text-sky-300">
+                    ✨ Spell Sekutu
+                  </h4>
+                  {selectedMercenary.spells.map((sp) => (
+                    <p key={sp.spellId} className="text-xs text-ink-secondary">
+                      <span className="font-semibold text-parchment">
+                        {sp.name} ({sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`}).
+                      </span>{" "}
+                      {sp.description}
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              {selectedMercenary.traits.length > 0 && (
+                <div className="space-y-1.5">
+                  <h4 className="border-b border-gold/30 pb-1 font-display text-sm font-semibold text-gold-bright">
+                    Ciri &amp; Peran
+                  </h4>
+                  {selectedMercenary.traits.map((tr) => (
+                    <p key={tr.name} className="text-xs text-ink-secondary">
+                      <span className="font-semibold italic text-parchment">
+                        {tr.name}.{" "}
+                      </span>
+                      {tr.desc}
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              {data.isDm && targetEncounterId && (
+                <DialogFooter className="border-t border-border pt-3">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={isPending}
+                    onClick={() => {
+                      handleDeployMercenary(selectedMercenary);
+                      setSelectedMercenary(null);
+                    }}
+                    className="bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90"
+                  >
+                    🤝 Tambah sebagai Sekutu ke Battle Map
+                  </Button>
+                </DialogFooter>
+              )}
             </>
           )}
         </DialogContent>

@@ -84,6 +84,7 @@ const CATEGORIES: { value: "all" | "quest" | ItemCategory; label: string }[] = [
 export function InventoryTab({
   character,
   isOwner,
+  isCampaignDm = false,
   strengthScore,
   inventory,
   compendiumItems,
@@ -91,11 +92,14 @@ export function InventoryTab({
 }: {
   character: CharacterRow;
   isOwner: boolean;
+  isCampaignDm?: boolean;
   strengthScore: number;
   inventory: CharacterInventoryRow[];
   compendiumItems: ItemRow[];
   onInventoryChange?: (next: CharacterInventoryRow[]) => void;
 }) {
+  const canAddManualItems = Boolean(isCampaignDm);
+  const canManageExisting = isOwner || Boolean(isCampaignDm);
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
@@ -491,7 +495,7 @@ export function InventoryTab({
                 <Input
                   type="number"
                   min={0}
-                  disabled={!isOwner}
+                  disabled={!canManageExisting}
                   value={coins[coin]}
                   onChange={(e) =>
                     setCoins((prev) => ({
@@ -505,7 +509,7 @@ export function InventoryTab({
             ))}
           </div>
 
-          {isOwner && (
+          {canManageExisting && (
             <div className="flex justify-end">
               <Button
                 type="submit"
@@ -549,7 +553,7 @@ export function InventoryTab({
           </div>
         </div>
 
-        {isOwner && (
+        {canAddManualItems ? (
           <div className="flex items-center gap-2">
             <Button
               type="button"
@@ -557,7 +561,7 @@ export function InventoryTab({
               onClick={() => setSrdOpen(true)}
               className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
             >
-              <PackagePlus className="size-4" /> Add SRD Item
+              <PackagePlus className="size-4" /> + Item SRD (DM)
             </Button>
             <Button
               type="button"
@@ -566,10 +570,14 @@ export function InventoryTab({
               onClick={() => setCustomOpen(true)}
               className="border-border bg-surface text-parchment"
             >
-              <Plus className="size-4 text-gold" /> Custom Item
+              <Plus className="size-4 text-gold" /> + Item Kustom
             </Button>
           </div>
-        )}
+        ) : isOwner ? (
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-obsidian/70 px-2.5 py-1 text-[11px] text-ink-muted">
+            🔒 Item diperoleh dari Toko atau diberikan oleh DM
+          </span>
+        ) : null}
       </div>
 
       {/* Category Pills */}
@@ -682,13 +690,13 @@ export function InventoryTab({
                     {Math.round(Number(item.weight) * item.quantity * 100) / 100} lb
                   </span>
 
-                  {isOwner && (
+                  {canManageExisting && (
                     <>
                       <div className="flex items-center rounded border border-border bg-surface">
                         <button
                           type="button"
                           onClick={() => handleQtyDelta(item, -1)}
-                          aria-label="Decrease quantity"
+                          aria-label="Kurangi jumlah"
                           className="p-1 text-ink-secondary hover:text-parchment"
                         >
                           <Minus className="size-3" />
@@ -696,14 +704,16 @@ export function InventoryTab({
                         <span className="px-2 font-mono text-xs text-parchment">
                           {item.quantity}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => handleQtyDelta(item, 1)}
-                          aria-label="Increase quantity"
-                          className="p-1 text-ink-secondary hover:text-parchment"
-                        >
-                          <Plus className="size-3" />
-                        </button>
+                        {canAddManualItems && (
+                          <button
+                            type="button"
+                            onClick={() => handleQtyDelta(item, 1)}
+                            aria-label="Tambah jumlah (DM)"
+                            className="p-1 text-ink-secondary hover:text-parchment"
+                          >
+                            <Plus className="size-3" />
+                          </button>
+                        )}
                       </div>
 
                       {item.category === "consumable" && item.quantity > 0 && (

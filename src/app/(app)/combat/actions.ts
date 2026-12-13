@@ -51,6 +51,12 @@ import {
 } from "@/game/combat/spell-duration";
 import { getRangerFavoredEnemyFreeCasts } from "@/game/character/class-progression";
 import {
+  buildMercenaryNotesTag,
+  computeMercenaryDexMod,
+  findMercenaryPresetBySlug,
+  findMercenaryPresetFromCombatant,
+} from "@/game/combat/mercenary-presets";
+import {
   buildCritDoubledDamageFormula,
   encodePvpDuelDescription,
   formatTwoStageCombatLog,
@@ -859,6 +865,7 @@ export async function addMonsterToEncounterAction(
   encounterId: string,
   monsterId: string,
   quantity = 1,
+  asAlly = false,
 ): Promise<CombatActionResult> {
   const qty = Math.min(Math.max(Math.trunc(quantity), 1), 12);
   const supabase = await createServerSupabaseClient();
@@ -889,7 +896,7 @@ export async function addMonsterToEncounterAction(
     inserts.push({
       encounter_id: encRes.data.id,
       campaign_id: encRes.data.campaign_id,
-      kind: "monster",
+      kind: asAlly ? "npc" : "monster",
       monster_id: mon.id,
       name: qty > 1 ? `${mon.name} #${i}` : mon.name,
       initiative: roll("1d20").total + dexMod,
@@ -900,13 +907,100 @@ export async function addMonsterToEncounterAction(
       hp_temp: 0,
       movement_max: 30,
       token_image: mon.token_image_url ?? null,
+      token_x: asAlly ? 24 : null,
+      token_y: asAlly ? Math.min(82, 24 + i * 12) : null,
+      notes: asAlly ? "Sekutu Party (NPC)" : "",
     });
   }
 
   const { error } = await supabase.from("encounter_combatants").insert(inserts);
   if (error) return { ok: false, error: error.message };
-  await broadcastEncounterUpdate(encounterId, "monster_added");
+  await broadcastEncounterUpdate(encounterId, asAlly ? "mercenary_added" : "monster_added");
   return { ok: true };
+}
+
+export async function addMercenaryToEncounterAction(
+  encounterId: string,
+  presetSlug: string,
+  options?: { customName?: string; quantity?: number },
+): Promise<CombatActionResult<{ addedCount: number; name: string }>> {
+  const preset = findMercenaryPresetBySlug(presetSlug);
+  if (!preset) {
+    return { ok: false, error: "Preset Mercenary tidak ditemukan." };
+  }
+
+  const qty = Math.min(Math.max(Math.trunc(options?.quantity ?? 1), 1), 6);
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: enc } = await admin
+    .from("encounters")
+    .select("id, campaign_id")
+    .eq("id", encounterId)
+    .maybeSingle();
+
+  if (!enc) return { ok: false, error: "Encounter tidak ditemukan." };
+
+  const { data: member } = await admin
+    .from("campaign_members")
+    .select("role")
+    .eq("campaign_id", enc.campaign_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (member?.role !== "dm") {
+    return {
+      ok: false,
+      error: "Hanya DM yang dapat menambahkan Mercenary (Sekutu) ke Battle Map.",
+    };
+  }
+
+  const { data: existingAllies } = await admin
+    .from("encounter_combatants")
+    .select("id")
+    .eq("encounter_id", encounterId)
+    .in("kind", ["pc", "npc"]);
+  const allyOffset = existingAllies?.length ?? 0;
+
+  const baseName = options?.customName?.trim() || preset.name;
+  const dexMod = computeMercenaryDexMod(preset);
+  const notesTag = buildMercenaryNotesTag(preset);
+
+  const inserts: Database["public"]["Tables"]["encounter_combatants"]["Insert"][] =
+    [];
+  for (let i = 1; i <= qty; i++) {
+    const slotIdx = allyOffset + i - 1;
+    const tokenX = 22 + Math.floor(slotIdx / 5) * 8;
+    const tokenY = Math.min(84, 22 + (slotIdx % 5) * 14);
+    inserts.push({
+      encounter_id: enc.id,
+      campaign_id: enc.campaign_id,
+      kind: "npc",
+      name: qty > 1 ? `${baseName} #${i}` : baseName,
+      initiative: roll("1d20").total + dexMod,
+      dex_tiebreaker: dexMod,
+      armor_class: preset.armorClass,
+      hp_max: preset.hitPoints,
+      hp_current: preset.hitPoints,
+      hp_temp: 0,
+      movement_max: preset.speedFt,
+      token_image: preset.tokenImageUrl,
+      token_x: tokenX,
+      token_y: tokenY,
+      notes: notesTag,
+    });
+  }
+
+  const { error } = await admin.from("encounter_combatants").insert(inserts);
+  if (error) return { ok: false, error: error.message };
+
+  await broadcastEncounterUpdate(encounterId, "mercenary_added");
+  revalidatePath("/combat");
+  return { ok: true, data: { addedCount: inserts.length, name: baseName } };
 }
 
 export async function addAdHocCombatantAction(input: {
@@ -8905,16 +8999,29 @@ export async function castMonsterCombatSpellAction(input: {
     monsterRow = mRow;
   }
 
-  // Look up spell from DB `spells` first, fallback to embedded monster spell entry in `monsters.actions`
-  const embeddedSpells = extractMonsterSpells(monsterRow?.actions);
+  const mercPreset =
+    caster.kind === "npc" && !monsterRow
+      ? findMercenaryPresetFromCombatant(caster)
+      : null;
+
+  // Look up spell from DB `spells` first, fallback to embedded monster/mercenary spell entry
+  const embeddedSpells = monsterRow
+    ? extractMonsterSpells(monsterRow.actions)
+    : (mercPreset?.spells ?? []);
   const embeddedSpell = embeddedSpells.find(
     (s) => s.spellId === input.spellId || s.slug === input.spellId,
   );
-  const { data: dbSpell } = await admin
-    .from("spells")
-    .select("*")
-    .eq("id", input.spellId)
-    .maybeSingle();
+  const isUuid =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      input.spellId,
+    );
+  const { data: dbSpell } = isUuid
+    ? await admin
+        .from("spells")
+        .select("*")
+        .eq("id", input.spellId)
+        .maybeSingle()
+    : { data: null };
 
   const sp = dbSpell
     ? {
@@ -8947,14 +9054,22 @@ export async function castMonsterCombatSpellAction(input: {
   }
 
   const stats = computeMonsterSpellcastingStats({
-    int: monsterRow?.int ?? 14,
-    wis: monsterRow?.wis ?? 12,
-    cha: monsterRow?.cha ?? 14,
-    challenge_rating: monsterRow?.challenge_rating ?? 2,
+    int: monsterRow?.int ?? mercPreset?.int ?? 14,
+    wis: monsterRow?.wis ?? mercPreset?.wis ?? 12,
+    cha: monsterRow?.cha ?? mercPreset?.cha ?? 14,
+    challenge_rating:
+      monsterRow?.challenge_rating ?? mercPreset?.challengeRating ?? 2,
   });
   const casterLevelApprox = Math.max(
     1,
-    Math.min(20, Math.round(Number(monsterRow?.challenge_rating ?? 1) * 1.5)),
+    Math.min(
+      20,
+      Math.round(
+        Number(
+          monsterRow?.challenge_rating ?? mercPreset?.challengeRating ?? 1,
+        ) * 1.5,
+      ),
+    ),
   );
   const profile = classifyCombatSpell({
     name: sp.name,

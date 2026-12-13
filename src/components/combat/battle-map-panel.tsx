@@ -54,6 +54,7 @@ import {
 import { explainDiceFormulaForBeginners } from "@/game/combat/pity-rng";
 import type { CombatConditionOrigin } from "@/game/combat/condition-meta";
 import { CombatConditionBadge } from "@/components/combat/combat-condition-badge";
+import { findMercenaryPresetFromCombatant } from "@/game/combat/mercenary-presets";
 import { formatEnemyHealthForPlayer } from "@/game/combat/engine";
 import {
   canPlayerMoveToken,
@@ -1000,7 +1001,9 @@ export function BattleMapPanel({
     ? !isTimerExpiredForPlayer
       ? myActiveTurnCombatant
       : null
-    : !dmFreeMode && activeTurnCombatant?.kind === "monster"
+    : !dmFreeMode &&
+        (activeTurnCombatant?.kind === "monster" ||
+          activeTurnCombatant?.kind === "npc")
       ? activeTurnCombatant
       : null;
 
@@ -1825,20 +1828,31 @@ export function BattleMapPanel({
       return true;
     }
 
-    // DM in Rules Mode (`!dmFreeMode`) on an active Monster's turn tapping a PC (or self/ally monster if it has spells!)
+    // DM in Rules Mode (`!dmFreeMode`) on an active Monster or Mercenary/NPC Ally's turn
     if (
       isDm &&
       !dmFreeMode &&
       activeTurnCombatant &&
-      activeTurnCombatant.kind === "monster" &&
+      (activeTurnCombatant.kind === "monster" ||
+        activeTurnCombatant.kind === "npc") &&
       activeTurnCombatant.hp_current > 0
     ) {
-      const activeMonsterSpells = activeTurnCombatant.monster_id
+      const mercPreset =
+        activeTurnCombatant.kind === "npc"
+          ? findMercenaryPresetFromCombatant(activeTurnCombatant)
+          : null;
+      const activeActorSpells = activeTurnCombatant.monster_id
         ? extractMonsterSpells(
             monsterById.get(activeTurnCombatant.monster_id)?.actions,
           )
-        : [];
-      if (comb.kind === "pc" || activeMonsterSpells.length > 0) {
+        : (mercPreset?.spells ?? []);
+      const isValidTarget =
+        activeTurnCombatant.kind === "monster"
+          ? comb.kind === "pc" ||
+            comb.kind === "npc" ||
+            activeActorSpells.length > 0
+          : comb.kind === "monster" || activeActorSpells.length > 0;
+      if (isValidTarget) {
         setSelectedTokenId(null);
         setUnifiedPopup({
           role: "dm_monster_vs_pc",
@@ -1873,13 +1887,13 @@ export function BattleMapPanel({
       localPositions[comb.id] ?? computeDefaultTokenPos(comb, visibleCombatants);
     setSelectedTokenId(comb.id);
 
-    // Players in active combat (and DM monsters in Rules Mode) move via Tap-to-Move King squares — never start drag
+    // Players in active combat (and DM monsters / NPC allies in Rules Mode) move via Tap-to-Move King squares — never start drag
     if (
       (!isDm && encounter.status === "active") ||
       (isDm &&
         encounter.status === "active" &&
         !dmFreeMode &&
-        comb.kind === "monster")
+        (comb.kind === "monster" || comb.kind === "npc"))
     ) {
       window.setTimeout(() => {
         suppressStageClickRef.current = false;
@@ -5212,24 +5226,36 @@ export function BattleMapPanel({
           unifiedPopup.role === "dm_monster_vs_pc" && actor.monster_id
             ? monsterById.get(actor.monster_id) ?? null
             : null;
+        const mercPreset =
+          unifiedPopup.role === "dm_monster_vs_pc" &&
+          actor.kind === "npc" &&
+          !monsterRow
+            ? findMercenaryPresetFromCombatant(actor)
+            : null;
         const monsterWeapons =
           unifiedPopup.role === "dm_monster_vs_pc"
-            ? resolveMonsterSrdWeapons({
-                monsterName: actor.name,
-                monsterSlug:
-                  monsterRow?.slug ??
-                  (actor.monster_id ? monsterSlugMap.get(actor.monster_id) : null),
-                actionsJson: monsterRow?.actions,
-                strMod: monsterRow ? abilityModifier(monsterRow.str) : 1,
-                dexMod: monsterRow
-                  ? abilityModifier(monsterRow.dex)
-                  : actor.dex_tiebreaker,
-                challengeRating: monsterRow?.challenge_rating ?? 0.5,
-              })
+            ? mercPreset
+              ? mercPreset.weapons
+              : resolveMonsterSrdWeapons({
+                  monsterName: actor.name,
+                  monsterSlug:
+                    monsterRow?.slug ??
+                    (actor.monster_id
+                      ? monsterSlugMap.get(actor.monster_id)
+                      : null),
+                  actionsJson: monsterRow?.actions,
+                  strMod: monsterRow ? abilityModifier(monsterRow.str) : 1,
+                  dexMod: monsterRow
+                    ? abilityModifier(monsterRow.dex)
+                    : actor.dex_tiebreaker,
+                  challengeRating: monsterRow?.challenge_rating ?? 0.5,
+                })
             : [];
         const monsterSpells =
           unifiedPopup.role === "dm_monster_vs_pc"
-            ? extractMonsterSpells(monsterRow?.actions)
+            ? monsterRow
+              ? extractMonsterSpells(monsterRow.actions)
+              : (mercPreset?.spells ?? [])
             : [];
         return (
           <BattleMapTargetPopup

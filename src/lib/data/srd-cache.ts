@@ -173,8 +173,48 @@ export async function getCachedSrdItems(rulesetId?: string): Promise<ItemRow[]> 
   return mergeEssentialSrdItems(rows, rulesetId ?? "dnd5e-2024");
 }
 
-export function getCachedSrdSpells(rulesetId?: string): Promise<SpellRow[]> {
-  return safeSrdCacheRead(() => _cachedSrdSpells(rulesetId));
+async function fetchLiveHomebrewSpells(rulesetId?: string): Promise<SpellRow[]> {
+  try {
+    const supabase = createSrdReadClient();
+    let query = supabase
+      .from("spells")
+      .select("*")
+      .eq("source_id", "homebrew");
+    if (rulesetId) {
+      query = query.eq("ruleset_id", rulesetId);
+    }
+    const { data, error } = await query.order("level").order("name");
+    if (error) {
+      console.error("[srd-cache] homebrew spells query failed:", error.message);
+      return [];
+    }
+    return data ?? [];
+  } catch (err) {
+    console.error(err);
+    return [];
+  }
+}
+
+export async function getCachedSrdSpells(rulesetId?: string): Promise<SpellRow[]> {
+  const [cachedRows, homebrewRows] = await Promise.all([
+    safeSrdCacheRead(() => _cachedSrdSpells(rulesetId)),
+    fetchLiveHomebrewSpells(rulesetId),
+  ]);
+  if (homebrewRows.length === 0) return cachedRows;
+
+  // Keep official SRD rows from cache and overlay fresh live homebrew rows (0ms delay on create/delete)
+  const merged = new Map<string, SpellRow>();
+  for (const sp of cachedRows) {
+    if (sp.source_id !== "homebrew") {
+      merged.set(sp.id, sp);
+    }
+  }
+  for (const hb of homebrewRows) {
+    merged.set(hb.id, hb);
+  }
+  return Array.from(merged.values()).sort(
+    (a, b) => a.level - b.level || a.name.localeCompare(b.name),
+  );
 }
 
 export function getCachedSrdOfficialMonsters(): Promise<MonsterRow[]> {

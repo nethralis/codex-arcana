@@ -434,6 +434,8 @@ export interface CombatantTurnSnapshot {
   is_concentrating: boolean;
   death_save_successes: number;
   death_save_failures: number;
+  armor_class?: number;
+  notes?: string | null;
 }
 
 export interface CharacterSpellSlotsSnapshot {

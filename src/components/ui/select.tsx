@@ -65,14 +65,23 @@ function SelectContent({
     <SelectPrimitive.Portal container={landscapeContainer ?? undefined}>
       <SelectPrimitive.Content
         data-slot="select-content"
+        data-isolated-notification={landscapeContainer ? "true" : undefined}
+        onPointerDown={(e) => {
+          if (landscapeContainer) e.stopPropagation()
+        }}
+        onTouchMove={(e) => e.stopPropagation()}
+        style={landscapeContainer ? { WebkitOverflowScrolling: "touch" } : undefined}
         className={cn(
-          "relative z-[70] max-h-(--radix-select-content-available-height) min-w-[8rem] origin-(--radix-select-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
+          "pointer-events-auto relative z-[90] max-h-(--radix-select-content-available-height) min-w-[8rem] origin-(--radix-select-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
           position === "popper" &&
+            !landscapeContainer &&
             "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
           className,
+          landscapeContainer &&
+            "!fixed !left-1/2 !top-1/2 !-translate-x-1/2 !-translate-y-1/2 !max-h-[78%] !w-[min(18rem,76%)] !max-w-[80%] border-gold/50 shadow-2xl",
           landscapeContainer && LANDSCAPE_COMPACT_MENU_CLASSES
         )}
-        position={position}
+        position={landscapeContainer ? "item-aligned" : position}
         align={align}
         {...props}
       >

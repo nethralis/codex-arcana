@@ -1009,6 +1009,7 @@ export function BossVictoryDialog({
         }}
       >
         <DialogContent
+          onTouchMove={(e) => e.stopPropagation()}
           className={cn(
             "flex flex-col !overflow-hidden border-2 border-amber-400/70 bg-obsidian text-parchment",
             isLandscapeFullscreen
@@ -1073,7 +1074,11 @@ export function BossVictoryDialog({
                     </p>
                   </div>
 
-                  <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1 text-xs">
+                  <div
+                    onTouchMove={(e) => e.stopPropagation()}
+                    style={{ WebkitOverflowScrolling: "touch" }}
+                    className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y space-y-1.5 pr-1 text-xs"
+                  >
                     {overweightState.inventoryItems.map((inv) => {
                       const totalW = Number(
                         (
@@ -1135,10 +1140,12 @@ export function BossVictoryDialog({
                       size="sm"
                       disabled={!canClaimNow || isPending}
                       onClick={() => handleClaimLoot(overweightState.lootItem)}
-                      className="bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90 disabled:opacity-45"
+                      className="min-w-0 max-w-full overflow-hidden bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90 disabled:opacity-45"
                     >
-                      <Gift className="size-3.5" /> Klaim{" "}
-                      {overweightState.lootItem.name}
+                      <Gift className="size-3.5 shrink-0" />{" "}
+                      <span className="truncate">
+                        Klaim {overweightState.lootItem.name}
+                      </span>
                     </Button>
                   </div>
                 </>

@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Backpack, Gift, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
+import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
 import {
   formatNpcGiftPopupMessage,
   type LiveItemGiftPayload,
@@ -94,17 +96,20 @@ export function ItemGiftPopup({
     },
   });
 
+  const landscapeContainer = useLandscapePortalStore((s) => s.container);
   const active = queue[0] ?? null;
 
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         setQueue((prev) => prev.slice(1));
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [active]);
 
   if (!active) return null;
@@ -113,14 +118,18 @@ export function ItemGiftPopup({
     setQueue((prev) => prev.slice(1));
   };
 
-  return (
+  const card = (
     <div
       role="dialog"
       aria-live="assertive"
       aria-label="Hadiah Item Diterima"
       data-isolated-notification="true"
       onPointerDown={(e) => e.stopPropagation()}
-      className="pointer-events-auto fixed inset-x-3 bottom-24 z-[62] mx-auto max-w-md sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:bottom-8 print:hidden"
+      className={
+        landscapeContainer
+          ? "pointer-events-auto absolute inset-x-3 bottom-3 z-[82] mx-auto max-w-[min(26rem,82%)] print:hidden"
+          : "pointer-events-auto fixed inset-x-3 bottom-24 z-[62] mx-auto max-w-md sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:bottom-8 print:hidden"
+      }
     >
       <div className="relative overflow-hidden rounded-xl border-2 border-gold bg-gradient-to-br from-[#2a2112] via-obsidian to-[#111e1a] p-4 shadow-[0_18px_50px_-12px_rgba(245,197,66,0.65)]">
         <button
@@ -201,4 +210,9 @@ export function ItemGiftPopup({
       </div>
     </div>
   );
+
+  if (landscapeContainer) {
+    return createPortal(card, landscapeContainer);
+  }
+  return card;
 }

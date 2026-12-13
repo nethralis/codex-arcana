@@ -5067,11 +5067,13 @@ export function BattleMapPanel({
         return (
           <div
             onClick={() => setBasicActionConfirm(null)}
+            onTouchMove={(e) => e.stopPropagation()}
             className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-[1px]"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex max-h-[86%] w-[260px] max-w-[88%] flex-col overflow-hidden rounded-xl border border-gold/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2.5 animate-in fade-in zoom-in-95 duration-150"
+              style={{ WebkitOverflowScrolling: "touch" }}
+              className="flex max-h-[86%] w-[260px] max-w-[88%] flex-col overflow-y-auto overscroll-contain touch-pan-y rounded-xl border border-gold/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2.5 animate-in fade-in zoom-in-95 duration-150"
             >
               <div className="flex items-center justify-between gap-2">
                 <p className="font-display text-xs font-bold text-gold-bright flex items-center gap-1.5">
@@ -5175,15 +5177,17 @@ export function BattleMapPanel({
       {attackConfirm && (
         <div
           onClick={() => setAttackConfirm(null)}
+          onTouchMove={(e) => e.stopPropagation()}
           className={cn(
-            "pointer-events-auto z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-[1px]",
+            "pointer-events-auto z-[75] flex items-center justify-center bg-black/55 p-3 backdrop-blur-[1px]",
             expanded ? "absolute inset-0" : "fixed inset-0",
           )}
         >
           <div
             onClick={(e) => e.stopPropagation()}
+            style={{ WebkitOverflowScrolling: "touch" }}
             className={cn(
-              "flex w-[268px] flex-col overflow-hidden rounded-xl border border-gold/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2 animate-in fade-in zoom-in-95 duration-150",
+              "flex w-[268px] flex-col overflow-y-auto overscroll-contain touch-pan-y rounded-xl border border-gold/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2 animate-in fade-in zoom-in-95 duration-150",
               expanded ? "max-h-[86%] max-w-[88%]" : "max-h-[82dvh] max-w-[92vw]",
             )}
           >

@@ -466,6 +466,7 @@ const ATTACKER_DISADVANTAGE_CONDITIONS = new Set([
   "blinded",
   "frightened",
   "restrained",
+  "prone",
 ]);
 
 const TARGET_ADVANTAGE_CONDITIONS = new Set([
@@ -474,6 +475,9 @@ const TARGET_ADVANTAGE_CONDITIONS = new Set([
   "unconscious",
   "restrained",
   "blinded",
+  "petrified",
+  "faerie fire",
+  "faerie_fire",
   "guiding bolt",
   "guiding_bolt",
 ]);
@@ -503,17 +507,22 @@ export function getIncapacitatingCondition(
 
 /**
  * Computes real D&D 5e mechanical Advantage / Disadvantage / Auto-Crit from active conditions:
- * - Attacker Poisoned / Blinded / Frightened / Restrained -> Disadvantage
- * - Target Stunned / Paralyzed / Restrained / Blinded / Guiding Bolt -> Advantage
- * - Target Dodging -> Disadvantage
- * - Melee attack vs Paralyzed target -> Automatic Critical Hit on hit!
- * - Official 5e cancellation: if BOTH Advantage and Disadvantage apply -> Normal!
+ * - Attacker Poisoned / Blinded / Frightened / Restrained / Prone -> Disadvantage
+ * - Attacker Invisible / Helped / Reckless (melee) / Innate Sorcery (spell) -> Advantage
+ * - Target Stunned / Paralyzed / Unconscious / Restrained / Blinded / Petrified / Faerie Fire / Guiding Bolt -> Advantage
+ * - Target Prone -> Advantage for Melee, Disadvantage for Ranged
+ * - Target Dodging / Invisible -> Disadvantage
+ * - Ranged attack with living hostile within 1 sq -> Disadvantage
+ * - Melee attack vs Paralyzed / Unconscious target -> Automatic Critical Hit on hit!
+ * - Official 5e cancellation: if ANY Advantage AND ANY Disadvantage apply -> Normal!
  */
 export function computeConditionAttackModifiers(input: {
   baseMode?: RollMode;
   attackerConditions?: readonly string[] | null;
   targetConditions?: readonly string[] | null;
   isMelee?: boolean;
+  hasAdjacentHostile?: boolean;
+  hasInnateSorcery?: boolean;
 }): ConditionAttackModifiers {
   let hasAdv = input.baseMode === "advantage";
   let hasDis = input.baseMode === "disadvantage";
@@ -522,11 +531,24 @@ export function computeConditionAttackModifiers(input: {
   let consumeGuidingBolt = false;
   let consumeHelped = false;
 
+  if (input.hasInnateSorcery) {
+    hasAdv = true;
+    reasons.push("Innate Sorcery (Advantage)");
+  }
+  if (!input.isMelee && input.hasAdjacentHostile) {
+    hasDis = true;
+    reasons.push("Serangan jarak jauh dekat musuh 1 sq (Disadvantage)");
+  }
+
   for (const raw of input.attackerConditions ?? []) {
     const key = raw.trim().toLowerCase();
     if (ATTACKER_DISADVANTAGE_CONDITIONS.has(key)) {
       hasDis = true;
       reasons.push(`Pelaku ${raw} (Disadvantage)`);
+    }
+    if (key === "invisible") {
+      hasAdv = true;
+      reasons.push("Pelaku Invisible (Advantage)");
     }
     if (key === "dibantu (advantage)" || key === "helped") {
       hasAdv = true;
@@ -547,6 +569,19 @@ export function computeConditionAttackModifiers(input: {
       if (key === "guiding bolt" || key === "guiding_bolt") {
         consumeGuidingBolt = true;
       }
+    }
+    if (key === "prone") {
+      if (input.isMelee) {
+        hasAdv = true;
+        reasons.push("Melee vs Target Prone (Advantage)");
+      } else {
+        hasDis = true;
+        reasons.push("Ranged vs Target Prone (Disadvantage)");
+      }
+    }
+    if (key === "invisible") {
+      hasDis = true;
+      reasons.push("Target Invisible (Disadvantage)");
     }
     if (key.startsWith("reckless")) {
       hasAdv = true;

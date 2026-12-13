@@ -128,7 +128,7 @@ export async function POST(request: Request) {
           .limit(1),
         admin
           .from("campaign_members")
-          .select("id")
+          .select("campaign_id")
           .eq("user_id", user.id)
           .eq("role", "dm")
           .limit(1),

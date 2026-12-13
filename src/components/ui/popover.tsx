@@ -153,33 +153,43 @@ function PopoverContent({
   React.useEffect(() => {
     if (!ctx.active || !ctx.open) return
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") ctx.setOpen(false)
+      if (e.key === "Escape") {
+        e.preventDefault()
+        e.stopPropagation()
+        ctx.setOpen(false)
+      }
     }
-    document.addEventListener("keydown", onKeyDown)
-    return () => document.removeEventListener("keydown", onKeyDown)
+    document.addEventListener("keydown", onKeyDown, true)
+    return () => document.removeEventListener("keydown", onKeyDown, true)
   }, [ctx])
 
   // Inside CSS-Rotated Landscape Fullscreen, render directly inside the rotated container
-  // without Radix Floating-UI viewport transforms so popovers NEVER tilt or squish!
+  // without Radix Floating-UI viewport transforms so popovers NEVER tilt, squish, or go pointer-dead!
   if (ctx.active && ctx.container) {
     if (!ctx.open) return null
     return createPortal(
       <div
         role="presentation"
+        data-isolated-notification="true"
         style={{ zIndex: nestedZIndex }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation()
           ctx.setOpen(false)
         }}
-        className="battle-map-no-select select-none absolute inset-0 flex items-center justify-center bg-black/45 p-3"
+        className="battle-map-no-select select-none pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/45 p-3"
       >
         <div
           role="dialog"
           data-slot="popover-content"
+          data-isolated-notification="true"
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchMove={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          style={style}
+          style={{ ...style, WebkitOverflowScrolling: "touch" }}
           className={cn(
-            "relative z-10 rounded-lg border border-gold/45 bg-popover !p-2 text-[11px] text-popover-foreground shadow-2xl outline-hidden overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+            "relative z-10 pointer-events-auto rounded-lg border border-gold/45 bg-popover !p-2 text-[11px] text-popover-foreground shadow-2xl outline-hidden overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
             className,
             "!w-[min(19rem,74%)] !max-w-[78%] !max-h-[82%]",
           )}

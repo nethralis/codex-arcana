@@ -150,10 +150,14 @@ function DropdownMenuContent({
   React.useEffect(() => {
     if (!ctx.active || !ctx.open) return
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") ctx.setOpen(false)
+      if (e.key === "Escape") {
+        e.preventDefault()
+        e.stopPropagation()
+        ctx.setOpen(false)
+      }
     }
-    document.addEventListener("keydown", onKeyDown)
-    return () => document.removeEventListener("keydown", onKeyDown)
+    document.addEventListener("keydown", onKeyDown, true)
+    return () => document.removeEventListener("keydown", onKeyDown, true)
   }, [ctx])
 
   if (ctx.active && ctx.container) {
@@ -161,18 +165,25 @@ function DropdownMenuContent({
     return createPortal(
       <div
         role="presentation"
+        data-isolated-notification="true"
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation()
           ctx.setOpen(false)
         }}
-        className="absolute inset-0 z-[85] flex items-center justify-center bg-black/45 p-3"
+        className="pointer-events-auto absolute inset-0 z-[85] flex items-center justify-center bg-black/45 p-3"
       >
         <div
           role="menu"
           data-slot="dropdown-menu-content"
+          data-isolated-notification="true"
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchMove={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
+          style={{ WebkitOverflowScrolling: "touch" }}
           className={cn(
-            "relative z-10 min-w-[12rem] rounded-lg border border-gold/45 bg-popover p-1.5 text-xs text-popover-foreground shadow-2xl overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+            "relative z-10 pointer-events-auto min-w-[12rem] rounded-lg border border-gold/45 bg-popover p-1.5 text-xs text-popover-foreground shadow-2xl overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
             className,
             "!w-[min(18rem,70%)] !max-h-[80%]",
           )}

@@ -202,14 +202,6 @@ export function PlayerActionHub({
   const [hubOpen, setHubOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   useBodyScrollLock(hubOpen);
-  useEffect(() => {
-    if (!hubOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setHubOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hubOpen]);
   const [expandedSections, setExpandedSections] = useState<
     Record<HubSectionKey, boolean>
   >({
@@ -244,6 +236,24 @@ export function PlayerActionHub({
   }, []);
   const [shopNoticeOpen, setShopNoticeOpen] = useState(false);
   const [shopModalOpen, setShopModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!hubOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (
+        drawerOpen ||
+        shopModalOpen ||
+        Boolean(activeCheckModalId) ||
+        Boolean(document.querySelector('[data-slot="dialog-content"]'))
+      ) {
+        return;
+      }
+      setHubOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hubOpen, drawerOpen, shopModalOpen, activeCheckModalId]);
   const [restNotice, setRestNotice] = useState<{
     restType: "short" | "long";
     restedCount: number;
@@ -379,6 +389,21 @@ export function PlayerActionHub({
     liveState?.campaignId === campaignId
       ? liveState.activeTurnCharacterId
       : (initialExtras.activeTurnCharacterId ?? null);
+  // Keep liveState.activePlayerCharacter synced when fresh RSC initialCharacter props arrive (e.g. after Character Sheet edit / router.refresh())
+  const charPropSig = initialCharacter
+    ? `${initialCharacter.id}:${initialCharacter.hpCurrent}:${initialCharacter.hpMax}:${initialCharacter.hpTemp}:${JSON.stringify(initialCharacter.spellSlots ?? {})}:${initialCharacter.inventory.length}:${initialCharacter.spells.length}:${initialCharacter.gp}:${initialCharacter.sp}:${initialCharacter.cp}`
+    : "none";
+  const [prevCharPropSig, setPrevCharPropSig] = useState(charPropSig);
+  if (prevCharPropSig !== charPropSig) {
+    setPrevCharPropSig(charPropSig);
+    if (liveState && liveState.campaignId === campaignId) {
+      setLiveState({
+        ...liveState,
+        activePlayerCharacter: initialCharacter,
+      });
+    }
+  }
+
   const effectiveCharacter =
     liveState?.campaignId === campaignId
       ? liveState.activePlayerCharacter
@@ -453,7 +478,7 @@ export function PlayerActionHub({
         activePlayerCharacter: json.activePlayerCharacter ?? null,
       });
     },
-    [campaignId],
+    [campaignId, setLiveState, setShopModalOpen, setShopNoticeOpen],
   );
 
   useCampaignRealtime({
@@ -845,17 +870,31 @@ export function PlayerActionHub({
           setLiveState((prev) => {
             const baseChar = prev?.activePlayerCharacter ?? initialCharacter;
             return {
+              ...(prev ?? {}),
               campaignId,
               shopOpen: prev?.shopOpen ?? initialShopOpen,
               campaignShop: prev?.campaignShop ?? initialExtras.campaignShop,
               hasActiveCombat:
                 prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+              combatPhase: prev?.combatPhase ?? initialExtras.combatPhase,
+              activeEncounterId:
+                prev?.activeEncounterId ?? initialExtras.activeEncounterId,
               activeEncounterName:
                 prev?.activeEncounterName ?? initialExtras.activeEncounterName,
               activeTurnCharacterId:
                 prev?.activeTurnCharacterId ??
                 initialExtras.activeTurnCharacterId ??
                 null,
+              activeTurnCombatantId:
+                prev?.activeTurnCombatantId ??
+                initialExtras.activeTurnCombatantId ??
+                null,
+              activeTurnCombatantName:
+                prev?.activeTurnCombatantName ??
+                initialExtras.activeTurnCombatantName ??
+                null,
+              playerCombatState:
+                prev?.playerCombatState ?? initialExtras.playerCombatState ?? null,
               skillCheckRequests:
                 prev?.skillCheckRequests ?? initialSkillChecks,
               activeHandout: prev?.activeHandout ?? initialHandout,
@@ -875,7 +914,7 @@ export function PlayerActionHub({
         return;
       }
 
-      // 0ms direct Broadcast state updates (avoids redundant HTTP/SSR calls!)
+      // 0ms direct Broadcast state updates (preserves combatPhase & activeTurn* so spell casting is never wrongly locked!)
       if (eventType === "shop" && meta && typeof meta.shopOpen === "boolean") {
         const nextOpen = meta.shopOpen;
         if (nextOpen && !prevShopOpenRef.current) {
@@ -887,12 +926,30 @@ export function PlayerActionHub({
         }
         prevShopOpenRef.current = nextOpen;
         setLiveState((prev) => ({
+          ...(prev ?? {}),
           campaignId,
           shopOpen: nextOpen,
           campaignShop: prev?.campaignShop ?? initialExtras.campaignShop,
           hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+          combatPhase: prev?.combatPhase ?? initialExtras.combatPhase,
+          activeEncounterId:
+            prev?.activeEncounterId ?? initialExtras.activeEncounterId,
           activeEncounterName:
             prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+          activeTurnCharacterId:
+            prev?.activeTurnCharacterId ??
+            initialExtras.activeTurnCharacterId ??
+            null,
+          activeTurnCombatantId:
+            prev?.activeTurnCombatantId ??
+            initialExtras.activeTurnCombatantId ??
+            null,
+          activeTurnCombatantName:
+            prev?.activeTurnCombatantName ??
+            initialExtras.activeTurnCombatantName ??
+            null,
+          playerCombatState:
+            prev?.playerCombatState ?? initialExtras.playerCombatState ?? null,
           skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
           activeHandout: prev?.activeHandout ?? initialHandout,
           activePlayerCharacter: prev?.activePlayerCharacter ?? initialCharacter,
@@ -913,7 +970,16 @@ export function PlayerActionHub({
                   shopOpen: initialShopOpen,
                   campaignShop: initialExtras.campaignShop,
                   hasActiveCombat: initialExtras.hasActiveCombat,
+                  combatPhase: initialExtras.combatPhase,
+                  activeEncounterId: initialExtras.activeEncounterId,
                   activeEncounterName: initialExtras.activeEncounterName,
+                  activeTurnCharacterId:
+                    initialExtras.activeTurnCharacterId ?? null,
+                  activeTurnCombatantId:
+                    initialExtras.activeTurnCombatantId ?? null,
+                  activeTurnCombatantName:
+                    initialExtras.activeTurnCombatantName ?? null,
+                  playerCombatState: initialExtras.playerCombatState ?? null,
                   skillCheckRequests: initialSkillChecks,
                   activeHandout: null,
                   activePlayerCharacter: initialCharacter,
@@ -924,12 +990,30 @@ export function PlayerActionHub({
         if (meta.handout && typeof meta.handout === "object") {
           const h = meta.handout as ActiveCampaignHandout;
           setLiveState((prev) => ({
+            ...(prev ?? {}),
             campaignId,
             shopOpen: prev?.shopOpen ?? initialShopOpen,
             campaignShop: prev?.campaignShop ?? initialExtras.campaignShop,
             hasActiveCombat: prev?.hasActiveCombat ?? initialExtras.hasActiveCombat,
+            combatPhase: prev?.combatPhase ?? initialExtras.combatPhase,
+            activeEncounterId:
+              prev?.activeEncounterId ?? initialExtras.activeEncounterId,
             activeEncounterName:
               prev?.activeEncounterName ?? initialExtras.activeEncounterName,
+            activeTurnCharacterId:
+              prev?.activeTurnCharacterId ??
+              initialExtras.activeTurnCharacterId ??
+              null,
+            activeTurnCombatantId:
+              prev?.activeTurnCombatantId ??
+              initialExtras.activeTurnCombatantId ??
+              null,
+            activeTurnCombatantName:
+              prev?.activeTurnCombatantName ??
+              initialExtras.activeTurnCombatantName ??
+              null,
+            playerCombatState:
+              prev?.playerCombatState ?? initialExtras.playerCombatState ?? null,
             skillCheckRequests: prev?.skillCheckRequests ?? initialSkillChecks,
             activeHandout: { ...h, pins: Array.isArray(h.pins) ? h.pins : [] },
             activePlayerCharacter: prev?.activePlayerCharacter ?? initialCharacter,
@@ -1709,7 +1793,7 @@ export function PlayerActionHub({
         {hubOpen && (
           <div className="w-[min(92vw,340px)] max-h-[calc(100dvh-8.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden rounded-xl border border-gold/50 bg-obsidian/98 shadow-[0_16px_50px_-10px_rgba(0,0,0,0.9)] backdrop-blur-md">
             {/* Panel Header */}
-            <div className="flex items-center justify-between border-b border-border bg-gradient-to-r from-[#231d12] via-obsidian to-[#141822] px-3.5 py-2.5">
+            <div className="shrink-0 flex items-center justify-between border-b border-border bg-gradient-to-r from-[#231d12] via-obsidian to-[#141822] px-3.5 py-2.5">
               <div className="flex items-center gap-2 min-w-0">
                 <Compass className="size-4 text-gold shrink-0" />
                 <span className="font-display text-xs font-bold uppercase tracking-wider text-gold-bright truncate">
@@ -1737,7 +1821,10 @@ export function PlayerActionHub({
             </div>
 
             {/* Categorized Expandable Sections */}
-            <div className="flex-1 overflow-y-auto divide-y divide-border/70 text-xs">
+            <div
+              style={{ WebkitOverflowScrolling: "touch" }}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain touch-pan-y divide-y divide-border/70 text-xs"
+            >
               {/* Auto-Switching 2-Mode Combat Panel (Mode 🛡️ Formasi <-> Mode ⚔️ Pertarungan) */}
               {effectiveCombatPhase === "prep" && (
                 <div className="bg-gradient-to-br from-[#271e0f] via-obsidian to-[#141923] px-3.5 py-3 space-y-2.5">
@@ -1774,9 +1861,9 @@ export function PlayerActionHub({
                           );
                         }
                       }}
-                      className="bg-gold text-abyss font-bold hover:bg-gold-bright text-[11px]"
+                      className="min-w-0 overflow-hidden bg-gold text-abyss font-bold hover:bg-gold-bright text-[11px]"
                     >
-                      <Dices className="size-3.5" /> Lempar Initiative
+                      <Dices className="size-3.5 shrink-0" /> <span className="truncate">Lempar Initiative</span>
                     </Button>
                     <Button
                       type="button"
@@ -1785,24 +1872,22 @@ export function PlayerActionHub({
                       onClick={() => {
                         setHubOpen(false);
                         if (pendingForMe[0]) {
-                          setActiveCheckModalId(pendingForMe[0].id);
-                          setDismissedCheckModalIds((prev) =>
-                            prev.filter((id) => id !== pendingForMe[0]!.id),
-                          );
+                          reopenCheckModalId(pendingForMe[0].id);
                         } else {
                           setDrawerOpen(true);
+                          void fetchLive({ force: false });
                         }
                       }}
-                      className="border-gold/45 bg-abyss text-gold-bright hover:bg-gold/15 text-[11px]"
+                      className="min-w-0 overflow-hidden border-gold/45 bg-abyss text-gold-bright hover:bg-gold/15 text-[11px]"
                     >
-                      <Compass className="size-3.5" /> Cek Skill
+                      <Compass className="size-3.5 shrink-0" /> <span className="truncate">Cek Skill</span>
                     </Button>
                     <Button
                       asChild
                       size="xs"
                       variant="outline"
                       onClick={() => setHubOpen(false)}
-                      className="border-sky-400/45 bg-abyss text-sky-200 hover:bg-sky-500/15 text-[11px]"
+                      className="min-w-0 overflow-hidden border-sky-400/45 bg-abyss text-sky-200 hover:bg-sky-500/15 text-[11px]"
                     >
                       <Link
                         href={
@@ -1811,7 +1896,7 @@ export function PlayerActionHub({
                             : "/spells"
                         }
                       >
-                        <Sparkles className="size-3.5" /> Siapkan Spell
+                        <Sparkles className="size-3.5 shrink-0" /> <span className="truncate">Siapkan Spell</span>
                       </Link>
                     </Button>
                     <Button
@@ -1821,10 +1906,11 @@ export function PlayerActionHub({
                       onClick={() => {
                         setHubOpen(false);
                         setDrawerOpen(true);
+                        void fetchLive({ force: false });
                       }}
-                      className="border-border bg-abyss text-parchment hover:border-gold/45 text-[11px]"
+                      className="min-w-0 overflow-hidden border-border bg-abyss text-parchment hover:border-gold/45 text-[11px]"
                     >
-                      <Backpack className="size-3.5 text-gold" /> Cek Inventori
+                      <Backpack className="size-3.5 shrink-0 text-gold" /> <span className="truncate">Cek Inventori</span>
                     </Button>
                   </div>
                   <Button
@@ -1906,10 +1992,7 @@ export function PlayerActionHub({
                           type="button"
                           onClick={() => {
                             setHubOpen(false);
-                            setActiveCheckModalId(req.id);
-                            setDismissedCheckModalIds((prev) =>
-                              prev.filter((id) => id !== req.id),
-                            );
+                            reopenCheckModalId(req.id);
                           }}
                           className="flex w-full items-center justify-between gap-2 rounded-md border border-gold/50 bg-gold/10 px-2.5 py-2 text-left transition-colors hover:bg-gold/20"
                         >
@@ -2105,7 +2188,10 @@ export function PlayerActionHub({
           (effectiveCharacter ? (
             <button
               type="button"
-              onClick={() => setDrawerOpen(true)}
+              onClick={() => {
+                setDrawerOpen(true);
+                void fetchLive({ force: false });
+              }}
               aria-label={`Buka Avatar HUD ${effectiveCharacter.name}`}
               title={`Avatar HUD: ${effectiveCharacter.name} (HP ${effectiveCharacter.hpCurrent}/${effectiveCharacter.hpMax})`}
               className="group relative flex size-12 items-center justify-center rounded-full border-2 border-gold/80 bg-obsidian shadow-[0_8px_24px_rgba(0,0,0,0.8)] transition-transform hover:scale-105 hover:border-gold-bright active:scale-95"

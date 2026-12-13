@@ -686,7 +686,7 @@ export function AppShell({
           side="left"
           className="w-[84vw] max-w-xs border-border bg-obsidian p-0 text-parchment flex flex-col"
         >
-          <SheetHeader className="border-b border-border px-4 py-3.5 text-left">
+          <SheetHeader className="shrink-0 border-b border-border px-4 py-3.5 text-left">
             <SheetTitle className="font-display text-base text-gold">
               Codex Arcana
             </SheetTitle>
@@ -694,7 +694,10 @@ export function AppShell({
               Pendamping D&amp;D 5e · {ruleset.shortName}
             </SheetDescription>
           </SheetHeader>
-          <nav className="flex-1 space-y-3 overflow-y-auto p-3">
+          <nav
+            style={{ WebkitOverflowScrolling: "touch" }}
+            className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain touch-pan-y p-3"
+          >
             {activeNavGroups.map((group) => {
               const isCollapsible = Boolean(group.collapsible);
               const expanded = !isCollapsible || toolsExpanded;

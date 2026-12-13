@@ -639,7 +639,8 @@ export async function adjustCharacterHpAction(
     patch.death_save_failures = 0;
   }
 
-  const { error } = await supabase
+  const admin = createAdminSupabaseClient();
+  const { error } = await admin
     .from("characters")
     .update(patch)
     .eq("id", characterId);
@@ -653,6 +654,14 @@ export async function adjustCharacterHpAction(
       ? { death_save_successes: 0, death_save_failures: 0 }
       : {}),
   });
+
+  if (char.campaign_id) {
+    await broadcastCampaignEventServer(char.campaign_id, "character", "hp_updated", {
+      characterId,
+      hpCurrent: next.current,
+      hpTemp: next.temp,
+    });
+  }
 
   return { ok: true };
 }
@@ -670,10 +679,11 @@ export async function setCharacterTempHpAction(
 
   const { data: charMeta } = await supabase
     .from("characters")
-    .select("campaign_id")
+    .select("owner_id, campaign_id")
     .eq("id", characterId)
     .maybeSingle();
-  if (charMeta?.campaign_id) {
+  if (!charMeta) return { ok: false, error: "Karakter tidak ditemukan." };
+  if (charMeta.campaign_id) {
     const { data: membership } = await supabase
       .from("campaign_members")
       .select("role")
@@ -686,9 +696,12 @@ export async function setCharacterTempHpAction(
         error: "Hanya DM yang dapat mengatur Temp HP secara manual.",
       };
     }
+  } else if (charMeta.owner_id !== user.id) {
+    return { ok: false, error: "Akses ditolak." };
   }
 
-  const { data: updated, error } = await supabase
+  const admin = createAdminSupabaseClient();
+  const { data: updated, error } = await admin
     .from("characters")
     .update({ hit_points_temp: clamped })
     .eq("id", characterId)
@@ -699,6 +712,13 @@ export async function setCharacterTempHpAction(
   await syncCharacterToActiveCombats(characterId, updated?.campaign_id ?? null, {
     hp_temp: clamped,
   });
+
+  if (updated?.campaign_id) {
+    await broadcastCampaignEventServer(updated.campaign_id, "character", "hp_updated", {
+      characterId,
+      hpTemp: clamped,
+    });
+  }
 
   return { ok: true };
 }
@@ -736,7 +756,11 @@ export async function longRestCharacterAction(
     }
   }
 
-  const { error } = await supabase
+  const perm = await checkCharacterInventoryPermission(characterId);
+  if (!perm.ok) return { ok: false, error: perm.error ?? "Akses ditolak." };
+
+  const admin = createAdminSupabaseClient();
+  const { error } = await admin
     .from("characters")
     .update({
       hit_points_current: char.hit_points_max,
@@ -757,6 +781,46 @@ export async function longRestCharacterAction(
     death_save_successes: 0,
     death_save_failures: 0,
   });
+
+  if (char.campaign_id) {
+    // Also clear [CF] / [FE] quotas & concentration on open encounters for this character
+    const { data: openEncs } = await admin
+      .from("encounters")
+      .select("id")
+      .eq("campaign_id", char.campaign_id)
+      .in("status", ["prep", "active"]);
+    const encIds = (openEncs ?? []).map((e) => e.id);
+    if (encIds.length > 0) {
+      const { data: combs } = await admin
+        .from("encounter_combatants")
+        .select("id, encounter_id, notes")
+        .in("encounter_id", encIds)
+        .eq("character_id", characterId);
+      for (const c of combs ?? []) {
+        const cleanedNotes = (c.notes ?? "")
+          .replace(/^\s*\[CF:\{.*\}\]\s*$/gm, "")
+          .replace(/^\s*\[FE:\d+\]\s*$/gm, "")
+          .trim() || null;
+        await admin
+          .from("encounter_combatants")
+          .update({ notes: cleanedNotes, is_concentrating: false })
+          .eq("id", c.id);
+        await broadcastCampaignEventServer(char.campaign_id, "combat", "fields_updated", {
+          combatantId: c.id,
+          encounterId: c.encounter_id,
+          patch: { notes: cleanedNotes, is_concentrating: false },
+        });
+      }
+    }
+    await broadcastCampaignEventServer(char.campaign_id, "combat", "slots_updated", {
+      characterId,
+      spellSlots: refreshedSlots,
+    });
+    await broadcastCampaignEventServer(char.campaign_id, "character", "slots_updated", {
+      characterId,
+      spellSlots: refreshedSlots,
+    });
+  }
 
   return { ok: true };
 }
@@ -1639,7 +1703,7 @@ export async function removeInventoryItemAction(
 const inventoryUndoSnapshotSchema = z.object({
   id: z.string().uuid(),
   item_id: z.string().uuid().nullable().optional(),
-  name: z.string().trim().min(1).max(160),
+  name: z.string().trim().min(1).max(120),
   category: z.enum([
     "weapon",
     "armor",
@@ -1660,17 +1724,17 @@ const inventoryUndoSnapshotSchema = z.object({
     "artifact",
   ]),
   quantity: z.number().int().min(1).max(9999),
-  weight: z.number().min(0).max(5000),
+  weight: z.number().min(0).max(2000),
   equipped: z.boolean().default(false),
-  armor_class_base: z.number().int().nullable().optional(),
-  dex_cap: z.number().int().nullable().optional(),
-  damage_dice: z.string().nullable().optional(),
-  damage_type: z.string().nullable().optional(),
+  armor_class_base: z.number().int().min(1).max(30).nullable().optional(),
+  dex_cap: z.number().int().min(0).max(10).nullable().optional(),
+  damage_dice: z.string().max(30).nullable().optional(),
+  damage_type: z.string().max(30).nullable().optional(),
   weapon_finesse: z.boolean().default(false),
   weapon_ranged: z.boolean().default(false),
-  magic_bonus: z.number().int().default(0),
+  magic_bonus: z.number().int().min(0).max(5).default(0),
   properties: z.array(z.string()).default([]),
-  description: z.string().default(""),
+  description: z.string().max(2000).default(""),
 });
 
 export type InventoryUndoSnapshotInput = z.infer<
@@ -1736,6 +1800,18 @@ export async function syncInventoryUndoEntryAction(input: {
       };
     }
     const s = parsed.data;
+    // Anti-cheat guard: NEVER allow ON CONFLICT(id) to steal an inventory row belonging to another character!
+    const { data: existingRow } = await admin
+      .from("character_inventory")
+      .select("id, character_id")
+      .eq("id", s.id)
+      .maybeSingle();
+    if (existingRow && existingRow.character_id !== input.characterId) {
+      return {
+        ok: false,
+        error: "Item tersebut bukan milik karakter ini.",
+      };
+    }
     const { error } = await admin.from("character_inventory").upsert(
       {
         id: s.id,
@@ -1788,13 +1864,13 @@ export async function unpackInventoryPackAction(
     inventory: Database["public"]["Tables"]["character_inventory"]["Row"][];
   }>
 > {
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+  const perm = await checkCharacterInventoryPermission(characterId);
+  if (!perm.ok || !perm.userId) {
+    return { ok: false, error: perm.error ?? "Akses ditolak." };
+  }
+  const admin = createAdminSupabaseClient();
 
-  const { data: packRow } = await supabase
+  const { data: packRow } = await admin
     .from("character_inventory")
     .select("*")
     .eq("id", inventoryId)
@@ -1815,14 +1891,14 @@ export async function unpackInventoryPackAction(
 
   // Decrement pack quantity (or delete row if quantity <= 1)
   if (packRow.quantity > 1) {
-    const { error: decErr } = await supabase
+    const { error: decErr } = await admin
       .from("character_inventory")
       .update({ quantity: packRow.quantity - 1 })
       .eq("id", packRow.id)
       .eq("character_id", characterId);
     if (decErr) return { ok: false, error: decErr.message };
   } else {
-    const { error: delErr } = await supabase
+    const { error: delErr } = await admin
       .from("character_inventory")
       .delete()
       .eq("id", packRow.id)
@@ -1831,7 +1907,7 @@ export async function unpackInventoryPackAction(
   }
 
   // Merge with existing inventory rows of matching name (case-insensitive)
-  const { data: existingRows } = await supabase
+  const { data: existingRows } = await admin
     .from("character_inventory")
     .select("id, name, quantity")
     .eq("character_id", characterId);
@@ -1846,7 +1922,7 @@ export async function unpackInventoryPackAction(
   for (const item of packSpec.items) {
     const existing = byLowerName.get(item.name.toLowerCase().trim());
     if (existing) {
-      await supabase
+      await admin
         .from("character_inventory")
         .update({ quantity: Math.min(9999, existing.quantity + item.quantity) })
         .eq("id", existing.id)
@@ -1866,30 +1942,29 @@ export async function unpackInventoryPackAction(
   }
 
   if (toInsert.length > 0) {
-    const { error: insErr } = await supabase
+    const { error: insErr } = await admin
       .from("character_inventory")
       .insert(toInsert);
     if (insErr) return { ok: false, error: insErr.message };
   }
 
   const [updatedInvRes, charMetaRes] = await Promise.all([
-    supabase
+    admin
       .from("character_inventory")
       .select("*")
       .eq("character_id", characterId)
       .order("equipped", { ascending: false })
       .order("name", { ascending: true }),
-    supabase
+    admin
       .from("characters")
       .select("campaign_id")
       .eq("id", characterId)
       .maybeSingle(),
   ]);
 
-  const admin = createAdminSupabaseClient();
   await admin.from("activity_log").insert({
     campaign_id: charMetaRes.data?.campaign_id ?? null,
-    actor_id: user.id,
+    actor_id: perm.userId,
     verb: "character.item_unpacked",
     entity_type: "character",
     entity_id: characterId,
@@ -1911,9 +1986,11 @@ export async function updateCharacterCurrencyAction(
   characterId: string,
   currency: { cp: number; sp: number; ep: number; gp: number; pp: number },
 ): Promise<CharacterActionResult> {
+  const perm = await checkCharacterInventoryPermission(characterId);
+  if (!perm.ok) return { ok: false, error: perm.error ?? "Akses ditolak." };
   const clamp = (n: number) => Math.min(Math.max(Math.trunc(n || 0), 0), 9_999_999);
-  const supabase = await createServerSupabaseClient();
-  const { error } = await supabase
+  const admin = createAdminSupabaseClient();
+  const { error } = await admin
     .from("characters")
     .update({
       cp: clamp(currency.cp),
@@ -2130,8 +2207,8 @@ export async function removeSpellFromCharacterAction(
       error: "Tidak dapat menghapus Spell selama pertarungan aktif.",
     };
   }
-  const supabase = await createServerSupabaseClient();
-  const { error } = await supabase
+  const admin = createAdminSupabaseClient();
+  const { error } = await admin
     .from("character_spells")
     .delete()
     .eq("id", characterSpellId)
@@ -2153,8 +2230,8 @@ export async function toggleCharacterSpellStateAction(
       error: "Tidak dapat mengubah status Prepared Spell selama pertarungan aktif.",
     };
   }
-  const supabase = await createServerSupabaseClient();
-  const { error } = await supabase
+  const admin = createAdminSupabaseClient();
+  const { error } = await admin
     .from("character_spells")
     .update(patch)
     .eq("id", characterSpellId)
@@ -2168,10 +2245,13 @@ export async function updateCharacterSpellSlotAction(
   slotLevel: string,
   usedCount: number,
 ): Promise<CharacterActionResult> {
-  const supabase = await createServerSupabaseClient();
-  const { data: char } = await supabase
+  const perm = await checkCharacterSpellEditPermission(characterId);
+  if (!perm.ok) return { ok: false, error: perm.error ?? "Akses ditolak." };
+
+  const admin = createAdminSupabaseClient();
+  const { data: char } = await admin
     .from("characters")
-    .select("spell_slots")
+    .select("campaign_id, spell_slots")
     .eq("id", characterId)
     .maybeSingle();
 
@@ -2188,12 +2268,24 @@ export async function updateCharacterSpellSlotAction(
     used: Math.min(Math.max(Math.trunc(usedCount), 0), pool.max),
   };
 
-  const { error } = await supabase
+  const { error } = await admin
     .from("characters")
     .update({ spell_slots: current as unknown as NonNullable<Json> })
     .eq("id", characterId);
 
   if (error) return { ok: false, error: error.message };
+
+  if (char.campaign_id) {
+    await broadcastCampaignEventServer(char.campaign_id, "combat", "slots_updated", {
+      characterId,
+      spellSlots: current,
+    });
+    await broadcastCampaignEventServer(char.campaign_id, "character", "slots_updated", {
+      characterId,
+      spellSlots: current,
+    });
+  }
+
   return { ok: true };
 }
 

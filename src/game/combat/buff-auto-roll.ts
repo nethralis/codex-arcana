@@ -8,6 +8,7 @@
 
 import { roll } from "@/game/dice";
 import type { PendingDamageBonusPart } from "@/game/combat/duel-rules";
+import { readActiveSpellEffects } from "@/game/combat/spell-duration";
 
 export type ActiveBuffKind =
   | "bless"
@@ -103,6 +104,8 @@ export function collectAutoBonusDamageParts(input: {
   isMelee: boolean;
   isCrit: boolean;
   attackerLevel?: number;
+  attackerId?: string | null;
+  targetNotes?: string | null;
 }): {
   bonusTags: string[];
   bonusDamageParts: PendingDamageBonusPart[];
@@ -112,18 +115,31 @@ export function collectAutoBonusDamageParts(input: {
   const atkConds = input.attackerConditions ?? [];
   const tgtConds = input.targetConditions ?? [];
   const lvl = Math.max(1, Math.floor(input.attackerLevel ?? 1));
+  const activeFx = input.targetNotes ? readActiveSpellEffects(input.targetNotes) : [];
 
-  // 1. Hunter's Mark / Hex (+1d6, or +2d6 on Critical Hit)
-  if (
-    hasBuffCondition(tgtConds, "hunters_mark") ||
-    hasBuffCondition(tgtConds, "hex") ||
-    hasBuffCondition(atkConds, "hunters_mark")
-  ) {
-    const isHex = hasBuffCondition(tgtConds, "hex") && !hasBuffCondition(tgtConds, "hunters_mark");
-    const markLabel = isHex ? "Hex" : "Hunter's Mark";
+  const matchesMarkOwner = (labelLower: string): boolean => {
+    if (!input.attackerId) return true;
+    const fx = activeFx.find(
+      (e) =>
+        (e.condition.trim().toLowerCase() === labelLower ||
+          e.spellName.trim().toLowerCase() === labelLower) &&
+        Boolean(e.casterId),
+    );
+    return !fx || fx.casterId === input.attackerId;
+  };
+
+  // 1a. Hunter's Mark (+1d6 on marked target enemy, doubled on Critical Hit)
+  if (hasBuffCondition(tgtConds, "hunters_mark") && matchesMarkOwner("hunter's mark")) {
     const markDice = input.isCrit ? "2d6" : "1d6";
-    bonusTags.push(`${markLabel} +${markDice}`);
-    bonusDamageParts.push({ label: markLabel, dice: markDice });
+    bonusTags.push(`Hunter's Mark +${markDice}`);
+    bonusDamageParts.push({ label: "Hunter's Mark", dice: markDice });
+  }
+
+  // 1b. Hex (+1d6 Necrotic on hexed target enemy, doubled on Critical Hit)
+  if (hasBuffCondition(tgtConds, "hex") && matchesMarkOwner("hex")) {
+    const hexDice = input.isCrit ? "2d6" : "1d6";
+    bonusTags.push(`Hex +${hexDice}`);
+    bonusDamageParts.push({ label: "Hex", dice: hexDice });
   }
 
   // 2. Barbarian Rage (+2 / +3 / +4 flat melee damage)

@@ -471,7 +471,11 @@ export function StoryAssetGalleryDialog({
         </DialogHeader>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-3">
+        <div
+          onTouchMove={(e) => e.stopPropagation()}
+          style={{ WebkitOverflowScrolling: "touch" }}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain touch-pan-y p-4 space-y-3"
+        >
           {/* TAB 1: NPC */}
           {activeTab === "npc" && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

@@ -285,7 +285,7 @@ export async function adjustFactionReputationAction(input: {
     2: "allied",
     1: "friendly",
     0: "neutral",
-    [-1]: "suspicious",
+    [-1]: "wary",
     [-2]: "hostile",
   };
 

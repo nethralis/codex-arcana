@@ -130,7 +130,7 @@ async function requireCampaignDmForCharacter(
       .maybeSingle(),
     admin
       .from("campaign_members")
-      .select("id")
+      .select("campaign_id")
       .eq("campaign_id", campaignId)
       .eq("character_id", characterId)
       .maybeSingle(),
@@ -163,7 +163,7 @@ async function requireCampaignDmForCharacter(
   ) {
     const { data: ownerMem } = await admin
       .from("campaign_members")
-      .select("id")
+      .select("campaign_id")
       .eq("campaign_id", campaignId)
       .eq("user_id", charRow.owner_id)
       .maybeSingle();

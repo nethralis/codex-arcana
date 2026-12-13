@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ArrowLeft, Shield, Sparkles, Swords, X } from "lucide-react";
 import type { EncounterCombatantRow } from "@/types/database";
 import type { PartyCombatCharacter } from "@/lib/data/combat-data";
@@ -100,18 +101,24 @@ interface BattleMapTargetPopupProps {
 }
 
 const CLASS_FEATURE_GLOSSARY_KEY: Record<string, string> = {
-  second_wind: "second_wind",
-  action_surge: "action_surge",
-  rage: "rage",
-  reckless_attack: "reckless_attack",
-  lay_on_hands: "lay_on_hands",
-  cunning_action: "cunning_action",
-  bardic_inspiration: "bardic_inspiration",
-  channel_divinity: "channel_divinity",
-  wild_shape: "wild_shape",
-  flurry_of_blows: "flurry_of_blows",
-  innate_sorcery: "bonus_action",
-  favored_enemy: "favored_enemy",
+  fighter_second_wind: "second_wind",
+  fighter_action_surge: "action_surge",
+  barbarian_rage: "rage",
+  barbarian_reckless_attack: "reckless_attack",
+  rogue_cunning_dash: "cunning_action",
+  rogue_cunning_disengage: "cunning_action",
+  rogue_sneak_attack: "sneak_attack",
+  monk_flurry_of_blows: "flurry_of_blows",
+  monk_patient_defense: "patient_defense",
+  paladin_lay_on_hands: "lay_on_hands",
+  paladin_divine_smite: "divine_smite",
+  bard_inspiration: "bardic_inspiration",
+  wizard_arcane_recovery: "arcane_recovery",
+  cleric_channel_divinity: "channel_divinity",
+  druid_wild_shape: "wild_shape",
+  sorcerer_innate_sorcery: "sorcery_points",
+  warlock_magical_cunning: "pact_magic",
+  ranger_hunters_mark: "favored_enemy",
 };
 
 function renderActionEconomyBadge(
@@ -393,15 +400,16 @@ export function BattleMapTargetPopup({
           .sort((a, b) => a.level - b.level)
       : [];
 
-  return (
+  const popupOverlay = (
     <div
       onClick={() => {
         if (Date.now() - openedAtRef.current < 140) return;
         onClose();
       }}
       onPointerDown={(e) => e.stopPropagation()}
+      onTouchMove={(e) => e.stopPropagation()}
       className={cn(
-        "battle-map-no-select select-none pointer-events-auto touch-manipulation z-50 flex items-center justify-center bg-black/55 p-2.5 backdrop-blur-[1px]",
+        "battle-map-no-select select-none pointer-events-auto touch-manipulation z-[75] flex items-center justify-center bg-black/55 p-2.5 backdrop-blur-[1px]",
         expanded ? "absolute inset-0" : "fixed inset-0",
       )}
     >
@@ -425,9 +433,9 @@ export function BattleMapTargetPopup({
                   type="button"
                   onClick={() => setStep("menu")}
                   aria-label="Kembali"
-                  className="rounded p-0.5 text-gold-bright hover:bg-gold/15 shrink-0"
+                  className="flex size-8 min-h-[32px] min-w-[32px] items-center justify-center rounded-md text-gold-bright hover:bg-gold/15 shrink-0 touch-manipulation"
                 >
-                  <ArrowLeft className="size-3.5" />
+                  <ArrowLeft className="size-4" />
                 </button>
               )}
               <div className="min-w-0">
@@ -897,15 +905,27 @@ export function BattleMapTargetPopup({
                   </p>
                   {classFeatures.map((feat) => {
                     const cfUses = readClassFeatureUses(actor.notes);
+                    const quotaKey =
+                      feat.id === "monk_flurry_of_blows" ||
+                      feat.id === "monk_patient_defense"
+                        ? "monk_focus_points"
+                        : feat.id;
                     const usedCount =
                       feat.id === "ranger_hunters_mark"
-                        ? Math.max(cfUses[feat.id] ?? 0, readFavoredEnemyUsed(actor.notes))
-                        : (cfUses[feat.id] ?? 0);
+                        ? readFavoredEnemyUsed(actor.notes)
+                        : (cfUses[quotaKey] ?? 0);
                     const quota = formatClassFeatureQuotaBadge(
                       feat,
                       actorPc?.level ?? 1,
                       usedCount,
                     );
+                    const isRangerMarkSelfNotice = feat.id === "ranger_hunters_mark";
+                    const smiteNoSlots =
+                      !isDm &&
+                      feat.id === "paladin_divine_smite" &&
+                      !Object.values(actorPc?.spellSlots ?? {}).some(
+                        (p) => p && p.max - (p.used ?? 0) > 0,
+                      );
                     const economyBlocked =
                       !isDm &&
                       ((feat.economy === "action" && actor.action_used) ||
@@ -913,7 +933,11 @@ export function BattleMapTargetPopup({
                           actor.bonus_action_used));
                     const quotaExhausted = !isDm && quota.exhausted;
                     const canActivate =
-                      !isReadOnly && !economyBlocked && !quotaExhausted;
+                      !isRangerMarkSelfNotice &&
+                      !isReadOnly &&
+                      !economyBlocked &&
+                      !quotaExhausted &&
+                      !smiteNoSlots;
                     const glossKey = CLASS_FEATURE_GLOSSARY_KEY[feat.id] ?? "action";
                     return (
                       <div
@@ -962,13 +986,17 @@ export function BattleMapTargetPopup({
                               : "bg-gold text-abyss hover:bg-gold-bright",
                           )}
                         >
-                          {isReadOnly
-                            ? "🔒"
-                            : quotaExhausted
-                              ? quota.label
-                              : economyBlocked
-                                ? "Terpakai"
-                                : "Pakai"}
+                          {isRangerMarkSelfNotice
+                            ? "Tap Musuh"
+                            : isReadOnly
+                              ? "🔒"
+                              : smiteNoSlots
+                                ? "0 Slot"
+                                : quotaExhausted
+                                  ? quota.label
+                                  : economyBlocked
+                                    ? "Terpakai"
+                                    : "Pakai"}
                         </Button>
                       </div>
                     );
@@ -983,7 +1011,9 @@ export function BattleMapTargetPopup({
                     ✨ Buff &amp; Heal Diri
                   </p>
                   {spellRows.map(({ spell, summary, elig }) => {
-                    const canCast = elig.allowed && !isReadOnly;
+                    // Reaction spells (e.g. Shield, Absorb Elements) can be cast off-turn even when isReadOnly!
+                    const canCast =
+                      elig.allowed && (!isReadOnly || elig.economy === "reaction");
                     return (
                       <div
                         key={spell.spellId}
@@ -1101,7 +1131,7 @@ export function BattleMapTargetPopup({
                 </div>
               )}
 
-              {target.kind === "pc" && (
+              {target.id !== actor.id && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-1">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-crimson-soft truncate">
@@ -1280,4 +1310,9 @@ export function BattleMapTargetPopup({
       </div>
     </div>
   );
+
+  if (!expanded && typeof document !== "undefined") {
+    return createPortal(popupOverlay, document.body);
+  }
+  return popupOverlay;
 }

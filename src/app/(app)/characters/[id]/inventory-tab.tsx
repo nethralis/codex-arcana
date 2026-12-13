@@ -120,7 +120,7 @@ export function InventoryTab({
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<"equipped" | "name" | "weight">("equipped");
 
-  // Currency state
+  // Currency state (synced automatically whenever fresh server props arrive after Shop/Rewards/DM edit!)
   const [coins, setCoins] = useState({
     cp: character.cp,
     sp: character.sp,
@@ -128,6 +128,18 @@ export function InventoryTab({
     gp: character.gp,
     pp: character.pp,
   });
+  const coinPropSig = `${character.cp}:${character.sp}:${character.ep}:${character.gp}:${character.pp}`;
+  const [prevCoinPropSig, setPrevCoinPropSig] = useState(coinPropSig);
+  if (prevCoinPropSig !== coinPropSig) {
+    setPrevCoinPropSig(coinPropSig);
+    setCoins({
+      cp: character.cp,
+      sp: character.sp,
+      ep: character.ep,
+      gp: character.gp,
+      pp: character.pp,
+    });
+  }
   const { locale } = useI18n();
 
   // Unified DM 2-Tab Add Item Modal & Undo/Redo state

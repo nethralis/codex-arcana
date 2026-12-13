@@ -31,7 +31,10 @@ import {
   shouldResetClassFeatureOnRest,
 } from "@/game/character/class-profiles";
 import {
+  readActiveSpellEffects,
   readClassFeatureUses,
+  removeUntilRestEffects,
+  writeActiveSpellEffects,
   writeClassFeatureUses,
   writeFavoredEnemyUsed,
 } from "@/game/combat/spell-duration";
@@ -815,19 +818,21 @@ export async function applyPartyRestAction(
       ? ` (Dilewati karena gugur: ${skippedDead.map((d) => d.name).join(", ")})`
       : "";
 
-  await supabase.from("activity_log").insert({
+  const adminRestLog = createAdminSupabaseClient();
+  await adminRestLog.from("activity_log").insert({
     campaign_id: campaignId,
     actor_id: user.id,
     entity_type: "campaign",
     entity_id: campaignId,
     verb: restType === "long" ? "party_long_rest" : "party_short_rest",
-    summary:
+    summary: (
       restType === "long"
         ? `DM mengaktifkan Long Rest untuk ${restedCount} karakter${restedNames ? ` (${restedNames})` : ""}.${deadSuffix}`
-        : `DM mengaktifkan Short Rest untuk ${restedCount} karakter${restedNames ? ` (${restedNames})` : ""}.${deadSuffix}`,
+        : `DM mengaktifkan Short Rest untuk ${restedCount} karakter${restedNames ? ` (${restedNames})` : ""}.${deadSuffix}`
+    ).slice(0, 300),
   });
 
-  // Reset class feature quotas & sync Spell Slots across any active/prep encounter combatants
+  // Reset class feature quotas, until_rest effects, concentration & sync Spell Slots across open encounters
   try {
     const admin = createAdminSupabaseClient();
     const restedCharList = Array.isArray(raw.characters) ? raw.characters : [];
@@ -863,41 +868,78 @@ export async function applyPartyRestAction(
 
       const encIds = (encRows ?? []).map((e) => e.id);
       if (encIds.length > 0) {
-        const { data: combs } = await admin
+        const { data: allEncCombs } = await admin
           .from("encounter_combatants")
-          .select("id, encounter_id, character_id, notes, hp_current")
-          .in("encounter_id", encIds)
-          .in("character_id", restedCharIds);
+          .select("id, encounter_id, character_id, notes, conditions, hp_current, is_concentrating")
+          .in("encounter_id", encIds);
 
-        for (const comb of combs ?? []) {
-          if (!comb.character_id) continue;
-          const chMeta = charMetaById.get(comb.character_id);
-          const lvl = chMeta?.level ?? 1;
-          const prevUses = readClassFeatureUses(comb.notes);
-          const nextUses: Record<string, number> = {};
-          for (const [featKey, count] of Object.entries(prevUses)) {
-            const spec = ALL_CLASS_COMBAT_FEATURES.find((f) => f.id === featKey);
-            if (!spec || !shouldResetClassFeatureOnRest(spec, lvl, restType)) {
-              nextUses[featKey] = count;
+        const restedCharSet = new Set(restedCharIds);
+        for (const comb of allEncCombs ?? []) {
+          const isRestedPc = Boolean(
+            comb.character_id && restedCharSet.has(comb.character_id),
+          );
+          let nextNotes = comb.notes;
+          let nextConditions = comb.conditions ?? [];
+          let nextHp = comb.hp_current;
+          let nextConc = comb.is_concentrating;
+
+          // Clear until_rest effects (Hunter's Mark, Hex, 1-hour spells) on all combatants in open encounters
+          const restStripped = removeUntilRestEffects(
+            readActiveSpellEffects(nextNotes),
+          );
+          if (restStripped.removedConditions.length > 0) {
+            nextNotes = writeActiveSpellEffects(nextNotes, restStripped.remaining);
+            const removedLower = new Set(
+              restStripped.removedConditions.map((c) => c.trim().toLowerCase()),
+            );
+            nextConditions = nextConditions.filter(
+              (c) => !removedLower.has(c.trim().toLowerCase()),
+            );
+          }
+
+          if (isRestedPc && comb.character_id) {
+            const chMeta = charMetaById.get(comb.character_id);
+            const lvl = chMeta?.level ?? 1;
+            const prevUses = readClassFeatureUses(nextNotes);
+            const nextUses: Record<string, number> = {};
+            for (const [featKey, count] of Object.entries(prevUses)) {
+              const spec = ALL_CLASS_COMBAT_FEATURES.find((f) => f.id === featKey);
+              if (!spec || !shouldResetClassFeatureOnRest(spec, lvl, restType)) {
+                nextUses[featKey] = count;
+              }
+            }
+            nextNotes = writeClassFeatureUses(nextNotes, nextUses);
+            if (restType === "long") {
+              nextNotes = writeFavoredEnemyUsed(nextNotes, 0);
+              nextConc = false;
+            }
+            if (typeof chMeta?.hit_points_current === "number") {
+              nextHp = chMeta.hit_points_current;
             }
           }
-          let nextNotes = writeClassFeatureUses(comb.notes, nextUses);
-          if (restType === "long") {
-            nextNotes = writeFavoredEnemyUsed(nextNotes, 0);
-          }
-          const nextHp =
-            typeof chMeta?.hit_points_current === "number"
-              ? chMeta.hit_points_current
-              : comb.hp_current;
-          if (nextNotes !== comb.notes || nextHp !== comb.hp_current) {
+
+          const condChanged =
+            JSON.stringify(nextConditions) !== JSON.stringify(comb.conditions ?? []);
+          if (
+            nextNotes !== comb.notes ||
+            nextHp !== comb.hp_current ||
+            nextConc !== comb.is_concentrating ||
+            condChanged
+          ) {
+            const combPatch = {
+              notes: nextNotes,
+              conditions: nextConditions,
+              hp_current: nextHp,
+              is_concentrating: nextConc,
+            };
             await admin
               .from("encounter_combatants")
-              .update({ notes: nextNotes, hp_current: nextHp })
+              .update(combPatch)
               .eq("id", comb.id);
             await broadcastCampaignEventServer(campaignId, "combat", "fields_updated", {
               combatantId: comb.id,
               encounterId: comb.encounter_id,
-              patch: { notes: nextNotes, hp_current: nextHp },
+              patch: combPatch,
             });
           }
         }
@@ -1007,7 +1049,8 @@ export async function toggleCampaignShopAction(input: {
     return { ok: false, error: error.message };
   }
 
-  await supabase.from("activity_log").insert({
+  const adminShopLog = createAdminSupabaseClient();
+  await adminShopLog.from("activity_log").insert({
     campaign_id: parsed.data.campaignId,
     actor_id: user.id,
     entity_type: "campaign",
@@ -1155,7 +1198,7 @@ export async function purchaseShopItemAction(
     if (buyer.campaign_id !== campaignId) {
       const { data: link } = await admin
         .from("campaign_members")
-        .select("id")
+        .select("campaign_id")
         .eq("campaign_id", campaignId)
         .eq("character_id", characterId)
         .maybeSingle();
@@ -1223,7 +1266,8 @@ export async function purchaseShopItemAction(
     const newSp = Math.floor((remainingCp % 100) / 10);
     const newCp = remainingCp % 10;
 
-    const { error: coinErr } = await admin
+    // Optimistic compare-and-swap on coin balances to prevent concurrent double-spend!
+    const { data: coinLocked, error: coinErr } = await admin
       .from("characters")
       .update({
         pp: newPp,
@@ -1233,9 +1277,22 @@ export async function purchaseShopItemAction(
         cp: newCp,
         updated_at: new Date().toISOString(),
       })
-      .eq("id", characterId);
+      .eq("id", characterId)
+      .eq("pp", buyer.pp)
+      .eq("gp", buyer.gp)
+      .eq("ep", buyer.ep)
+      .eq("sp", buyer.sp)
+      .eq("cp", buyer.cp)
+      .select("id")
+      .maybeSingle();
 
     if (coinErr) return { ok: false, error: coinErr.message };
+    if (!coinLocked) {
+      return {
+        ok: false,
+        error: "Saldo koin baru saja berubah — silakan ulangi pembelian.",
+      };
+    }
 
     const packMultiplier = Math.max(
       1,
@@ -1398,13 +1455,14 @@ export async function purchaseShopItemAction(
     cp?: number;
   };
 
-  await supabase.from("activity_log").insert({
+  const adminPurchaseLog = createAdminSupabaseClient();
+  await adminPurchaseLog.from("activity_log").insert({
     campaign_id: campaignId,
     actor_id: user.id,
     entity_type: "character",
     entity_id: characterId,
     verb: "shop_purchase",
-    summary: `${raw.character_name ?? "Karakter"} membeli ${quantity}× ${raw.item_name ?? itemId} di toko campaign.`,
+    summary: `${raw.character_name ?? "Karakter"} membeli ${quantity}× ${raw.item_name ?? itemId} di toko campaign.`.slice(0, 300),
   });
 
   await broadcastCampaignEventServer(campaignId, "character", "shop_purchase");

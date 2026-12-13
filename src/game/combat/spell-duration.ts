@@ -39,6 +39,7 @@ export interface ShieldRefundWindow {
   wasConcentrating: boolean;
   deathSuccessesBefore: number;
   deathFailuresBefore: number;
+  isCrit?: boolean;
   exp: number;
 }
 
@@ -130,6 +131,7 @@ export function readShieldRefundWindow(
           typeof p.deathSuccessesBefore === "number" ? p.deathSuccessesBefore : 0,
         deathFailuresBefore:
           typeof p.deathFailuresBefore === "number" ? p.deathFailuresBefore : 0,
+        isCrit: Boolean(p.isCrit),
         exp: p.exp,
       };
     }
@@ -180,13 +182,14 @@ export function readClassFeatureUses(
   }
 }
 
-/** Writes per-encounter Class Combat Feature usage map while preserving DM notes, `[FE:N]`, and `[FX:...]`. */
+/** Writes per-encounter Class Combat Feature usage map while preserving DM notes, `[FE:N]`, `[SHW:...]`, and `[FX:...]`. */
 export function writeClassFeatureUses(
   notes: string | null | undefined,
   uses: Record<string, number>,
 ): string | null {
   const existingFx = readActiveSpellEffects(notes);
   const feUsed = readFavoredEnemyUsed(notes);
+  const shw = readShieldRefundWindow(notes);
   const cleanUser = stripCombatantSystemNotes(notes);
   const filteredUses: Record<string, number> = {};
   for (const [k, v] of Object.entries(uses)) {
@@ -197,6 +200,9 @@ export function writeClassFeatureUses(
   if (feUsed > 0) parts.push(`[FE:${feUsed}]`);
   if (Object.keys(filteredUses).length > 0) {
     parts.push(`[CF:${JSON.stringify(filteredUses)}]`);
+  }
+  if (shw && shw.exp > Date.now()) {
+    parts.push(`[SHW:${JSON.stringify(shw)}]`);
   }
   if (existingFx.length > 0) parts.push(`[FX:${JSON.stringify(existingFx)}]`);
   return parts.length > 0 ? parts.join("\n") : null;
@@ -211,19 +217,48 @@ export function readFavoredEnemyUsed(
   return match?.[1] ? Math.max(0, Number.parseInt(match[1], 10) || 0) : 0;
 }
 
-/** Writes Ranger Favored Enemy free cast count into combatant notes while preserving DM notes, `[CF:...]`, & `[FX:...]`. */
+/** Writes Ranger Favored Enemy free cast count into combatant notes while preserving DM notes, `[CF:...]`, `[SHW:...]`, & `[FX:...]`. */
 export function writeFavoredEnemyUsed(
   notes: string | null | undefined,
   usedCount: number,
 ): string | null {
   const existingFx = readActiveSpellEffects(notes);
   const cfUses = readClassFeatureUses(notes);
+  const shw = readShieldRefundWindow(notes);
   const cleanUser = stripCombatantSystemNotes(notes);
   const parts: string[] = [];
   if (cleanUser) parts.push(cleanUser);
   if (usedCount > 0) parts.push(`[FE:${Math.max(0, Math.trunc(usedCount))}]`);
   if (Object.keys(cfUses).length > 0) {
     parts.push(`[CF:${JSON.stringify(cfUses)}]`);
+  }
+  if (shw && shw.exp > Date.now()) {
+    parts.push(`[SHW:${JSON.stringify(shw)}]`);
+  }
+  if (existingFx.length > 0) parts.push(`[FX:${JSON.stringify(existingFx)}]`);
+  return parts.length > 0 ? parts.join("\n") : null;
+}
+
+/**
+ * Replaces ONLY the human-written notes while preserving ALL system tags (`[FE]`, `[CF]`, `[SHW]`, `[FX]`).
+ */
+export function mergeUserNotesPreservingSystemTags(
+  existingNotes: string | null | undefined,
+  newUserNotes: string | null | undefined,
+): string | null {
+  const existingFx = readActiveSpellEffects(existingNotes);
+  const cfUses = readClassFeatureUses(existingNotes);
+  const feUsed = readFavoredEnemyUsed(existingNotes);
+  const shw = readShieldRefundWindow(existingNotes);
+  const cleanUser = stripCombatantSystemNotes(newUserNotes);
+  const parts: string[] = [];
+  if (cleanUser) parts.push(cleanUser);
+  if (feUsed > 0) parts.push(`[FE:${feUsed}]`);
+  if (Object.keys(cfUses).length > 0) {
+    parts.push(`[CF:${JSON.stringify(cfUses)}]`);
+  }
+  if (shw && shw.exp > Date.now()) {
+    parts.push(`[SHW:${JSON.stringify(shw)}]`);
   }
   if (existingFx.length > 0) parts.push(`[FX:${JSON.stringify(existingFx)}]`);
   return parts.length > 0 ? parts.join("\n") : null;

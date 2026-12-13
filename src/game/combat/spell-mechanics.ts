@@ -511,12 +511,44 @@ const CURATED_SPELL_RULES: readonly CuratedSpellRule[] = [
 
   // ── UTILITY / BUFF ──
   {
-    pattern: /^(bless|shield[\s_-]?of[\s_-]?faith|guidance|invisibility|spare[\s_-]?the[\s_-]?dying)$/i,
+    pattern: /^bless$/i,
     category: "utility",
     targetKind: "ally",
     diceFormula: null,
-    appliesCondition: null,
-    effectNoteId: "Buff / dukungan untuk rekan satu party atau diri sendiri.",
+    appliesCondition: "Bless",
+    effectNoteId: "Buff +1d4 otomatis pada Attack Roll & Saving Throw rekan selama 1 menit.",
+  },
+  {
+    pattern: /^guidance$/i,
+    category: "utility",
+    targetKind: "ally",
+    diceFormula: null,
+    appliesCondition: "Guidance",
+    effectNoteId: "Cantrip dukungan: +1d4 otomatis pada Ability/Skill Check berikutnya.",
+  },
+  {
+    pattern: /^shield[\s_-]?of[\s_-]?faith$/i,
+    category: "utility",
+    targetKind: "ally",
+    diceFormula: null,
+    appliesCondition: "Shield of Faith (+2 AC)",
+    effectNoteId: "Perisai cahaya suci: +2 AC untuk target selama konsentrasi aktif.",
+  },
+  {
+    pattern: /^invisibility$/i,
+    category: "utility",
+    targetKind: "ally",
+    diceFormula: null,
+    appliesCondition: "Invisible",
+    effectNoteId: "Target tak terlihat: Advantage saat menyerang & musuh Disadvantage.",
+  },
+  {
+    pattern: /^spare[\s_-]?the[\s_-]?dying$/i,
+    category: "utility",
+    targetKind: "ally",
+    diceFormula: null,
+    appliesCondition: "Stabilized",
+    effectNoteId: "Langsung menstabilkan rekan yang jatuh di 0 HP tanpa cek Medicine.",
   },
   {
     pattern: /^(light|mage[\s_-]?hand|prestidigitation|shield|mage[\s_-]?armor|detect[\s_-]?magic|misty[\s_-]?step|minor[\s_-]?illusion|thaumaturgy|druidcraft|detect[\s_-]?evil)$/i,

@@ -150,17 +150,6 @@ export function DmActionHub({
   const [hubOpen, setHubOpen] = useState(false);
   const [hubOffset, setHubOffset] = useState({ x: 0, y: 0 });
   useBodyScrollLock(hubOpen);
-  useEffect(() => {
-    if (!hubOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setHubOffset({ x: 0, y: 0 });
-        setHubOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hubOpen]);
   const hubDragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -172,6 +161,23 @@ export function DmActionHub({
   const [skillDialogOpen, setSkillDialogOpen] = useState(false);
   const [handoutPreviewId, setHandoutPreviewId] = useState<string | null>(null);
   const [previewPinId, setPreviewPinId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!hubOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (
+        skillDialogOpen ||
+        Boolean(handoutPreviewId) ||
+        Boolean(document.querySelector('[data-slot="dialog-content"]'))
+      ) {
+        return;
+      }
+      setHubOffset({ x: 0, y: 0 });
+      setHubOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hubOpen, skillDialogOpen, handoutPreviewId]);
   const [isPending, startTransition] = useTransition();
   const [resolvingProposalId, setResolvingProposalId] = useState<string | null>(
     null,
@@ -1380,7 +1386,7 @@ export function DmActionHub({
                   hubDragRef.current = null;
                 }
               }}
-              className="border-b border-border bg-gradient-to-r from-[#282012] via-obsidian to-[#151a24] px-3.5 pt-2 pb-2 space-y-2 md:cursor-grab md:active:cursor-grabbing select-none"
+              className="shrink-0 border-b border-border bg-gradient-to-r from-[#282012] via-obsidian to-[#151a24] px-3.5 pt-2 pb-2 space-y-2 md:cursor-grab md:active:cursor-grabbing select-none"
             >
               <div
                 aria-hidden="true"
@@ -1442,7 +1448,11 @@ export function DmActionHub({
             </div>
 
             {activeTab === "controls" ? (
-              <div className="max-h-[62dvh] overflow-y-auto divide-y divide-border/70 text-xs">
+              <div
+                style={{ WebkitOverflowScrolling: "touch" }}
+                onTouchMove={(e) => e.stopPropagation()}
+                className="min-h-0 flex-1 overflow-y-auto overscroll-contain touch-pan-y divide-y divide-border/70 text-xs"
+              >
                 {/* 0A. 2-Stage Combat: "✅ KENA! Izinkan Roll Damage" with Automatic DM Dice Guide */}
                 {campaignDamageApprovals.length > 0 && (
                   <div className="p-3 space-y-2 bg-emerald-950/35">
@@ -2238,7 +2248,11 @@ export function DmActionHub({
               </div>
             ) : (
               /* Tab 2: Riwayat Live (Scrollable Dice & Combat Log) */
-              <div className="max-h-[62dvh] overflow-y-auto p-3 space-y-2 text-xs">
+              <div
+                style={{ WebkitOverflowScrolling: "touch" }}
+                onTouchMove={(e) => e.stopPropagation()}
+                className="min-h-0 flex-1 overflow-y-auto overscroll-contain touch-pan-y p-3 space-y-2 text-xs"
+              >
                 {campaignLogs.length === 0 ? (
                   <div className="py-8 text-center text-ink-muted space-y-1">
                     <History className="mx-auto size-5 text-gold/60" />
@@ -2375,6 +2389,7 @@ export function DmActionHub({
             </DialogHeader>
             <div
               style={{ WebkitOverflowScrolling: "touch" }}
+              onTouchMove={(e) => e.stopPropagation()}
               className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y px-4 py-3"
             >
               <HandoutInteractiveViewer

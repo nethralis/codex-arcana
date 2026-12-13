@@ -13,7 +13,10 @@ import {
   type SkillCheckType,
 } from "@/game/skills/check-engine";
 import type { SkillProficiencyLevel } from "@/game/character/calculations";
-import { rollGuidanceSkillBonus } from "@/game/combat/buff-auto-roll";
+import {
+  rollBlessAttackBonus,
+  rollGuidanceSkillBonus,
+} from "@/game/combat/buff-auto-roll";
 import { broadcastCampaignEventServer } from "@/lib/realtime/campaign-broadcast";
 
 export interface SkillCheckActionResult<T = undefined> {
@@ -364,6 +367,7 @@ export async function resolveSkillCheckRequestAction(input: {
   // - If character has "Dibantu (Advantage)" in active combat → Advantage + consume tag.
   // - If character has "Guidance" (in combat or character conditions) → auto-roll +1d4 on Skill/Ability check!
   let hasGuidanceActive = false;
+  let hasBlessActive = false;
   let guidanceCombatant: { id: string; encounterId: string; conditions: string[] } | null = null;
   let guidanceCharConditions: string[] | null = null;
 
@@ -393,6 +397,14 @@ export async function resolveSkillCheckRequestAction(input: {
       ) {
         hasGuidanceActive = true;
       }
+      if (
+        charCondRow.active_conditions.some((c) => {
+          const l = c.trim().toLowerCase();
+          return l === "bless" || l === "blessed" || l.startsWith("bless ");
+        })
+      ) {
+        hasBlessActive = true;
+      }
     }
 
     if (activeEnc?.id) {
@@ -414,6 +426,15 @@ export async function resolveSkillCheckRequestAction(input: {
           encounterId: activeEnc.id,
           conditions: combConds,
         };
+      }
+      if (
+        pcComb &&
+        combConds.some((c) => {
+          const l = c.trim().toLowerCase();
+          return l === "bless" || l === "blessed" || l.startsWith("bless ");
+        })
+      ) {
+        hasBlessActive = true;
       }
 
       const hasHelped = combConds.some(
@@ -453,20 +474,31 @@ export async function resolveSkillCheckRequestAction(input: {
     mode: authoritativeMode,
   });
 
-  // Auto-roll Guidance (+1d4) for Skill / Ability Checks (5e official: ability checks, not saving throws)
+  // Auto-roll Guidance (+1d4) for Ability/Skill Checks OR Bless (+1d4) for Saving Throws (official D&D 5e)
   const guidanceRoll =
     hasGuidanceActive && reqRow.check_type !== "saving_throw"
       ? rollGuidanceSkillBonus(["Guidance"])
       : { applied: false, bonus: 0, label: "Guidance", formula: "1d4", fragment: "" };
 
-  const rolled = guidanceRoll.applied
+  const blessSaveRoll =
+    hasBlessActive && reqRow.check_type === "saving_throw"
+      ? rollBlessAttackBonus(["Bless"])
+      : { applied: false, bonus: 0, label: "Bless", formula: "1d4", fragment: "" };
+
+  const activeBonusRoll = guidanceRoll.applied
+    ? guidanceRoll
+    : blessSaveRoll.applied
+      ? blessSaveRoll
+      : null;
+
+  const rolled = activeBonusRoll
     ? (() => {
-        const nextTotal = baseRolled.total + guidanceRoll.bonus;
+        const nextTotal = baseRolled.total + activeBonusRoll.bonus;
         const baseWithoutEq = baseRolled.breakdown.replace(/\s*=\s*-?\d+\s*$/, "");
         return {
           ...baseRolled,
           total: nextTotal,
-          breakdown: `${baseWithoutEq} + ${guidanceRoll.fragment} = ${nextTotal}`,
+          breakdown: `${baseWithoutEq} + ${activeBonusRoll.fragment} = ${nextTotal}`,
           isSuccess:
             authoritativeDc !== null ? nextTotal >= authoritativeDc : null,
         };

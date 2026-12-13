@@ -50,7 +50,7 @@ const DEFAULT_TABLE_EVENTS: Record<
   campaign_handouts: ["handout"],
   encounters: ["combat"],
   encounter_combatants: ["combat"],
-  dice_rolls: ["character"],
+  dice_rolls: ["dice", "character"],
   activity_log: ["campaign"],
 };
 

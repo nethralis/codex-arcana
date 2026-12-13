@@ -150,13 +150,13 @@ function CenterDiceOverlayCard({
         exit={{ scale: 0.9, opacity: 0, y: 8 }}
         transition={{ duration: landed && (isCrit || isFumble) ? 0.38 : 0.2 }}
         className={cn(
-          "relative w-full overflow-hidden rounded-xl border-2 bg-gradient-to-b from-[#1a1814] via-[#13151b] to-[#0d0f14] shadow-2xl",
+          "relative w-full overflow-y-auto overscroll-contain touch-pan-y rounded-xl border-2 bg-gradient-to-b from-[#1a1814] via-[#13151b] to-[#0d0f14] shadow-2xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
           multiRolls
             ? compact
-              ? "max-w-[360px] p-3 text-center"
+              ? "max-w-[360px] max-h-[92%] p-3 text-center"
               : "max-w-md max-h-[90dvh] p-5 text-center"
             : compact
-              ? "max-w-[268px] p-2.5 text-left"
+              ? "max-w-[268px] max-h-[92%] p-2.5 text-left"
               : "max-w-sm max-h-[90dvh] p-6 text-center",
           landed && isCrit
             ? "border-gold-bright shadow-[0_0_70px_-10px_rgba(245,197,66,0.75)]"

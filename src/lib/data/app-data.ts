@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import {
+  createAdminSupabaseClient,
   createServerSupabaseClient,
   getCachedServerUser,
 } from "@/lib/supabase/server";
@@ -113,7 +114,8 @@ export const requireAppShellData = cache(async (): Promise<AppShellData> => {
       (user.user_metadata?.display_name as string | undefined)?.trim() ||
       user.email?.split("@")[0] ||
       "Adventurer";
-    const { data: inserted, error: insertError } = await supabase
+    const admin = createAdminSupabaseClient();
+    const { data: inserted, error: insertError } = await admin
       .from("profiles")
       .insert({ id: user.id, display_name: fallbackName })
       .select("*")

@@ -373,7 +373,10 @@ export function PlayerQuickCharacterDrawer({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[95vw] max-w-lg h-[78dvh] max-h-[640px] overflow-hidden border-gold/50 bg-obsidian p-0 text-parchment flex flex-col shadow-[0_24px_70px_rgba(0,0,0,0.92)]">
+      <DialogContent
+        onTouchMove={(e) => e.stopPropagation()}
+        className="w-[95vw] max-w-lg h-[82dvh] max-h-[85dvh] sm:h-[78dvh] sm:max-h-[640px] !overflow-hidden border-gold/50 bg-obsidian !p-0 !gap-0 text-parchment !flex !flex-col shadow-[0_24px_70px_rgba(0,0,0,0.92)]"
+      >
         {/* Top Character Header with Compact Remaining Spell Slot Badge */}
         <DialogHeader className="border-b border-border bg-gradient-to-r from-[#241e13] via-obsidian to-[#141923] px-4 py-3 text-left shrink-0">
           <div className="flex items-center gap-3 pr-7">
@@ -467,7 +470,11 @@ export function PlayerQuickCharacterDrawer({
         </DialogHeader>
 
         {/* Smooth Internal Scrollable Tab Body (Fixed Modal Height — Anti-Jump across tabs) */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4 text-xs">
+        <div
+          onTouchMove={(e) => e.stopPropagation()}
+          style={{ WebkitOverflowScrolling: "touch" }}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-4 space-y-4 text-xs"
+        >
           {/* TAB 1: RINGKAS */}
           {tab === "summary" && (
             <>

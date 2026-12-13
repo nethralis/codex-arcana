@@ -244,6 +244,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
   const [liveAmmoCounts, setLiveAmmoCounts] = useState<
     Record<string, { arrows: number; bolts: number }>
   >({});
+  const [liveSpellSlots, setLiveSpellSlots] = useState<
+    Record<string, Record<string, { max: number; used: number }>>
+  >({});
   const [pendingOpportunityAttack, setPendingOpportunityAttack] = useState<{
     encounterId: string;
     moverId: string;
@@ -328,11 +331,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
   // Clear stale optimistic/broadcast patches whenever fresh authoritative server data arrives (e.g. manual 🔄 Sync or wake auto-resync)
   const [prevServerEncounters, setPrevServerEncounters] = useState(data.encounters);
-  if (prevServerEncounters !== data.encounters) {
+  const [prevServerPartyChars, setPrevServerPartyChars] = useState(data.partyCharacters);
+  if (prevServerEncounters !== data.encounters || prevServerPartyChars !== data.partyCharacters) {
     setPrevServerEncounters(data.encounters);
+    setPrevServerPartyChars(data.partyCharacters);
     setLiveCombatantPatches({});
     setLiveEncounterPatches({});
     setRemovedCombatantIds(new Set());
+    setLiveSpellSlots({});
+    setLiveAmmoCounts({});
   }
 
   // Live Supabase Realtime sync: patch token_moved / hp_updated / turn / fields / attack directly in React state (0ms),
@@ -1641,10 +1648,6 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     removedCombatantIds,
   ]);
 
-  const [liveSpellSlots, setLiveSpellSlots] = useState<
-    Record<string, Record<string, { max: number; used: number }>>
-  >({});
-
   // Combat Spell Modal state (4-type SRD auto-roll: Attack / Heal / Save / Utility)
   const [spellCaster, setSpellCaster] =
     useState<EncounterCombatantRow | null>(null);
@@ -1967,6 +1970,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       is_concentrating: c.is_concentrating,
       death_save_successes: c.death_save_successes,
       death_save_failures: c.death_save_failures,
+      armor_class: c.armor_class,
+      notes: c.notes ?? null,
     }));
     const spellSlots: CharacterSpellSlotsSnapshot[] = data.partyCharacters.map((pc) => {
       const currentSlots = liveSpellSlots[pc.id] ?? pc.spellSlots ?? {};
@@ -2008,6 +2013,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           is_concentrating: snap.is_concentrating,
           death_save_successes: snap.death_save_successes,
           death_save_failures: snap.death_save_failures,
+          ...(typeof snap.armor_class === "number"
+            ? { armor_class: snap.armor_class }
+            : {}),
+          ...(snap.notes !== undefined ? { notes: snap.notes } : {}),
         };
       }
       return next;
@@ -2095,8 +2104,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       const mover = activeEncounter?.combatants.find((c) => c.id === combatantId);
       recordTurnUndoPoint(`Gerak ${mover?.name ?? "Token"}`);
     }
-    // Save previous optimistic patch so a rejected move snaps back cleanly in 0ms
-    const prevPatch = liveCombatantPatches[combatantId];
+    // Save previous move fields so a rejected move snaps back ONLY position/movement without clobbering concurrent Realtime patches!
+    const prevPos = {
+      token_x: liveCombatantPatches[combatantId]?.token_x,
+      token_y: liveCombatantPatches[combatantId]?.token_y,
+      movement_used: liveCombatantPatches[combatantId]?.movement_used,
+    };
     // 0ms Optimistic UI patch (zero router.refresh() needed!)
     setLiveCombatantPatches((prev) => ({
       ...prev,
@@ -2118,10 +2131,17 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         isUndoRedo: opts?.isUndoRedo,
       });
       if (!res.ok) {
-        // Snap back immediately to previous position!
+        // Snap back ONLY position/movement fields while preserving any concurrent HP/condition patches!
         setLiveCombatantPatches((prev) => {
+          const cur = { ...(prev[combatantId] ?? {}) };
+          if (prevPos.token_x !== undefined) cur.token_x = prevPos.token_x;
+          else delete cur.token_x;
+          if (prevPos.token_y !== undefined) cur.token_y = prevPos.token_y;
+          else delete cur.token_y;
+          if (prevPos.movement_used !== undefined) cur.movement_used = prevPos.movement_used;
+          else delete cur.movement_used;
           const next = { ...prev };
-          if (prevPatch) next[combatantId] = prevPatch;
+          if (Object.keys(cur).length > 0) next[combatantId] = cur;
           else delete next[combatantId];
           return next;
         });
@@ -2282,8 +2302,11 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
     const raw = Number(hpAmounts[comb.id] ?? "5") || 1;
     const delta = Math.max(1, raw) * sign;
 
-    // 0ms Optimistic HP update (no full-page router.refresh() on every click!)
-    const prevPatch = liveCombatantPatches[comb.id];
+    // 0ms Optimistic HP update (save ONLY HP fields so rollback never clobbers concurrent Realtime patches!)
+    const prevHpFields = {
+      hp_current: liveCombatantPatches[comb.id]?.hp_current,
+      hp_temp: liveCombatantPatches[comb.id]?.hp_temp,
+    };
     const optimistic = applyHpDelta(
       { current: comb.hp_current, max: comb.hp_max, temp: comb.hp_temp },
       delta,
@@ -2309,10 +2332,15 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
       const res = await applyCombatantHpAction(comb.id, delta);
       if (!res.ok || !res.data) {
         toast.error(res.error ?? "Gagal memperbarui HP");
-        // Revert optimistic patch cleanly
+        // Revert ONLY HP fields cleanly
         setLiveCombatantPatches((prev) => {
+          const cur = { ...(prev[comb.id] ?? {}) };
+          if (prevHpFields.hp_current !== undefined) cur.hp_current = prevHpFields.hp_current;
+          else delete cur.hp_current;
+          if (prevHpFields.hp_temp !== undefined) cur.hp_temp = prevHpFields.hp_temp;
+          else delete cur.hp_temp;
           const next = { ...prev };
-          if (prevPatch) next[comb.id] = prevPatch;
+          if (Object.keys(cur).length > 0) next[comb.id] = cur;
           else delete next[comb.id];
           return next;
         });
@@ -2588,6 +2616,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         attackBonus: opts.weapon.attackBonus,
         damageDice: opts.weapon.damageDice,
         weaponName: opts.weapon.name,
+        isRanged: opts.weapon.isRanged,
+        damageType: opts.weapon.damageType,
         mode: opts.mode ?? "normal",
       });
       if (!res.ok || !res.data) {
@@ -3473,7 +3503,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           hp_current: d.hpCurrent,
           death_save_successes: d.successes,
           death_save_failures: d.failures,
-          action_used: true,
+          conditions: d.conditions,
+          action_used: d.actionUsed,
         },
       }));
       useDiceOverlayStore.getState().triggerRoll({
@@ -7982,8 +8013,10 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
             <div
               role="alertdialog"
               aria-label="Konfirmasi Opportunity Attack"
+              data-isolated-notification="true"
+              onPointerDown={(e) => e.stopPropagation()}
               className={cn(
-                "z-[85] w-[min(23rem,90%)] rounded-xl border border-crimson-soft/75 bg-obsidian/96 p-3 text-xs text-parchment shadow-[0_18px_50px_rgba(0,0,0,0.88)] backdrop-blur-md space-y-2.5",
+                "pointer-events-auto z-[85] w-[min(23rem,90%)] rounded-xl border border-crimson-soft/75 bg-obsidian/96 p-3 text-xs text-parchment shadow-[0_18px_50px_rgba(0,0,0,0.88)] backdrop-blur-md space-y-2.5",
                 landscapeContainer
                   ? "absolute bottom-14 left-1/2 -translate-x-1/2"
                   : "fixed bottom-5 left-1/2 -translate-x-1/2",

@@ -24,6 +24,7 @@ const SAMPLE_POTION: CharacterInventoryRow = {
   quantity: 2,
   weight: 0.5,
   equipped: false,
+  attuned: false,
   armor_class_base: null,
   dex_cap: null,
   damage_dice: null,
@@ -33,6 +34,7 @@ const SAMPLE_POTION: CharacterInventoryRow = {
   magic_bonus: 0,
   properties: [],
   description: "Memulihkan 2d4+2 HP.",
+  notes: null,
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
 };

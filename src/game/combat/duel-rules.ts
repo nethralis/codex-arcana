@@ -68,6 +68,8 @@ export interface PendingDamageRoll {
   hitNaturalD20: number;
   hitBonus: number;
   hitTotal: number;
+  blessBonus?: number;
+  hitBreakdown?: string | null;
   targetAc: number;
   isCrit: boolean;
   recommendedDamageDice: string;
@@ -141,13 +143,21 @@ export function formatTwoStageCombatLog(input: {
   hitBonus: number;
   hitTotal: number;
   targetAc: number;
+  blessBonus?: number;
+  hitBreakdown?: string | null;
   damageBreakdown?: string | null;
   damageTotal?: number | null;
   damageType?: string | null;
   multiplierLabel?: string | null;
 }): string {
   const sign = input.hitBonus >= 0 ? "+" : "";
-  const hitPart = `Hit: d20(${input.hitNaturalD20})${sign}${input.hitBonus}=${input.hitTotal} vs AC ${input.targetAc}`;
+  const blessPart =
+    typeof input.blessBonus === "number" && input.blessBonus > 0
+      ? ` + Bless 1d4(${input.blessBonus})`
+      : "";
+  const hitPart = input.hitBreakdown
+    ? `Hit: ${input.hitBreakdown} vs AC ${input.targetAc}`
+    : `Hit: d20(${input.hitNaturalD20})${sign}${input.hitBonus}${blessPart}=${input.hitTotal} vs AC ${input.targetAc}`;
   if (
     input.damageTotal === undefined ||
     input.damageTotal === null ||

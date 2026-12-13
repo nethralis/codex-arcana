@@ -253,7 +253,13 @@ export function CharacterSheetClient({
           max: typeof meta.hpMax === "number" ? meta.hpMax : liveHpMax,
           temp: typeof meta.hpTemp === "number" ? meta.hpTemp : liveHpTemp,
         });
-        return;
+        // Only skip structural refresh for pure HP-only updates (never skip when inventory or conditions also changed!)
+        const isPureHpOnly =
+          (source === "hp_synced" || source === "pc_damaged" || source === "hp_updated") &&
+          !Array.isArray(meta.activeConditions);
+        if (isPureHpOnly) {
+          return;
+        }
       }
       if (source === "pg:characters") {
         scheduleGlobalRouterRefresh(() => router.refresh(), 3000);

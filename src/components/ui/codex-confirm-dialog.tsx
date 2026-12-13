@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect } from "react";
 import { AlertTriangle, ShieldAlert, Sparkles } from "lucide-react";
 import { useConfirmDialogStore } from "@/stores/confirm-dialog-store";
 import {
@@ -23,18 +22,6 @@ import { cn } from "@/lib/utils";
 export function CodexConfirmDialog() {
   const active = useConfirmDialogStore((s) => s.active);
   const respond = useConfirmDialogStore((s) => s.respond);
-
-  useEffect(() => {
-    if (!active) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        respond(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, respond]);
 
   const variant = active?.variant ?? "danger";
   const Icon =

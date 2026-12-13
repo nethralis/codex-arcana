@@ -28,6 +28,7 @@ import {
   type CampaignLivePartyMember,
 } from "@/lib/realtime/campaign-live-client";
 import { usePlayerHubStore } from "@/stores/player-hub-store";
+import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
 import { playHandoutChime } from "@/lib/audio/handout-sfx";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -174,6 +175,7 @@ export function HandoutInteractiveViewer({
     localScale ?? handout.tokenScale ?? "medium";
   const tokenMeta = TOKEN_SCALE_CLASSES[effectiveScale];
   const supportsPartyTokens = handout.kind === "map" || handout.kind === "scene";
+  const inLandscapePortal = Boolean(useLandscapePortalStore((s) => s.container));
 
   const clampPan = useCallback((x: number, y: number, z: number) => {
     if (z <= 1) return { x: 0, y: 0 };
@@ -526,7 +528,11 @@ export function HandoutInteractiveViewer({
             draggable={false}
             className={cn(
               "pointer-events-none block max-w-full object-contain",
-              handout.kind === "portrait" ? "max-h-[54dvh]" : "max-h-[58dvh]",
+              inLandscapePortal
+                ? "max-h-[48dvw]"
+                : handout.kind === "portrait"
+                  ? "max-h-[54dvh]"
+                  : "max-h-[58dvh]",
             )}
           />
 
@@ -775,12 +781,8 @@ export function LiveHandoutOverlay({
         : json.activeHandout && json.activeHandout.is_active
           ? [json.activeHandout]
           : [];
-      if (nextList.length > 0) {
-        setMinimizedAllKey(null);
-        setSelectedPinId(null);
-        if (playChimeIfNew && !isDm) {
-          playHandoutChime();
-        }
+      if (nextList.length > 0 && playChimeIfNew && !isDm) {
+        playHandoutChime();
       }
       setLiveOverride({
         campaignId,
@@ -991,6 +993,7 @@ export function LiveHandoutOverlay({
         </div>
 
         <div
+          onTouchMove={(e) => e.stopPropagation()}
           style={{ WebkitOverflowScrolling: "touch" }}
           className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y px-3.5 py-3 sm:px-5"
         >

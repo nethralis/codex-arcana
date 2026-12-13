@@ -432,7 +432,11 @@ export function DmPlayerInspectDrawer({
         </SheetHeader>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-4 text-xs">
+        <div
+          onTouchMove={(e) => e.stopPropagation()}
+          style={{ WebkitOverflowScrolling: "touch" }}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain touch-pan-y p-4 space-y-4 text-xs"
+        >
           {!characterId || notInCampaignMsg ? (
             <div className="flex flex-col items-center justify-center rounded-md border border-gold/30 bg-abyss/80 px-5 py-10 text-center space-y-2.5">
               <UserRound className="size-8 text-gold/70" />

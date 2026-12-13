@@ -12,7 +12,14 @@ import {
   type CampaignExportPayload,
   type CustomCampaignStory,
 } from "@/game/adventures/custom-story";
-import { getShopById, type VillageShopCatalog } from "@/game/adventures/shops";
+import {
+  characterTotalCopper,
+  findSrdArmoryShopItemById,
+  getShopById,
+  type VillageShopCatalog,
+  type VillageShopItem,
+} from "@/game/adventures/shops";
+import { computeReputationAdjustedPriceCp } from "@/game/world/faction-reputation";
 import { extractLoadedPackIdFromNotes } from "@/game/adventures/story-parser";
 import {
   createAdminSupabaseClient,
@@ -982,33 +989,277 @@ export async function purchaseShopItemAction(
     .eq("user_id", user.id)
     .maybeSingle();
 
-  if (membership?.role === "dm") {
-    const { data: existingStory } = await supabase
-      .from("campaign_stories")
-      .select("story_data, base_pack_id")
-      .eq("campaign_id", campaignId)
-      .maybeSingle();
-    const storyObj =
-      existingStory?.story_data &&
-      typeof existingStory.story_data === "object" &&
-      !Array.isArray(existingStory.story_data)
-        ? (existingStory.story_data as Record<string, unknown>)
+  const isDm = membership?.role === "dm";
+  const admin = createAdminSupabaseClient();
+
+  // Check if item is a DM-customized armory item OR built-in SRD Armory item (Weapons / Ammo / Armor / Shield)
+  const { data: existingStory } = await admin
+    .from("campaign_stories")
+    .select("story_data, base_pack_id")
+    .eq("campaign_id", campaignId)
+    .maybeSingle();
+  const storyObj =
+    existingStory?.story_data &&
+    typeof existingStory.story_data === "object" &&
+    !Array.isArray(existingStory.story_data)
+      ? (existingStory.story_data as Record<string, unknown>)
+      : null;
+  const storedShop =
+    storyObj?.shop && typeof storyObj.shop === "object"
+      ? (storyObj.shop as Partial<VillageShopCatalog> & { factionId?: string })
+      : null;
+  const storedShopItem = Array.isArray(storedShop?.items)
+    ? (storedShop.items.find(
+        (it): it is VillageShopItem =>
+          Boolean(it) &&
+          typeof it === "object" &&
+          (it as VillageShopItem).id === itemId,
+      ) ?? null)
+    : null;
+  const srdArmoryItem = findSrdArmoryShopItemById(itemId) ?? null;
+
+  // Authoritative Armory / Pack purchase path (saves full weapon/armor stats, packQuantity like 20x Arrows, & GP/SP/CP-only change)
+  const armoryPurchaseItem =
+    storedShopItem &&
+    (storedShopItem.group === "armory" ||
+      (storedShopItem.packQuantity ?? 1) > 1 ||
+      storedShopItem.damageDice ||
+      storedShopItem.armorClassBase)
+      ? storedShopItem
+      : !storedShopItem && srdArmoryItem
+        ? srdArmoryItem
         : null;
-    if (!storyObj?.shop) {
-      const builtInShop = getShopById(shopId);
-      if (builtInShop) {
-        await supabase.from("campaign_stories").upsert(
-          {
-            campaign_id: campaignId,
-            base_pack_id: existingStory?.base_pack_id ?? null,
-            story_data: {
-              ...(storyObj ?? {}),
-              shop: builtInShop,
-            } as unknown as NonNullable<Json>,
-          },
-          { onConflict: "campaign_id" },
-        );
+
+  if (armoryPurchaseItem) {
+    const [campRes, charRes] = await Promise.all([
+      admin
+        .from("campaigns")
+        .select("id, shop_open")
+        .eq("id", campaignId)
+        .maybeSingle(),
+      admin
+        .from("characters")
+        .select("id, owner_id, campaign_id, name, pp, gp, ep, sp, cp")
+        .eq("id", characterId)
+        .maybeSingle(),
+    ]);
+
+    if (!campRes.data) {
+      return { ok: false, error: "Campaign tidak ditemukan." };
+    }
+    if (!isDm && !campRes.data.shop_open) {
+      return {
+        ok: false,
+        error: "Toko sedang ditutup. Tunggu Dungeon Master membuka toko terlebih dahulu.",
+      };
+    }
+    if (!charRes.data) {
+      return { ok: false, error: "Karakter tidak ditemukan." };
+    }
+    const buyer = charRes.data;
+    if (buyer.owner_id !== user.id && !isDm) {
+      return {
+        ok: false,
+        error: "Hanya pemilik karakter atau DM yang bisa membeli item untuk karakter ini.",
+      };
+    }
+    if (buyer.campaign_id !== campaignId) {
+      const { data: link } = await admin
+        .from("campaign_members")
+        .select("id")
+        .eq("campaign_id", campaignId)
+        .eq("character_id", characterId)
+        .maybeSingle();
+      if (!link) {
+        return { ok: false, error: "Karakter tidak tergabung dalam campaign ini." };
       }
+    }
+
+    // Check Faction Reputation pricing & hostile shop lock
+    let repTier = 0;
+    let shopLocked = false;
+    const shopFactionId =
+      typeof storedShop?.factionId === "string" && storedShop.factionId
+        ? storedShop.factionId
+        : null;
+    if (shopFactionId) {
+      const { data: fac } = await admin
+        .from("factions")
+        .select("reputation_tier, shop_locked")
+        .eq("id", shopFactionId)
+        .eq("campaign_id", campaignId)
+        .maybeSingle();
+      repTier = fac?.reputation_tier ?? 0;
+      shopLocked = Boolean(fac?.shop_locked);
+    } else {
+      const { data: fac } = await admin
+        .from("factions")
+        .select("reputation_tier, shop_locked")
+        .eq("campaign_id", campaignId)
+        .eq("is_dm_only", false)
+        .or("reputation_tier.neq.0,shop_locked.eq.true")
+        .order("shop_locked", { ascending: false })
+        .order("updated_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      repTier = fac?.reputation_tier ?? 0;
+      shopLocked = Boolean(fac?.shop_locked);
+    }
+
+    if (!isDm && repTier <= -2 && shopLocked) {
+      return {
+        ok: false,
+        error: "⚔️ Toko faksi ini sedang dikunci karena reputasi Musuhan (-2)!",
+      };
+    }
+
+    const unitCostCp = computeReputationAdjustedPriceCp(
+      armoryPurchaseItem.costCp,
+      repTier,
+    );
+    const totalCostCp = unitCostCp * quantity;
+    const totalOwnedCp = characterTotalCopper(buyer);
+
+    if (totalOwnedCp < totalCostCp) {
+      return {
+        ok: false,
+        error: "Koin (GP/SP/CP) karakter tidak cukup untuk membeli item ini.",
+      };
+    }
+
+    // Break change strictly into GP, SP, and CP (NEVER convert GP -> PP)
+    const remainingCp = totalOwnedCp - totalCostCp;
+    const newPp = 0;
+    const newGp = Math.floor(remainingCp / 100);
+    const newSp = Math.floor((remainingCp % 100) / 10);
+    const newCp = remainingCp % 10;
+
+    const { error: coinErr } = await admin
+      .from("characters")
+      .update({
+        pp: newPp,
+        gp: newGp,
+        ep: 0,
+        sp: newSp,
+        cp: newCp,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", characterId);
+
+    if (coinErr) return { ok: false, error: coinErr.message };
+
+    const packMultiplier = Math.max(
+      1,
+      Math.trunc(armoryPurchaseItem.packQuantity ?? 1),
+    );
+    const grantedQty = quantity * packMultiplier;
+    const invName =
+      armoryPurchaseItem.inventoryName?.trim() ||
+      armoryPurchaseItem.name.id ||
+      armoryPurchaseItem.name.en;
+    const invCategory = armoryPurchaseItem.category;
+    const stackable =
+      invCategory !== "weapon" &&
+      invCategory !== "armor" &&
+      invCategory !== "shield";
+
+    if (stackable) {
+      const { data: existingInv } = await admin
+        .from("character_inventory")
+        .select("id, quantity")
+        .eq("character_id", characterId)
+        .ilike("name", invName)
+        .eq("equipped", false)
+        .maybeSingle();
+
+      if (existingInv) {
+        const { error: upErr } = await admin
+          .from("character_inventory")
+          .update({ quantity: Math.min(9999, existingInv.quantity + grantedQty) })
+          .eq("id", existingInv.id);
+        if (upErr) return { ok: false, error: upErr.message };
+      } else {
+        const { error: insErr } = await admin.from("character_inventory").insert({
+          character_id: characterId,
+          name: invName,
+          category: invCategory,
+          rarity: armoryPurchaseItem.rarity,
+          quantity: grantedQty,
+          weight: armoryPurchaseItem.weight,
+          equipped: false,
+          description:
+            armoryPurchaseItem.description.id ||
+            armoryPurchaseItem.description.en ||
+            "",
+        });
+        if (insErr) return { ok: false, error: insErr.message };
+      }
+    } else {
+      const { error: insErr } = await admin.from("character_inventory").insert({
+        character_id: characterId,
+        name: invName,
+        category: invCategory,
+        rarity: armoryPurchaseItem.rarity,
+        quantity: grantedQty,
+        weight: armoryPurchaseItem.weight,
+        equipped: false,
+        damage_dice: armoryPurchaseItem.damageDice ?? null,
+        damage_type: armoryPurchaseItem.damageType ?? null,
+        weapon_finesse: Boolean(armoryPurchaseItem.weaponFinesse),
+        weapon_ranged: Boolean(armoryPurchaseItem.weaponRanged),
+        armor_class_base: armoryPurchaseItem.armorClassBase ?? null,
+        dex_cap: armoryPurchaseItem.dexCap ?? null,
+        properties: armoryPurchaseItem.properties ?? [],
+        description:
+          armoryPurchaseItem.description.id ||
+          armoryPurchaseItem.description.en ||
+          "",
+      });
+      if (insErr) return { ok: false, error: insErr.message };
+    }
+
+    await admin.from("activity_log").insert({
+      campaign_id: campaignId,
+      actor_id: user.id,
+      entity_type: "character",
+      entity_id: characterId,
+      verb: "shop_purchase",
+      summary: `${buyer.name} membeli ${grantedQty}× ${invName} di toko campaign.`,
+    });
+
+    await broadcastCampaignEventServer(campaignId, "character", "shop_purchase");
+    revalidatePath(`/characters/${characterId}`);
+    revalidatePath(`/campaigns/${campaignId}`);
+
+    return {
+      ok: true,
+      data: {
+        characterName: buyer.name,
+        itemName: invName,
+        quantity: grantedQty,
+        spentCp: totalCostCp,
+        pp: newPp,
+        gp: newGp,
+        sp: newSp,
+        cp: newCp,
+      },
+    };
+  }
+
+  if (isDm && !storyObj?.shop) {
+    const builtInShop = getShopById(shopId);
+    if (builtInShop) {
+      await supabase.from("campaign_stories").upsert(
+        {
+          campaign_id: campaignId,
+          base_pack_id: existingStory?.base_pack_id ?? null,
+          story_data: {
+            ...(storyObj ?? {}),
+            shop: builtInShop,
+          } as unknown as NonNullable<Json>,
+        },
+        { onConflict: "campaign_id" },
+      );
     }
   }
 

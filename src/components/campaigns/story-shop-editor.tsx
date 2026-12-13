@@ -1,8 +1,10 @@
 "use client";
 
-import { Plus, Store, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { Plus, Store, Swords, Trash2 } from "lucide-react";
 import {
   formatCoinPrice,
+  SRD_ARMORY_SHOP_ITEMS,
   type VillageShopCatalog,
   type VillageShopItem,
 } from "@/game/adventures/shops";
@@ -34,11 +36,22 @@ export function StoryShopEditor({
   onChange,
   onSave,
 }: StoryShopEditorProps) {
+  const [selectedArmoryId, setSelectedArmoryId] = useState<string>(
+    SRD_ARMORY_SHOP_ITEMS[0]?.id ?? "",
+  );
+
   function updateItem(idx: number, patch: Partial<VillageShopItem>) {
     onChange({
       ...shop,
       items: shop.items.map((it, i) => (i === idx ? { ...it, ...patch } : it)),
     });
+  }
+
+  function handleAddSrdArmoryItem() {
+    const preset = SRD_ARMORY_SHOP_ITEMS.find((i) => i.id === selectedArmoryId);
+    if (!preset) return;
+    if (shop.items.some((it) => it.id === preset.id)) return;
+    onChange({ ...shop, items: [...shop.items, { ...preset }] });
   }
 
   function handleAddItem() {
@@ -108,9 +121,9 @@ export function StoryShopEditor({
             </div>
           </div>
 
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-semibold uppercase tracking-wider text-gold">
-              Daftar Barang ({shop.items.length})
+              Daftar Barang Kustom ({shop.items.length})
             </p>
             <Button
               type="button"
@@ -119,6 +132,34 @@ export function StoryShopEditor({
               className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
             >
               <Plus className="size-3" /> Tambah Barang
+            </Button>
+          </div>
+
+          {/* Quick DM Override Picker from SRD Weapons / Ammo / Armor */}
+          <div className="flex flex-col gap-1.5 rounded-md border border-gold/25 bg-abyss/65 p-2.5 sm:flex-row sm:items-center">
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-gold-bright shrink-0">
+              <Swords className="size-3.5 text-gold" /> Kustomisasi SRD:
+            </span>
+            <div className="flex-1">
+              <FantasySelect
+                size="sm"
+                aria-label="Pilih senjata atau armor SRD untuk diatur harganya"
+                value={selectedArmoryId}
+                onValueChange={setSelectedArmoryId}
+                options={SRD_ARMORY_SHOP_ITEMS.map((item) => ({
+                  value: item.id,
+                  label: `${item.name.id} (${formatCoinPrice(item.costCp)})`,
+                }))}
+              />
+            </div>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={handleAddSrdArmoryItem}
+              className="border-gold/40 bg-obsidian text-gold-bright hover:bg-gold/15 shrink-0"
+            >
+              <Plus className="size-3" /> Tambah ke Daftar
             </Button>
           </div>
 
@@ -167,13 +208,21 @@ export function StoryShopEditor({
                       onValueChange={(v) =>
                         updateItem(idx, {
                           group: v as VillageShopItem["group"],
-                          category: v === "supplies" ? "gear" : "consumable",
+                          category:
+                            v === "armory"
+                              ? item.category === "armor" || item.category === "shield"
+                                ? item.category
+                                : "weapon"
+                              : v === "supplies"
+                                ? "gear"
+                                : "consumable",
                         })
                       }
                       options={[
                         { value: "tavern", label: "Kedai" },
                         { value: "supplies", label: "Perbekalan" },
                         { value: "potions", label: "Ramuan" },
+                        { value: "armory", label: "Senjata & Armor" },
                       ]}
                     />
                   </div>

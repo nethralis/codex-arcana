@@ -39,6 +39,60 @@ export interface SrdArmorEntry {
   weightLb: number;
 }
 
+export interface SrdAmmunitionEntry {
+  id: string;
+  name: string;
+  inventoryName: string;
+  packQty: number;
+  costCp: number;
+  weightLb: number;
+  descriptionId: string;
+  descriptionEn: string;
+}
+
+export const SRD_AMMUNITION_CATALOG: readonly SrdAmmunitionEntry[] = [
+  {
+    id: "arrows-20",
+    name: "Arrows (20)",
+    inventoryName: "Arrows",
+    packQty: 20,
+    costCp: 100, // 1 GP
+    weightLb: 1,
+    descriptionId: "1 tabung berisi 20 anak panah standar untuk Shortbow & Longbow.",
+    descriptionEn: "Quiver bundle of 20 standard arrows for Shortbows & Longbows.",
+  },
+  {
+    id: "crossbow-bolts-20",
+    name: "Crossbow Bolts (20)",
+    inventoryName: "Crossbow Bolts",
+    packQty: 20,
+    costCp: 100, // 1 GP
+    weightLb: 1.5,
+    descriptionId: "1 wadah berisi 20 baut panah baja untuk Light, Heavy, & Hand Crossbow.",
+    descriptionEn: "Case of 20 steel bolts for Light, Heavy, and Hand Crossbows.",
+  },
+  {
+    id: "sling-bullets-20",
+    name: "Sling Bullets (20)",
+    inventoryName: "Sling Bullets",
+    packQty: 20,
+    costCp: 4, // 4 CP
+    weightLb: 1.5,
+    descriptionId: "1 kantong berisi 20 peluru batu/timah bulat untuk Sling.",
+    descriptionEn: "Pouch of 20 rounded lead/stone bullets for Slings.",
+  },
+  {
+    id: "blowgun-needles-50",
+    name: "Blowgun Needles (50)",
+    inventoryName: "Blowgun Needles",
+    packQty: 50,
+    costCp: 100, // 1 GP
+    weightLb: 1,
+    descriptionId: "1 kotak berisi 50 jarum sumpit tajam untuk Blowgun.",
+    descriptionEn: "Case of 50 sharp needles for Blowguns.",
+  },
+];
+
 export const SRD_WEAPONS_CATALOG: readonly SrdWeaponEntry[] = [
   // Simple Melee
   { id: "club", name: "Club", category: "Simple Melee", damageDice: "1d4", damageType: "bludgeoning", rangeSq: 1, isRanged: false, isFinesse: false, properties: ["Light"], costGp: 0.1, weightLb: 2 },
@@ -78,6 +132,7 @@ export const SRD_WEAPONS_CATALOG: readonly SrdWeaponEntry[] = [
   { id: "whip", name: "Whip", category: "Martial Melee", damageDice: "1d4", damageType: "slashing", rangeSq: 2, isRanged: false, isFinesse: true, properties: ["Finesse", "Reach"], costGp: 2, weightLb: 3 },
 
   // Martial Ranged
+  { id: "blowgun", name: "Blowgun", category: "Martial Ranged", damageDice: "1", damageType: "piercing", rangeSq: 5, isRanged: true, isFinesse: false, properties: ["Ammunition", "Loading", "Ranged"], costGp: 10, weightLb: 1 },
   { id: "hand-crossbow", name: "Hand Crossbow", category: "Martial Ranged", damageDice: "1d6", damageType: "piercing", rangeSq: 6, isRanged: true, isFinesse: false, properties: ["Ammunition", "Light", "Loading", "Ranged"], costGp: 75, weightLb: 3 },
   { id: "heavy-crossbow", name: "Heavy Crossbow", category: "Martial Ranged", damageDice: "1d10", damageType: "piercing", rangeSq: 6, isRanged: true, isFinesse: false, properties: ["Ammunition", "Heavy", "Loading", "Ranged", "Two-Handed"], costGp: 50, weightLb: 18 },
   { id: "longbow", name: "Longbow", category: "Martial Ranged", damageDice: "1d8", damageType: "piercing", rangeSq: 6, isRanged: true, isFinesse: false, properties: ["Ammunition", "Heavy", "Ranged", "Two-Handed"], costGp: 50, weightLb: 2 },

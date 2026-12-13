@@ -1362,7 +1362,16 @@ export async function restoreCombatTurnSnapshotAction(input: {
   combatants: CombatantTurnSnapshot[];
   spellSlots?: CharacterSpellSlotsSnapshot[];
   label?: string;
-}): Promise<CombatActionResult> {
+}): Promise<
+  CombatActionResult<{
+    patches: Record<
+      string,
+      Partial<Database["public"]["Tables"]["encounter_combatants"]["Row"]>
+    >;
+    spellSlots: Record<string, Record<string, { max: number; used: number }>>;
+    clearedActorIds: string[];
+  }>
+> {
   const supabase = await createServerSupabaseClient();
   const {
     data: { user },
@@ -1443,7 +1452,8 @@ export async function restoreCombatTurnSnapshotAction(input: {
     const existing = rowById.get(snap.combatantId);
     if (!existing) continue;
 
-    // Anti-cheat: non-DM players may ONLY undo movement/position on their OWN active combatant (never monsters or HP/action tampering!)
+    // Non-DM active turn player may undo movement, Action/Bonus/Reaction economy flags,
+    // and self-conditions on their OWN active combatant (never monsters or HP tampering!)
     if (!isDm) {
       if (existing.id !== activePlayerCombatantId) continue;
       const clampedMove = Math.max(
@@ -1460,6 +1470,11 @@ export async function restoreCombatTurnSnapshotAction(input: {
             ? Math.max(4, Math.min(96, Number(snap.token_y)))
             : existing.token_y,
         movement_used: clampedMove,
+        action_used: Boolean(snap.action_used),
+        bonus_action_used: Boolean(snap.bonus_action_used),
+        reaction_used: Boolean(snap.reaction_used),
+        conditions: normalizeConditionList(snap.conditions),
+        is_concentrating: Boolean(snap.is_concentrating),
       };
       await admin
         .from("encounter_combatants")
@@ -1509,27 +1524,68 @@ export async function restoreCombatTurnSnapshotAction(input: {
   }
 
   const restoredSpellSlots: Record<string, Record<string, { max: number; used: number }>> = {};
-  if (isDm) {
-    // Only DM may restore spell slots, and strictly for characters that belong to this encounter's campaign!
-    const validEncounterCharIds = new Set(
-      allRows
-        .map((r) => r.character_id)
-        .filter((id): id is string => typeof id === "string"),
-    );
-    for (const slotSnap of input.spellSlots ?? []) {
-      if (!validEncounterCharIds.has(slotSnap.characterId)) continue;
-      await admin
-        .from("characters")
-        .update({
-          spell_slots:
-            slotSnap.spellSlots as unknown as Database["public"]["Tables"]["characters"]["Update"]["spell_slots"],
-        })
-        .eq("id", slotSnap.characterId)
-        .eq("campaign_id", enc.campaign_id);
-      restoredSpellSlots[slotSnap.characterId] = slotSnap.spellSlots;
+  const validEncounterCharIds = new Set(
+    allRows
+      .map((r) => r.character_id)
+      .filter((id): id is string => typeof id === "string"),
+  );
+  for (const slotSnap of input.spellSlots ?? []) {
+    if (!validEncounterCharIds.has(slotSnap.characterId)) continue;
+    // Non-DM player may only restore spell slots for their own active turn character
+    if (!isDm && slotSnap.characterId !== activePlayerCharId) continue;
+
+    const { data: currentCharRow } = await admin
+      .from("characters")
+      .select("spell_slots")
+      .eq("id", slotSnap.characterId)
+      .eq("campaign_id", enc.campaign_id)
+      .maybeSingle();
+    const serverSlots =
+      (currentCharRow?.spell_slots as Record<string, { max: number; used: number }> | null) ??
+      {};
+    const sanitizedSlots: Record<string, { max: number; used: number }> = {};
+    for (const [lvl, pool] of Object.entries(slotSnap.spellSlots)) {
+      const serverMax = serverSlots[lvl]?.max ?? pool.max;
+      const maxVal = Math.max(0, Math.trunc(serverMax));
+      const usedVal = Math.min(maxVal, Math.max(0, Math.trunc(pool.used)));
+      sanitizedSlots[lvl] = { max: maxVal, used: usedVal };
     }
-  } else {
-    void activePlayerCharId;
+
+    await admin
+      .from("characters")
+      .update({
+        spell_slots:
+          sanitizedSlots as unknown as Database["public"]["Tables"]["characters"]["Update"]["spell_slots"],
+      })
+      .eq("id", slotSnap.characterId)
+      .eq("campaign_id", enc.campaign_id);
+    restoredSpellSlots[slotSnap.characterId] = sanitizedSlots;
+  }
+
+  // Clear stale pending attack approval grants & pending damage rolls for restored combatants
+  const clearedActorIds = Object.keys(restoredPatches);
+  if (clearedActorIds.length > 0) {
+    const clearedSet = new Set(clearedActorIds);
+    const currentGrants = readEncounterApprovalGrants(enc.description);
+    const currentPendingDmg = readEncounterPendingDamageRolls(enc.description);
+    const nextGrants = currentGrants.filter((g) => !clearedSet.has(g.attackerId));
+    const nextPendingDmg = currentPendingDmg.filter(
+      (p) => !clearedSet.has(p.attackerId),
+    );
+    if (
+      nextGrants.length !== currentGrants.length ||
+      nextPendingDmg.length !== currentPendingDmg.length
+    ) {
+      await admin
+        .from("encounters")
+        .update({
+          description: writeEncounterSystemMeta(enc.description, {
+            approvalGrants: nextGrants,
+            pendingDamageRolls: nextPendingDmg,
+          }),
+        })
+        .eq("id", enc.id);
+    }
   }
 
   await broadcastCampaignEventServer(
@@ -1540,13 +1596,22 @@ export async function restoreCombatTurnSnapshotAction(input: {
       encounterId: enc.id,
       patches: restoredPatches,
       spellSlots: restoredSpellSlots,
+      clearedActorIds,
       summary: input.label
         ? `↶ Undo giliran: ${input.label} dikembalikan.`
-        : "↶ Undo giliran: status, posisi, HP, & spell slot dikembalikan.",
+        : "↶ Undo giliran: status, posisi, aksi, & spell slot dikembalikan.",
     },
   );
 
-  return { ok: true };
+  revalidatePath("/combat");
+  return {
+    ok: true,
+    data: {
+      patches: restoredPatches,
+      spellSlots: restoredSpellSlots,
+      clearedActorIds,
+    },
+  };
 }
 
 function nextCloneName(baseName: string, existingNames: string[]): string {

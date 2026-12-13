@@ -116,6 +116,7 @@ interface CombatAttackApprovalState {
   addPendingRequest: (req: PendingAttackApproval) => void;
   removePendingRequest: (requestId: string) => void;
   clearEncounterRequests: (encounterId: string) => void;
+  clearPendingForActors: (encounterId: string, actorIds: string[]) => void;
   addPendingDamageApproval: (dmg: PendingDamageRoll) => void;
   removePendingDamageApproval: (pendingId: string) => void;
   addReadyDamageRoll: (dmg: PendingDamageRoll) => void;
@@ -165,6 +166,39 @@ export const useCombatAttackApprovalStore = create<CombatAttackApprovalState>(
           (d) => d.encounterId !== encounterId,
         ),
       })),
+    clearPendingForActors: (encounterId, actorIds) =>
+      set((state) => {
+        if (actorIds.length === 0) return state;
+        const actorSet = new Set(actorIds);
+        const nextApproved = state.approvedPrompts.filter(
+          (p) =>
+            !(
+              p.encounterId === encounterId &&
+              p.attackerId &&
+              actorSet.has(p.attackerId)
+            ),
+        );
+        const nextReady = state.readyDamageRolls.filter(
+          (d) => !(d.encounterId === encounterId && actorSet.has(d.attackerId)),
+        );
+        persistApprovedPrompts(nextApproved);
+        persistReadyDamageRolls(nextReady);
+        return {
+          pendingRequests: state.pendingRequests.filter(
+            (r) => !(r.encounterId === encounterId && actorSet.has(r.attackerId)),
+          ),
+          pendingDamageApprovals: state.pendingDamageApprovals.filter(
+            (d) => !(d.encounterId === encounterId && actorSet.has(d.attackerId)),
+          ),
+          approvedPrompts: nextApproved,
+          activePromptId:
+            state.activePromptId &&
+            !nextApproved.some((p) => p.requestId === state.activePromptId)
+              ? (nextApproved[0]?.requestId ?? null)
+              : state.activePromptId,
+          readyDamageRolls: nextReady,
+        };
+      }),
     addPendingDamageApproval: (dmg) =>
       set((state) => {
         const filtered = state.pendingDamageApprovals.filter(

@@ -1,5 +1,13 @@
 import type { ItemCategory, ItemRarity } from "@/types/database";
 import type { LocalizedText } from "./story-parser";
+import {
+  SRD_AMMUNITION_CATALOG,
+  SRD_ARMOR_CATALOG,
+  SRD_WEAPONS_CATALOG,
+} from "@/game/items/srd-equipment-catalog";
+
+export type ShopItemGroup = "tavern" | "supplies" | "potions" | "armory";
+export type ArmorySubGroup = "melee" | "ranged" | "ammo" | "armor" | "shield";
 
 export interface VillageShopItem {
   id: string;
@@ -12,7 +20,19 @@ export interface VillageShopItem {
   costCp: number;
   weight: number;
   description: LocalizedText;
-  group: "tavern" | "supplies" | "potions";
+  group: ShopItemGroup;
+  /** Optional pack quantity added to inventory per 1 unit purchased (e.g. 20 Arrows, 50 Needles) */
+  packQuantity?: number;
+  /** Optional sub-filter inside the "Senjata & Armor" merchant tab */
+  subGroup?: ArmorySubGroup;
+  /** Optional SRD weapon/armor stats persisted directly to character_inventory */
+  damageDice?: string;
+  damageType?: string;
+  weaponFinesse?: boolean;
+  weaponRanged?: boolean;
+  armorClassBase?: number;
+  dexCap?: number | null;
+  properties?: string[];
 }
 
 export interface VillageShopCatalog {
@@ -343,4 +363,122 @@ export function getShopForPack(packId: string | null | undefined): VillageShopCa
 
 export function getShopById(shopId: string): VillageShopCatalog | undefined {
   return VILLAGE_SHOPS.find((s) => s.id === shopId);
+}
+
+/**
+ * Complete SRD Weapons, Ammunition, Armor & Shield catalog for the Merchant / Pandai Besi
+ * ("Senjata & Armor") tab inside every Village Shop Modal.
+ */
+export const SRD_ARMORY_SHOP_ITEMS: readonly VillageShopItem[] = [
+  ...SRD_WEAPONS_CATALOG.map((w): VillageShopItem => {
+    const costCp = Math.max(1, Math.round(w.costGp * 100));
+    const propsText = w.properties.length > 0 ? ` · ${w.properties.join(", ")}` : "";
+    return {
+      id: `srd-weapon-${w.id}`,
+      name: { id: w.name, en: w.name },
+      inventoryName: w.name,
+      category: "weapon",
+      rarity: "common",
+      costCp,
+      weight: w.weightLb,
+      description: {
+        id: `${w.category} · ${w.damageDice} ${w.damageType} · Jarak ${w.rangeSq} sq${propsText}.`,
+        en: `${w.category} · ${w.damageDice} ${w.damageType} · Range ${w.rangeSq} sq${propsText}.`,
+      },
+      group: "armory",
+      subGroup: w.isRanged ? "ranged" : "melee",
+      damageDice: w.damageDice,
+      damageType: w.damageType,
+      weaponFinesse: w.isFinesse,
+      weaponRanged: w.isRanged,
+      properties: [...w.properties],
+    };
+  }),
+  ...SRD_AMMUNITION_CATALOG.map((ammo): VillageShopItem => ({
+    id: `srd-ammo-${ammo.id}`,
+    name: { id: ammo.name, en: ammo.name },
+    inventoryName: ammo.inventoryName,
+    category: "gear",
+    rarity: "common",
+    costCp: ammo.costCp,
+    weight: ammo.weightLb,
+    description: {
+      id: ammo.descriptionId,
+      en: ammo.descriptionEn,
+    },
+    group: "armory",
+    subGroup: "ammo",
+    packQuantity: ammo.packQty,
+  })),
+  ...SRD_ARMOR_CATALOG.map((a): VillageShopItem => {
+    const costCp = Math.max(1, Math.round(a.costGp * 100));
+    const isShield = a.category === "Shield";
+    const dexCap =
+      a.category === "Light"
+        ? null
+        : a.category === "Medium"
+          ? 2
+          : a.category === "Heavy"
+            ? 0
+            : null;
+    const extraId = [
+      a.strReq ? `STR ${a.strReq}+` : null,
+      a.stealthDisadvantage ? "Stealth Disadvantage" : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return {
+      id: `srd-armor-${a.id}`,
+      name: { id: a.name, en: a.name },
+      inventoryName: a.name,
+      category: isShield ? "shield" : "armor",
+      rarity: "common",
+      costCp,
+      weight: a.weightLb,
+      description: {
+        id: `${a.category} Armor · AC ${a.acFormula}${extraId ? ` · ${extraId}` : ""}.`,
+        en: `${a.category} Armor · AC ${a.acFormula}${extraId ? ` · ${extraId}` : ""}.`,
+      },
+      group: "armory",
+      subGroup: isShield ? "shield" : "armor",
+      armorClassBase: a.acBase,
+      dexCap,
+    };
+  }),
+];
+
+const SRD_ARMORY_BY_ID = new Map(
+  SRD_ARMORY_SHOP_ITEMS.map((item) => [item.id, item]),
+);
+
+export function findSrdArmoryShopItemById(
+  itemId: string,
+): VillageShopItem | undefined {
+  return SRD_ARMORY_BY_ID.get(itemId.trim());
+}
+
+/**
+ * Ensures every campaign shop exposes the complete SRD Weapons, Ammunition,
+ * Armor & Shield catalog in the "Senjata & Armor" tab while preserving any
+ * custom prices or items edited by the DM.
+ */
+export function mergeShopWithSrdArmory(
+  shop: VillageShopCatalog,
+): VillageShopCatalog {
+  const existingIds = new Set(shop.items.map((it) => it.id));
+  const existingInvNames = new Set(
+    shop.items
+      .filter((it) => it.group === "armory")
+      .map((it) => it.inventoryName.trim().toLowerCase()),
+  );
+  const missingArmory = SRD_ARMORY_SHOP_ITEMS.filter(
+    (it) =>
+      !existingIds.has(it.id) &&
+      !existingInvNames.has(it.inventoryName.trim().toLowerCase()),
+  );
+  if (missingArmory.length === 0) return shop;
+  return {
+    ...shop,
+    items: [...shop.items, ...missingArmory],
+  };
 }

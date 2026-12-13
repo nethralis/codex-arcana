@@ -10,16 +10,21 @@ import {
   Minus,
   Package,
   Plus,
+  Search,
   ShoppingBag,
   Store,
+  Swords,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   characterTotalCopper,
   formatCoinPrice,
+  mergeShopWithSrdArmory,
+  type ArmorySubGroup,
   type VillageShopCatalog,
   type VillageShopItem,
 } from "@/game/adventures/shops";
+import { Input } from "@/components/ui/input";
 import {
   computeReputationAdjustedPriceCp,
   getReputationTierMeta,
@@ -78,7 +83,20 @@ const GROUP_LABELS: Record<
   tavern: { id: "Kedai & Hidangan", en: "Tavern & Meals", icon: Beer },
   supplies: { id: "Perbekalan", en: "Adventuring Gear", icon: Package },
   potions: { id: "Ramuan & Khusus", en: "Potions & Special", icon: FlaskConical },
+  armory: { id: "Senjata & Armor", en: "Weapons & Armor", icon: Swords },
 };
+
+const ARMORY_SUB_FILTERS: Array<{
+  value: "all" | "melee" | "ranged" | "ammo" | "armor_shield";
+  id: string;
+  en: string;
+}> = [
+  { value: "all", id: "Semua SRD", en: "All SRD" },
+  { value: "melee", id: "Melee", en: "Melee" },
+  { value: "ranged", id: "Ranged", en: "Ranged" },
+  { value: "ammo", id: "Amunisi", en: "Ammo" },
+  { value: "armor_shield", id: "Armor & Perisai", en: "Armor & Shields" },
+];
 
 export function VillageShopModal({
   open,
@@ -100,9 +118,15 @@ export function VillageShopModal({
   const [groupFilter, setGroupFilter] = useState<"all" | VillageShopItem["group"]>(
     "all",
   );
+  const [armorySubFilter, setArmorySubFilter] = useState<
+    "all" | "melee" | "ranged" | "ammo" | "armor_shield"
+  >("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [buyingItemId, setBuyingItemId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  const mergedShop = useMemo(() => mergeShopWithSrdArmory(shop), [shop]);
 
   // Keep selected character valid if list updates
   const activeChar = useMemo(() => {
@@ -122,10 +146,35 @@ export function VillageShopModal({
     !isDm && effectiveFaction && effectiveTier <= -2 && effectiveFaction.shopLocked,
   );
 
-  const visibleItems =
-    groupFilter === "all"
-      ? shop.items
-      : shop.items.filter((it) => it.group === groupFilter);
+  const visibleItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return mergedShop.items.filter((it) => {
+      if (groupFilter !== "all" && it.group !== groupFilter) return false;
+      if (groupFilter === "armory" && armorySubFilter !== "all") {
+        const sub: ArmorySubGroup | undefined = it.subGroup;
+        if (armorySubFilter === "armor_shield") {
+          if (
+            sub !== "armor" &&
+            sub !== "shield" &&
+            it.category !== "armor" &&
+            it.category !== "shield"
+          ) {
+            return false;
+          }
+        } else if (sub !== armorySubFilter) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return (
+        it.name.id.toLowerCase().includes(q) ||
+        it.name.en.toLowerCase().includes(q) ||
+        it.inventoryName.toLowerCase().includes(q) ||
+        it.description.id.toLowerCase().includes(q) ||
+        it.description.en.toLowerCase().includes(q)
+      );
+    });
+  }, [mergedShop.items, groupFilter, armorySubFilter, searchQuery]);
 
   function getQty(itemId: string) {
     return quantities[itemId] ?? 1;
@@ -286,43 +335,86 @@ export function VillageShopModal({
           )}
         </div>
 
-        {/* Category Filter Tabs */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setGroupFilter("all")}
-            className={cn(
-              "rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
-              groupFilter === "all"
-                ? "border-gold bg-gold/20 text-gold-bright"
-                : "border-border bg-abyss text-ink-secondary hover:text-parchment",
+        {/* Category Filter Tabs + Search */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setGroupFilter("all")}
+              className={cn(
+                "rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
+                groupFilter === "all"
+                  ? "border-gold bg-gold/20 text-gold-bright"
+                  : "border-border bg-abyss text-ink-secondary hover:text-parchment",
+              )}
+            >
+              {locale === "en" ? "All Goods" : "Semua"}
+            </button>
+            {(["tavern", "supplies", "potions", "armory"] as const).map((g) => {
+              const Icon = GROUP_LABELS[g].icon;
+              return (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => setGroupFilter(g)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
+                    groupFilter === g
+                      ? "border-gold bg-gold/20 text-gold-bright"
+                      : "border-border bg-abyss text-ink-secondary hover:text-parchment",
+                  )}
+                >
+                  <Icon className="size-3" />
+                  {locale === "en" ? GROUP_LABELS[g].en : GROUP_LABELS[g].id}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-ink-muted" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  groupFilter === "armory"
+                    ? "Cari senjata, amunisi, atau armor SRD..."
+                    : "Cari barang di toko..."
+                }
+                className="h-7 bg-abyss border-border pl-8 text-xs"
+              />
+            </div>
+
+            {groupFilter === "armory" && (
+              <div className="flex flex-wrap items-center gap-1">
+                {ARMORY_SUB_FILTERS.map((sf) => (
+                  <button
+                    key={sf.value}
+                    type="button"
+                    onClick={() => setArmorySubFilter(sf.value)}
+                    className={cn(
+                      "rounded border px-2 py-0.5 text-[10.5px] font-medium transition-colors",
+                      armorySubFilter === sf.value
+                        ? "border-gold bg-gold/20 text-gold-bright"
+                        : "border-border bg-abyss text-ink-muted hover:text-parchment",
+                    )}
+                  >
+                    {locale === "en" ? sf.en : sf.id}
+                  </button>
+                ))}
+              </div>
             )}
-          >
-            {locale === "en" ? "All Goods" : "Semua"}
-          </button>
-          {(["tavern", "supplies", "potions"] as const).map((g) => {
-            const Icon = GROUP_LABELS[g].icon;
-            return (
-              <button
-                key={g}
-                type="button"
-                onClick={() => setGroupFilter(g)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
-                  groupFilter === g
-                    ? "border-gold bg-gold/20 text-gold-bright"
-                    : "border-border bg-abyss text-ink-secondary hover:text-parchment",
-                )}
-              >
-                <Icon className="size-3" />
-                {locale === "en" ? GROUP_LABELS[g].en : GROUP_LABELS[g].id}
-              </button>
-            );
-          })}
+          </div>
         </div>
 
         {/* Shop Item List */}
         <div className="space-y-2">
+          {visibleItems.length === 0 && (
+            <p className="rounded-md border border-dashed border-border py-6 text-center text-xs text-ink-muted">
+              Tidak ada barang yang cocok dengan pencarianmu.
+            </p>
+          )}
           {visibleItems.map((item) => {
             const qty = getQty(item.id);
             const unitAdjustedCp = computeReputationAdjustedPriceCp(
@@ -355,8 +447,22 @@ export function VillageShopModal({
                         rarity: item.rarity,
                         weight: item.weight,
                         description: pickLocalized(item.description, locale),
+                        damageDice: item.damageDice ?? null,
+                        damageType: item.damageType ?? null,
+                        weaponFinesse: item.weaponFinesse,
+                        weaponRanged: item.weaponRanged,
+                        armorClassBase: item.armorClassBase ?? null,
+                        dexCap: item.dexCap ?? null,
                       }}
                     />
+                    {item.packQuantity && item.packQuantity > 1 && (
+                      <Badge
+                        variant="outline"
+                        className="border-sky-400/45 bg-sky-500/10 font-mono text-[10px] text-sky-200"
+                      >
+                        Isi {item.packQuantity}
+                      </Badge>
+                    )}
                     <Badge
                       variant="outline"
                       className={cn(

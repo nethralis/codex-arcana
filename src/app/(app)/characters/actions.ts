@@ -1617,7 +1617,146 @@ export async function removeInventoryItemAction(
   if (error) return { ok: false, error: error.message };
 
   await recomputeAndSaveArmorClass(characterId);
+  revalidatePath(`/characters/${characterId}`);
   return { ok: true };
+}
+
+const inventoryUndoSnapshotSchema = z.object({
+  id: z.string().uuid(),
+  item_id: z.string().uuid().nullable().optional(),
+  name: z.string().trim().min(1).max(160),
+  category: z.enum([
+    "weapon",
+    "armor",
+    "shield",
+    "gear",
+    "tool",
+    "consumable",
+    "magic",
+    "treasure",
+    "custom",
+  ]),
+  rarity: z.enum([
+    "common",
+    "uncommon",
+    "rare",
+    "very_rare",
+    "legendary",
+    "artifact",
+  ]),
+  quantity: z.number().int().min(1).max(9999),
+  weight: z.number().min(0).max(5000),
+  equipped: z.boolean().default(false),
+  armor_class_base: z.number().int().nullable().optional(),
+  dex_cap: z.number().int().nullable().optional(),
+  damage_dice: z.string().nullable().optional(),
+  damage_type: z.string().nullable().optional(),
+  weapon_finesse: z.boolean().default(false),
+  weapon_ranged: z.boolean().default(false),
+  magic_bonus: z.number().int().default(0),
+  properties: z.array(z.string()).default([]),
+  description: z.string().default(""),
+});
+
+export type InventoryUndoSnapshotInput = z.infer<
+  typeof inventoryUndoSnapshotSchema
+>;
+
+/**
+ * Authoritatively persists an Inventory Undo / Redo operation (restore deleted/consumed item
+ * or re-apply delete/quantity decrease) back to `character_inventory`.
+ */
+export async function syncInventoryUndoEntryAction(input: {
+  characterId: string;
+  mode: "restore" | "delete" | "set_quantity";
+  inventoryId?: string;
+  quantity?: number;
+  snapshot?: InventoryUndoSnapshotInput;
+}): Promise<
+  CharacterActionResult<{
+    inventory: Database["public"]["Tables"]["character_inventory"]["Row"][];
+  }>
+> {
+  const perm = await checkCharacterInventoryPermission(input.characterId);
+  if (!perm.ok) return { ok: false, error: perm.error ?? "Akses ditolak." };
+
+  const admin = createAdminSupabaseClient();
+
+  if (input.mode === "delete") {
+    if (!input.inventoryId) {
+      return { ok: false, error: "ID item tidak valid." };
+    }
+    const { error } = await admin
+      .from("character_inventory")
+      .delete()
+      .eq("id", input.inventoryId)
+      .eq("character_id", input.characterId);
+    if (error) return { ok: false, error: error.message };
+  } else if (input.mode === "set_quantity") {
+    if (!input.inventoryId) {
+      return { ok: false, error: "ID item tidak valid." };
+    }
+    const qty = Math.min(9999, Math.max(0, Math.trunc(input.quantity ?? 0)));
+    if (qty <= 0) {
+      const { error } = await admin
+        .from("character_inventory")
+        .delete()
+        .eq("id", input.inventoryId)
+        .eq("character_id", input.characterId);
+      if (error) return { ok: false, error: error.message };
+    } else {
+      const { error } = await admin
+        .from("character_inventory")
+        .update({ quantity: qty })
+        .eq("id", input.inventoryId)
+        .eq("character_id", input.characterId);
+      if (error) return { ok: false, error: error.message };
+    }
+  } else if (input.mode === "restore") {
+    const parsed = inventoryUndoSnapshotSchema.safeParse(input.snapshot);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? "Snapshot inventaris tidak valid.",
+      };
+    }
+    const s = parsed.data;
+    const { error } = await admin.from("character_inventory").upsert(
+      {
+        id: s.id,
+        character_id: input.characterId,
+        item_id: s.item_id ?? null,
+        name: s.name,
+        category: s.category as ItemCategory,
+        rarity: s.rarity as ItemRarity,
+        quantity: s.quantity,
+        weight: s.weight,
+        equipped: s.equipped,
+        armor_class_base: s.armor_class_base ?? null,
+        dex_cap: s.dex_cap ?? null,
+        damage_dice: s.damage_dice ?? null,
+        damage_type: s.damage_type ?? null,
+        weapon_finesse: s.weapon_finesse,
+        weapon_ranged: s.weapon_ranged,
+        magic_bonus: s.magic_bonus,
+        properties: s.properties,
+        description: s.description,
+      },
+      { onConflict: "id" },
+    );
+    if (error) return { ok: false, error: error.message };
+  }
+
+  await recomputeAndSaveArmorClass(input.characterId);
+  const { data: latestInv } = await admin
+    .from("character_inventory")
+    .select("*")
+    .eq("character_id", input.characterId)
+    .order("equipped", { ascending: false })
+    .order("name", { ascending: true });
+
+  revalidatePath(`/characters/${input.characterId}`);
+  return { ok: true, data: { inventory: latestInv ?? [] } };
 }
 
 /**

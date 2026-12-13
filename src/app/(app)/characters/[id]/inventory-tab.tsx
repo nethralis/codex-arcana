@@ -1,19 +1,20 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   Coins,
   Loader2,
-  Minus,
   PackageOpen,
   PackagePlus,
   Plus,
+  Redo2,
   Scale,
   Search,
   Shield,
   Sparkles,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
@@ -27,6 +28,7 @@ import {
   addCustomInventoryItemAction,
   addSrdItemToCharacterAction,
   removeInventoryItemAction,
+  syncInventoryUndoEntryAction,
   toggleEquipInventoryItemAction,
   unpackInventoryPackAction,
   updateCharacterCurrencyAction,
@@ -35,6 +37,14 @@ import {
 import { consumeInventoryItemAction } from "@/app/(app)/combat/actions";
 import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { isUnpackablePack } from "@/game/items/equipment-packs";
+import {
+  isUsableInventoryItem,
+  pushInventoryHistory,
+  redoInventoryHistory,
+  undoInventoryHistory,
+  type InventoryHistoryState,
+  type InventoryUndoEntry,
+} from "@/game/items/inventory-history";
 import {
   isQuestInventoryItem,
   matchesSrdModalCategory,
@@ -119,12 +129,123 @@ export function InventoryTab({
   });
   const { locale } = useI18n();
 
-  // Modals
+  // Modals & Undo/Redo state
   const [srdOpen, setSrdOpen] = useState(false);
   const [srdSearch, setSrdSearch] = useState("");
   const [srdCategoryTab, setSrdCategoryTab] =
     useState<SrdModalCategoryTab>("all");
   const [customOpen, setCustomOpen] = useState(false);
+  const [pendingDeleteItem, setPendingDeleteItem] =
+    useState<CharacterInventoryRow | null>(null);
+  const [invHistory, setInvHistory] = useState<InventoryHistoryState>({
+    past: [],
+    future: [],
+  });
+  const [undoBannerText, setUndoBannerText] = useState<string | null>(null);
+  const undoBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (undoBannerTimerRef.current) clearTimeout(undoBannerTimerRef.current);
+    };
+  }, []);
+
+  function flashUndoBanner(text: string) {
+    setUndoBannerText(text);
+    if (undoBannerTimerRef.current) clearTimeout(undoBannerTimerRef.current);
+    undoBannerTimerRef.current = setTimeout(() => {
+      setUndoBannerText(null);
+      undoBannerTimerRef.current = null;
+    }, 8000);
+  }
+
+  function toSnapshotInput(row: CharacterInventoryRow) {
+    return {
+      id: row.id,
+      item_id: row.item_id ?? null,
+      name: row.name,
+      category: row.category,
+      rarity: row.rarity,
+      quantity: Math.max(1, Math.trunc(row.quantity)),
+      weight: Math.max(0, Number(row.weight) || 0),
+      equipped: Boolean(row.equipped),
+      armor_class_base: row.armor_class_base ?? null,
+      dex_cap: row.dex_cap ?? null,
+      damage_dice: row.damage_dice ?? null,
+      damage_type: row.damage_type ?? null,
+      weapon_finesse: Boolean(row.weapon_finesse),
+      weapon_ranged: Boolean(row.weapon_ranged),
+      magic_bonus: Number(row.magic_bonus) || 0,
+      properties: Array.isArray(row.properties) ? row.properties : [],
+      description: row.description ?? "",
+    };
+  }
+
+  function applyHistoryEntry(entry: InventoryUndoEntry, direction: "undo" | "redo") {
+    const targetRow = direction === "undo" ? entry.before : entry.after;
+    const prevList = inventory;
+
+    // Optimistic local list update
+    if (onInventoryChange) {
+      if (!targetRow) {
+        onInventoryChange(inventory.filter((r) => r.id !== entry.before.id));
+      } else {
+        const exists = inventory.some((r) => r.id === targetRow.id);
+        onInventoryChange(
+          exists
+            ? inventory.map((r) => (r.id === targetRow.id ? targetRow : r))
+            : [targetRow, ...inventory],
+        );
+      }
+    }
+
+    startTransition(async () => {
+      const res = await syncInventoryUndoEntryAction(
+        !targetRow
+          ? {
+              characterId: character.id,
+              mode: "delete",
+              inventoryId: entry.before.id,
+            }
+          : {
+              characterId: character.id,
+              mode: "restore",
+              snapshot: toSnapshotInput(targetRow),
+            },
+      );
+      if (!res.ok) {
+        toast.error(res.error ?? "Gagal menyinkronkan Undo/Redo ke database.");
+        onInventoryChange?.(prevList);
+        return;
+      }
+      if (res.data?.inventory && onInventoryChange) {
+        onInventoryChange(res.data.inventory);
+      } else {
+        scheduleGlobalRouterRefresh(() => router.refresh());
+      }
+      setUndoBannerText(null);
+      toast.info(
+        direction === "undo"
+          ? `Undo: ${entry.label} dikembalikan.`
+          : `Redo: ${entry.label} diulangi.`,
+        { id: "inv-undo-redo", duration: 3000 },
+      );
+    });
+  }
+
+  function handleUndoInventory() {
+    const { nextHistory, entry } = undoInventoryHistory(invHistory);
+    if (!entry) return;
+    setInvHistory(nextHistory);
+    applyHistoryEntry(entry, "undo");
+  }
+
+  function handleRedoInventory() {
+    const { nextHistory, entry } = redoInventoryHistory(invHistory);
+    if (!entry) return;
+    setInvHistory(nextHistory);
+    applyHistoryEntry(entry, "redo");
+  }
 
   // Custom item fields
   const [cName, setCName] = useState("");
@@ -258,17 +379,39 @@ export function InventoryTab({
     });
   }
 
-  function handleDeleteItem(item: CharacterInventoryRow) {
+  function handleConfirmDeleteItem(item: CharacterInventoryRow) {
+    setPendingDeleteItem(null);
     const prev = inventory;
+    const entry: InventoryUndoEntry = {
+      id: `del-${item.id}-${Date.now()}`,
+      action: "delete",
+      label: `Hapus ${item.name} (×${item.quantity})`,
+      before: { ...item },
+      after: null,
+    };
     if (onInventoryChange) {
       onInventoryChange(inventory.filter((r) => r.id !== item.id));
     }
     startTransition(async () => {
       const res = await removeInventoryItemAction(character.id, item.id);
       if (res.ok) {
-        toast.success(`Removed ${item.name}`);
+        setInvHistory((h) => pushInventoryHistory(h, entry));
+        flashUndoBanner(`${item.name} (×${item.quantity}) dihapus dari tas.`);
+        toast.success(`Menghapus ${item.name}`, {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              setInvHistory((h) => {
+                const { nextHistory, entry: popped } = undoInventoryHistory(h);
+                if (popped) applyHistoryEntry(popped, "undo");
+                return nextHistory;
+              });
+            },
+          },
+          duration: 5500,
+        });
       } else {
-        toast.error(res.error ?? "Could not remove item");
+        toast.error(res.error ?? "Gagal menghapus item.");
         onInventoryChange?.(prev);
       }
     });
@@ -304,6 +447,17 @@ export function InventoryTab({
         return;
       }
       const d = res.data;
+      const afterRow: CharacterInventoryRow | null =
+        d.remainingQty === 0 ? null : { ...item, quantity: d.remainingQty };
+      const entry: InventoryUndoEntry = {
+        id: `use-${item.id}-${Date.now()}`,
+        action: "consume",
+        label: `Pakai 1× ${item.name}`,
+        before: { ...item },
+        after: afterRow,
+      };
+      setInvHistory((h) => pushInventoryHistory(h, entry));
+      flashUndoBanner(`Memakai 1× ${item.name}.`);
       if (onInventoryChange) {
         onInventoryChange(
           d.remainingQty === 0
@@ -315,6 +469,7 @@ export function InventoryTab({
       }
       if (d.healedAmount > 0) {
         useDiceOverlayStore.getState().triggerRoll({
+          id: `inv-consume-${item.id}-${Date.now()}`,
           title: `🧪 ${d.itemName}`,
           subtitle: character.name,
           naturalD20: Math.min(20, d.healedAmount),
@@ -325,7 +480,19 @@ export function InventoryTab({
           outcomeTone: "success",
         });
       }
-      toast.success(d.summary);
+      toast.success(d.summary, {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            setInvHistory((h) => {
+              const { nextHistory, entry: popped } = undoInventoryHistory(h);
+              if (popped) applyHistoryEntry(popped, "undo");
+              return nextHistory;
+            });
+          },
+        },
+        duration: 5500,
+      });
       scheduleGlobalRouterRefresh(() => router.refresh(), 500);
     });
   }
@@ -553,32 +720,85 @@ export function InventoryTab({
           </div>
         </div>
 
-        {canAddManualItems ? (
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => setSrdOpen(true)}
-              className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
-            >
-              <PackagePlus className="size-4" /> + Item SRD (DM)
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setCustomOpen(true)}
-              className="border-border bg-surface text-parchment"
-            >
-              <Plus className="size-4 text-gold" /> + Item Kustom
-            </Button>
-          </div>
-        ) : isOwner ? (
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-obsidian/70 px-2.5 py-1 text-[11px] text-ink-muted">
-            🔒 Item diperoleh dari Toko atau diberikan oleh DM
-          </span>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {canManageExisting && (
+            <div className="inline-flex items-center gap-1 rounded-md border border-border bg-obsidian p-0.5">
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={isPending || invHistory.past.length === 0}
+                onClick={handleUndoInventory}
+                title={
+                  invHistory.past.length > 0
+                    ? `Undo: ${invHistory.past[invHistory.past.length - 1]!.label}`
+                    : "Belum ada perubahan untuk di-Undo"
+                }
+                className="h-7 px-2 text-xs text-parchment hover:bg-surface disabled:opacity-40"
+              >
+                <Undo2 className="size-3.5 text-gold" /> Undo
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={isPending || invHistory.future.length === 0}
+                onClick={handleRedoInventory}
+                title={
+                  invHistory.future.length > 0
+                    ? `Redo: ${invHistory.future[0]!.label}`
+                    : "Belum ada perubahan untuk di-Redo"
+                }
+                className="h-7 px-2 text-xs text-parchment hover:bg-surface disabled:opacity-40"
+              >
+                <Redo2 className="size-3.5 text-gold" /> Redo
+              </Button>
+            </div>
+          )}
+
+          {canAddManualItems ? (
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setSrdOpen(true)}
+                className="bg-gold text-abyss font-semibold hover:bg-gold-bright"
+              >
+                <PackagePlus className="size-4" /> + Item SRD (DM)
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setCustomOpen(true)}
+                className="border-border bg-surface text-parchment"
+              >
+                <Plus className="size-4 text-gold" /> + Item Kustom
+              </Button>
+            </div>
+          ) : isOwner ? (
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-obsidian/70 px-2.5 py-1 text-[11px] text-ink-muted">
+              🔒 Item diperoleh dari Toko atau diberikan oleh DM
+            </span>
+          ) : null}
+        </div>
       </div>
+
+      {/* Inline Undo Banner right after delete / consume */}
+      {undoBannerText && invHistory.past.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gold/45 bg-gold/10 px-3 py-2 text-xs text-parchment">
+          <span className="min-w-0 truncate">{undoBannerText}</span>
+          <Button
+            type="button"
+            size="xs"
+            disabled={isPending}
+            onClick={handleUndoInventory}
+            className="bg-gold text-abyss font-semibold hover:bg-gold-bright shrink-0"
+          >
+            <Undo2 className="size-3.5" /> Batalkan (Undo)
+          </Button>
+        </div>
+      )}
 
       {/* Category Pills */}
       <div className="flex flex-wrap gap-1.5">
@@ -693,30 +913,22 @@ export function InventoryTab({
                   {canManageExisting && (
                     <>
                       <div className="flex items-center rounded border border-border bg-surface">
-                        <button
-                          type="button"
-                          onClick={() => handleQtyDelta(item, -1)}
-                          aria-label="Kurangi jumlah"
-                          className="p-1 text-ink-secondary hover:text-parchment"
-                        >
-                          <Minus className="size-3" />
-                        </button>
-                        <span className="px-2 font-mono text-xs text-parchment">
-                          {item.quantity}
+                        <span className="px-2 py-0.5 font-mono text-xs text-parchment">
+                          ×{item.quantity}
                         </span>
                         {canAddManualItems && (
                           <button
                             type="button"
                             onClick={() => handleQtyDelta(item, 1)}
                             aria-label="Tambah jumlah (DM)"
-                            className="p-1 text-ink-secondary hover:text-parchment"
+                            className="border-l border-border p-1 text-ink-secondary hover:text-parchment"
                           >
                             <Plus className="size-3" />
                           </button>
                         )}
                       </div>
 
-                      {item.category === "consumable" && item.quantity > 0 && (
+                      {isUsableInventoryItem(item) && item.quantity > 0 && (
                         <Button
                           type="button"
                           size="xs"
@@ -724,7 +936,7 @@ export function InventoryTab({
                           onClick={() => handleUseConsumableItem(item)}
                           className="border border-orange-400/60 bg-orange-500/20 text-orange-100 font-semibold hover:bg-orange-500/35"
                         >
-                          🧪 Pakai
+                          Pakai
                         </Button>
                       )}
 
@@ -758,9 +970,9 @@ export function InventoryTab({
 
                       <button
                         type="button"
-                        onClick={() => handleDeleteItem(item)}
-                        aria-label={`Remove ${item.name}`}
-                        className="rounded p-1.5 text-ink-muted hover:bg-crimson-rpg/20 hover:text-crimson-soft"
+                        onClick={() => setPendingDeleteItem(item)}
+                        aria-label={`Hapus ${item.name}`}
+                        className="flex size-8 items-center justify-center rounded p-1.5 text-ink-muted hover:bg-crimson-rpg/20 hover:text-crimson-soft cursor-pointer touch-manipulation"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
@@ -772,6 +984,52 @@ export function InventoryTab({
           })}
         </ul>
       )}
+
+      {/* Short Confirmation Dialog before removing an item */}
+      <Dialog
+        open={Boolean(pendingDeleteItem)}
+        onOpenChange={(o) => !o && setPendingDeleteItem(null)}
+      >
+        <DialogContent className="border-crimson-soft/45 bg-obsidian text-parchment sm:max-w-sm">
+          {pendingDeleteItem && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="font-display text-lg text-parchment flex items-center gap-2">
+                  <Trash2 className="size-4 text-crimson-soft" /> Hapus Item dari Tas?
+                </DialogTitle>
+                <DialogDescription className="text-xs text-ink-secondary">
+                  Apakah kamu yakin ingin membuang{" "}
+                  <strong className="text-parchment">
+                    {pendingDeleteItem.name} (×{pendingDeleteItem.quantity})
+                  </strong>
+                  ? Kamu tetap bisa mengembalikannya dengan tombol{" "}
+                  <strong className="text-gold-bright">Undo</strong>.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter className="gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPendingDeleteItem(null)}
+                  className="border-border bg-surface text-parchment"
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isPending}
+                  onClick={() => handleConfirmDeleteItem(pendingDeleteItem)}
+                  className="bg-crimson-rpg text-parchment font-semibold hover:bg-crimson-rpg/90"
+                >
+                  <Trash2 className="size-3.5" /> Ya, Hapus
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Add SRD Item Modal */}
       <Dialog open={srdOpen} onOpenChange={setSrdOpen}>

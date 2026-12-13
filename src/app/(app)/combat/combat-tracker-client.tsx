@@ -821,6 +821,20 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           setLiveSpellSlots((prev) => ({ ...prev, ...incomingSlots }));
         }
         if (
+          typeof meta.encounterId === "string" &&
+          Array.isArray(meta.clearedActorIds) &&
+          meta.clearedActorIds.length > 0
+        ) {
+          useCombatAttackApprovalStore
+            .getState()
+            .clearPendingForActors(
+              meta.encounterId,
+              meta.clearedActorIds.filter(
+                (id): id is string => typeof id === "string",
+              ),
+            );
+        }
+        if (
           typeof meta.summary === "string" &&
           !useLandscapePortalStore.getState().isFullscreen
         ) {
@@ -2023,6 +2037,24 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
         scheduleGlobalRouterRefresh(() => router.refresh());
         return;
       }
+      if (res.data?.patches) {
+        setLiveCombatantPatches((prev) => {
+          const next = { ...prev };
+          for (const [cid, patch] of Object.entries(res.data!.patches)) {
+            next[cid] = { ...next[cid], ...patch };
+          }
+          return next;
+        });
+      }
+      if (res.data?.spellSlots && Object.keys(res.data.spellSlots).length > 0) {
+        setLiveSpellSlots((prev) => ({ ...prev, ...res.data!.spellSlots }));
+      }
+      if (res.data?.clearedActorIds && res.data.clearedActorIds.length > 0) {
+        useCombatAttackApprovalStore
+          .getState()
+          .clearPendingForActors(activeEncounter.id, res.data.clearedActorIds);
+      }
+      scheduleGlobalRouterRefresh(() => router.refresh(), 350);
       if (!useLandscapePortalStore.getState().isFullscreen) {
         toast.info(
           mode === "undo"

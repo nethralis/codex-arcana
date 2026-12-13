@@ -932,7 +932,11 @@ export function LiveHandoutOverlay({
         }
       }}
     >
-      <DialogContent className="!flex !flex-col !overflow-hidden w-[94vw] max-w-3xl h-[84dvh] max-h-[84dvh] border-gold/50 bg-obsidian !p-0 !gap-0 text-parchment shadow-2xl">
+      <DialogContent
+        onPointerDownOutside={(e) => e.preventDefault()}
+        onInteractOutside={(e) => e.preventDefault()}
+        className="!flex !flex-col !overflow-hidden w-[94vw] max-w-3xl h-[84dvh] max-h-[84dvh] border-gold/50 bg-obsidian !p-0 !gap-0 text-parchment shadow-2xl"
+      >
         <div className="shrink-0 border-b border-gold/25 px-3.5 pt-3 pb-2.5 sm:px-5 sm:pt-4 space-y-2">
           {/* Multi-Handout Switcher Tabs when >1 Handout is active */}
           {effectiveHandouts.length > 1 && (

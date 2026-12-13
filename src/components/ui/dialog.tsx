@@ -10,6 +10,7 @@ import {
   LANDSCAPE_COMPACT_DIALOG_CLASSES,
   useLandscapePortalStore,
 } from "@/components/ui/portal-container-context"
+import { isIsolatedNotificationTarget } from "@/lib/ui/notification-isolation"
 
 function Dialog({
   ...props
@@ -57,6 +58,8 @@ function DialogContent({
   showCloseButton = true,
   draggable = true,
   style,
+  onPointerDownOutside,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -177,6 +180,26 @@ function DialogContent({
           landscapeContainer && LANDSCAPE_COMPACT_DIALOG_CLASSES,
           className
         )}
+        onPointerDownOutside={(e) => {
+          if (
+            isIsolatedNotificationTarget(e.target) ||
+            isIsolatedNotificationTarget(e.detail?.originalEvent?.target)
+          ) {
+            e.preventDefault()
+            return
+          }
+          onPointerDownOutside?.(e)
+        }}
+        onInteractOutside={(e) => {
+          if (
+            isIsolatedNotificationTarget(e.target) ||
+            isIsolatedNotificationTarget(e.detail?.originalEvent?.target)
+          ) {
+            e.preventDefault()
+            return
+          }
+          onInteractOutside?.(e)
+        }}
         {...props}
       >
         {canDrag && (

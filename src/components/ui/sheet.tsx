@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils"
 import { XIcon } from "lucide-react"
 import { Dialog as SheetPrimitive } from "radix-ui"
 import { useLandscapePortalStore } from "@/components/ui/portal-container-context"
+import { isIsolatedNotificationTarget } from "@/lib/ui/notification-isolation"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />
@@ -49,6 +50,8 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
+  onPointerDownOutside,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
@@ -75,6 +78,26 @@ function SheetContent({
           landscapeContainer &&
             "!p-3 !gap-2 text-xs !max-w-[min(28rem,62%)] !max-h-[88%] overflow-y-auto overscroll-contain touch-pan-y"
         )}
+        onPointerDownOutside={(e) => {
+          if (
+            isIsolatedNotificationTarget(e.target) ||
+            isIsolatedNotificationTarget(e.detail?.originalEvent?.target)
+          ) {
+            e.preventDefault()
+            return
+          }
+          onPointerDownOutside?.(e)
+        }}
+        onInteractOutside={(e) => {
+          if (
+            isIsolatedNotificationTarget(e.target) ||
+            isIsolatedNotificationTarget(e.detail?.originalEvent?.target)
+          ) {
+            e.preventDefault()
+            return
+          }
+          onInteractOutside?.(e)
+        }}
         {...props}
       >
         {children}

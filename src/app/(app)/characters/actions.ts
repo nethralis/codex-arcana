@@ -157,19 +157,19 @@ const fullCharacterCreateSchema = z.object({
 export type FullCharacterCreateInput = z.infer<typeof fullCharacterCreateSchema>;
 
 async function recomputeAndSaveArmorClass(characterId: string): Promise<number | null> {
-  const supabase = await createServerSupabaseClient();
+  const admin = createAdminSupabaseClient();
   const [charRes, abilRes, invRes] = await Promise.all([
-    supabase
+    admin
       .from("characters")
       .select("campaign_id, class_slug")
       .eq("id", characterId)
       .maybeSingle(),
-    supabase
+    admin
       .from("character_abilities")
       .select("dex, con, wis")
       .eq("character_id", characterId)
       .maybeSingle(),
-    supabase
+    admin
       .from("character_inventory")
       .select("name, category, armor_class_base, dex_cap, magic_bonus, equipped")
       .eq("character_id", characterId)
@@ -185,7 +185,7 @@ async function recomputeAndSaveArmorClass(characterId: string): Promise<number |
     charRes.data.class_slug,
   );
 
-  await supabase
+  await admin
     .from("characters")
     .update({ armor_class: nextAc })
     .eq("id", characterId);
@@ -1029,6 +1029,8 @@ export async function updateCharacterAbilitiesAction(
   }
 
   await recomputeAndSaveArmorClass(characterId);
+  revalidatePath(`/characters/${characterId}`);
+  revalidatePath("/combat");
   return { ok: true };
 }
 
@@ -1532,6 +1534,8 @@ export async function toggleEquipInventoryItemAction(
   if (error) return { ok: false, error: error.message };
 
   await recomputeAndSaveArmorClass(characterId);
+  revalidatePath(`/characters/${characterId}`);
+  revalidatePath("/combat");
   return { ok: true };
 }
 

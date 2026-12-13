@@ -48,7 +48,10 @@ import {
   approveDamageRollAction,
   respondPlayerAttackApprovalAction,
 } from "@/app/(app)/combat/actions";
-import type { PendingDamageRoll } from "@/game/combat/duel-rules";
+import {
+  evaluateDmDamageApprovalLock,
+  type PendingDamageRoll,
+} from "@/game/combat/duel-rules";
 import type { AttackEffectHint } from "@/game/combat/attack-effect-hints";
 import { useCampaignRealtime } from "@/hooks/use-campaign-realtime";
 import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
@@ -197,9 +200,14 @@ export function DmActionHub({
   const addDamageApproval = useCombatAttackApprovalStore(
     (s) => s.addPendingDamageApproval,
   );
+  const markPendingDamageAttackDismissed = useCombatAttackApprovalStore(
+    (s) => s.markPendingDamageAttackDismissed,
+  );
   const removeDamageApproval = useCombatAttackApprovalStore(
     (s) => s.removePendingDamageApproval,
   );
+  const [overriddenDamageIds, setOverriddenDamageIds] = useState<string[]>([]);
+  const [damageLockNowMs, setDamageLockNowMs] = useState<number>(() => Date.now());
   const [damageMultById, setDamageMultById] = useState<
     Record<string, 1 | 0.5 | 2>
   >({});
@@ -299,6 +307,18 @@ export function DmActionHub({
     () => damageApprovals.filter((d) => d.campaignId === campaignId),
     [damageApprovals, campaignId],
   );
+  const hasLockedDamageApproval = campaignDamageApprovals.some(
+    (d) =>
+      d.attackResultDismissed !== true &&
+      !overriddenDamageIds.includes(d.pendingId),
+  );
+  useEffect(() => {
+    if (!hasLockedDamageApproval) return;
+    const timer = window.setInterval(() => {
+      setDamageLockNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasLockedDamageApproval]);
 
   const campaignLogs = useMemo(
     () => liveLogs.filter((l) => l.campaignId === campaignId),
@@ -658,15 +678,29 @@ export function DmActionHub({
         typeof meta.pendingDamage === "object"
       ) {
         const pd = meta.pendingDamage as PendingDamageRoll;
-        addDamageApproval(pd);
+        addDamageApproval({
+          ...pd,
+          createdAt: pd.createdAt ?? Date.now(),
+        });
+        setDamageLockNowMs(Date.now());
         setDamageDiceById((prev) => ({
           ...prev,
           [pd.pendingId]: prev[pd.pendingId] ?? pd.recommendedDamageDice,
         }));
         toast.info(
-          `✅ ${pd.isCrit ? "CRIT! " : "KENA! "}${pd.attackerName} (${pd.sourceName}) → ${pd.targetName} — Izinkan Roll Damage (${pd.recommendedDamageDice})!`,
+          `✅ ${pd.isCrit ? "CRIT! " : "KENA! "}${pd.attackerName} (${pd.sourceName}) → ${pd.targetName} — Menunggu pemain menutup hasil Attack Roll (${pd.recommendedDamageDice})…`,
           { id: `dmgreq-${pd.pendingId}`, duration: 5000 },
         );
+        return;
+      }
+
+      if (
+        eventType === "combat" &&
+        source === "attack_roll_dismissed" &&
+        meta &&
+        typeof meta.pendingId === "string"
+      ) {
+        markPendingDamageAttackDismissed(meta.pendingId);
         return;
       }
 
@@ -1480,36 +1514,87 @@ export function DmActionHub({
                               />
                             </div>
 
-                            <div className="flex items-center gap-1.5">
-                              <Button
-                                type="button"
-                                size="xs"
-                                disabled={busy}
-                                onClick={() =>
-                                  void handleDamageDecision(req, "approve")
-                                }
-                                className="flex-1 bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90 text-[10.5px]"
-                              >
-                                {busy ? (
-                                  <Loader2 className="size-3 animate-spin" />
-                                ) : (
-                                  <Check className="size-3" />
-                                )}
-                                ✅ Izinkan Roll Damage
-                              </Button>
-                              <Button
-                                type="button"
-                                size="xs"
-                                variant="outline"
-                                disabled={busy}
-                                onClick={() =>
-                                  void handleDamageDecision(req, "reject")
-                                }
-                                className="border-crimson-rpg/50 bg-crimson-rpg/10 text-crimson-soft hover:bg-crimson-rpg/20 text-[10px]"
-                              >
-                                <XCircle className="size-3" />
-                              </Button>
-                            </div>
+                            {(() => {
+                              const isOverridden = overriddenDamageIds.includes(
+                                req.pendingId,
+                              );
+                              const lock = evaluateDmDamageApprovalLock(
+                                req,
+                                damageLockNowMs,
+                              );
+                              const waitingPlayerDismiss =
+                                lock.isLocked && !isOverridden;
+                              return (
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center gap-1.5">
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      disabled={busy || waitingPlayerDismiss}
+                                      onClick={() =>
+                                        void handleDamageDecision(req, "approve")
+                                      }
+                                      className={cn(
+                                        "flex-1 font-bold text-[10.5px]",
+                                        waitingPlayerDismiss
+                                          ? "border border-amber-400/45 bg-abyss text-amber-200/90 opacity-90 cursor-not-allowed"
+                                          : "bg-emerald-rpg text-parchment hover:bg-emerald-rpg/90",
+                                      )}
+                                    >
+                                      {busy ? (
+                                        <Loader2 className="size-3 animate-spin" />
+                                      ) : waitingPlayerDismiss ? null : (
+                                        <Check className="size-3" />
+                                      )}
+                                      <span className="truncate">
+                                        {waitingPlayerDismiss
+                                          ? "⏳ Menunggu pemain menutup hasil Attack Roll..."
+                                          : "✅ Izinkan Roll Damage"}
+                                      </span>
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      variant="outline"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void handleDamageDecision(req, "reject")
+                                      }
+                                      className="border-crimson-rpg/50 bg-crimson-rpg/10 text-crimson-soft hover:bg-crimson-rpg/20 text-[10px]"
+                                    >
+                                      <XCircle className="size-3" />
+                                    </Button>
+                                  </div>
+                                  {waitingPlayerDismiss && (
+                                    <div className="flex items-center justify-between gap-2 text-[10px] text-ink-muted">
+                                      <span>
+                                        {lock.canOverride
+                                          ? "Pemain belum menutup pop-up hasil dadu."
+                                          : `Pengaman override tersedia dalam ${lock.secondsUntilOverride} dtk`}
+                                      </span>
+                                      {lock.canOverride && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOverriddenDamageIds((prev) =>
+                                              prev.includes(req.pendingId)
+                                                ? prev
+                                                : [...prev, req.pendingId],
+                                            );
+                                            markPendingDamageAttackDismissed(
+                                              req.pendingId,
+                                            );
+                                          }}
+                                          className="shrink-0 rounded border border-amber-400/55 bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                                        >
+                                          🔓 Buka Kunci (Override)
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </div>
                         );
                       })}
@@ -2206,7 +2291,11 @@ export function DmActionHub({
             }
           }}
         >
-          <DialogContent className="!flex !flex-col !overflow-hidden w-[94vw] max-w-3xl h-[84dvh] max-h-[84dvh] border-gold/45 bg-obsidian !p-0 !gap-0 text-parchment">
+          <DialogContent
+            onPointerDownOutside={(e) => e.preventDefault()}
+            onInteractOutside={(e) => e.preventDefault()}
+            className="!flex !flex-col !overflow-hidden w-[94vw] max-w-3xl h-[84dvh] max-h-[84dvh] border-gold/45 bg-obsidian !p-0 !gap-0 text-parchment"
+          >
             <DialogHeader className="shrink-0 border-b border-gold/25 px-4 pt-3.5 pb-2.5 pr-10 text-left">
               <DialogTitle className="font-display text-lg text-gold-bright truncate">
                 Handout Aktif (DM): {previewHandout.title}

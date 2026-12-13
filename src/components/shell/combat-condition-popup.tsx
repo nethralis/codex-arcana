@@ -108,6 +108,8 @@ export function CombatConditionPopup({
       role="alertdialog"
       aria-live="assertive"
       aria-label={`Status Kondisi ${active.condition}`}
+      data-isolated-notification="true"
+      onPointerDown={(e) => e.stopPropagation()}
       className={
         landscapeContainer
           ? "pointer-events-auto absolute inset-x-3 bottom-3 z-[82] mx-auto max-w-[min(26rem,82%)] print:hidden"
@@ -117,7 +119,11 @@ export function CombatConditionPopup({
       <div className="relative overflow-hidden rounded-xl border-2 border-crimson-soft bg-gradient-to-br from-[#2d1216] via-obsidian to-[#1c1016] p-4 shadow-[0_18px_50px_-12px_rgba(220,38,38,0.65)]">
         <button
           type="button"
-          onClick={dismissCurrent}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            dismissCurrent();
+          }}
           aria-label="Tutup notifikasi kondisi"
           className="absolute right-1.5 top-1.5 z-20 flex size-9 min-h-[36px] min-w-[36px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-ink-muted hover:bg-surface hover:text-parchment active:scale-95 transition-colors"
         >

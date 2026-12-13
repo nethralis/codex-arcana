@@ -118,6 +118,7 @@ interface CombatAttackApprovalState {
   clearEncounterRequests: (encounterId: string) => void;
   clearPendingForActors: (encounterId: string, actorIds: string[]) => void;
   addPendingDamageApproval: (dmg: PendingDamageRoll) => void;
+  markPendingDamageAttackDismissed: (pendingId: string) => void;
   removePendingDamageApproval: (pendingId: string) => void;
   addReadyDamageRoll: (dmg: PendingDamageRoll) => void;
   removeReadyDamageRoll: (pendingId: string) => void;
@@ -201,13 +202,31 @@ export const useCombatAttackApprovalStore = create<CombatAttackApprovalState>(
       }),
     addPendingDamageApproval: (dmg) =>
       set((state) => {
+        const existing = state.pendingDamageApprovals.find(
+          (d) => d.pendingId === dmg.pendingId,
+        );
+        const merged: PendingDamageRoll = {
+          ...dmg,
+          createdAt: dmg.createdAt ?? existing?.createdAt ?? Date.now(),
+          attackResultDismissed:
+            Boolean(dmg.attackResultDismissed) ||
+            Boolean(existing?.attackResultDismissed),
+        };
         const filtered = state.pendingDamageApprovals.filter(
           (d) => d.pendingId !== dmg.pendingId,
         );
         return {
-          pendingDamageApprovals: [dmg, ...filtered].slice(0, 15),
+          pendingDamageApprovals: [merged, ...filtered].slice(0, 15),
         };
       }),
+    markPendingDamageAttackDismissed: (pendingId) =>
+      set((state) => ({
+        pendingDamageApprovals: state.pendingDamageApprovals.map((d) =>
+          d.pendingId === pendingId
+            ? { ...d, attackResultDismissed: true }
+            : d,
+        ),
+      })),
     removePendingDamageApproval: (pendingId) =>
       set((state) => ({
         pendingDamageApprovals: state.pendingDamageApprovals.filter(

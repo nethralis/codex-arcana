@@ -114,6 +114,7 @@ function CenterDiceOverlayCard({
       role="dialog"
       aria-modal="true"
       aria-label={roll.title}
+      data-isolated-notification="true"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}

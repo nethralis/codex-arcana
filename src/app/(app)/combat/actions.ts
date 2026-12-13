@@ -3284,6 +3284,8 @@ export async function resolveAttackAction(
       damageMultiplier: 1,
       isMelee: isMeleeAttack,
       isReaction: Boolean(d.isReaction),
+      createdAt: Date.now(),
+      attackResultDismissed: !needsDmDamageApproval,
       exp: Date.now() + 5 * 60_000,
     };
 
@@ -7074,6 +7076,8 @@ export async function castCombatSpellAction(input: {
         spellAppliesCondition: profile.appliesCondition,
         spellDuration: sp.duration ?? null,
         spellConcentration: Boolean(sp.concentration),
+        createdAt: Date.now(),
+        attackResultDismissed: !needsDmDamageApproval,
         exp: Date.now() + 5 * 60_000,
       };
 
@@ -8520,6 +8524,70 @@ export async function updateCombatTurnTimerConfigAction(input: {
 // v1.29.0: 2-Stage Attack Roll (DM Damage Approval + Player Damage Roll)
 //          & Free All-Level Monster/Boss Spell Casting
 // =============================================================================
+
+export async function acknowledgeAttackRollDismissedAction(input: {
+  campaignId: string;
+  encounterId: string;
+  pendingId: string;
+}): Promise<CombatActionResult> {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Kamu harus masuk terlebih dahulu." };
+
+  const admin = createAdminSupabaseClient();
+  const [memberRes, encRes] = await Promise.all([
+    admin
+      .from("campaign_members")
+      .select("role")
+      .eq("campaign_id", input.campaignId)
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    admin
+      .from("encounters")
+      .select("id, description, campaign_id")
+      .eq("id", input.encounterId)
+      .eq("campaign_id", input.campaignId)
+      .maybeSingle(),
+  ]);
+
+  if (!memberRes.data || !encRes.data) {
+    return { ok: false, error: "Encounter tidak ditemukan." };
+  }
+
+  const list = readEncounterPendingDamageRolls(encRes.data.description);
+  const idx = list.findIndex((p) => p.pendingId === input.pendingId);
+  if (idx !== -1) {
+    const target = list[idx]!;
+    const isDm = memberRes.data.role === "dm";
+    if (!isDm && target.requesterUserId !== user.id) {
+      return { ok: false, error: "Tidak memiliki izin memperbarui pending roll ini." };
+    }
+    const nextList = list.map((p, i) =>
+      i === idx ? { ...p, attackResultDismissed: true } : p,
+    );
+    await admin
+      .from("encounters")
+      .update({
+        description: writeEncounterSystemMeta(encRes.data.description, {
+          pendingDamageRolls: nextList,
+        }),
+      })
+      .eq("id", input.encounterId);
+  }
+
+  await broadcastCampaignEventServer(
+    input.campaignId,
+    "combat",
+    "attack_roll_dismissed",
+    {
+      encounterId: input.encounterId,
+      pendingId: input.pendingId,
+    },
+  );
+  return { ok: true };
+}
 
 export async function approveDamageRollAction(input: {
   campaignId: string;

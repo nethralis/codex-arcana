@@ -52,7 +52,35 @@ export interface PendingDamageRoll {
   spellAppliesCondition?: string | null;
   spellDuration?: string | null;
   spellConcentration?: boolean;
+  /** Epoch ms when Stage-1 Attack Roll HIT landed (powers DM 15s safety override). */
+  createdAt?: number;
+  /** Set true as soon as the player dismisses their Stage-1 Attack Roll dice modal. */
+  attackResultDismissed?: boolean;
   exp: number;
+}
+
+export const DM_DAMAGE_APPROVAL_OVERRIDE_MS = 15_000;
+
+export function evaluateDmDamageApprovalLock(
+  req: Pick<PendingDamageRoll, "attackResultDismissed" | "createdAt">,
+  nowMs: number,
+  overrideTimeoutMs = DM_DAMAGE_APPROVAL_OVERRIDE_MS,
+): {
+  isLocked: boolean;
+  canOverride: boolean;
+  secondsUntilOverride: number;
+} {
+  if (req.attackResultDismissed === true) {
+    return { isLocked: false, canOverride: false, secondsUntilOverride: 0 };
+  }
+  const createdAt = typeof req.createdAt === "number" ? req.createdAt : nowMs;
+  const elapsed = Math.max(0, nowMs - createdAt);
+  const remainingMs = Math.max(0, overrideTimeoutMs - elapsed);
+  return {
+    isLocked: true,
+    canOverride: elapsed >= overrideTimeoutMs,
+    secondsUntilOverride: Math.ceil(remainingMs / 1000),
+  };
 }
 
 /** Doubles ONLY dice counts on Critical Hit (never flat ability/magic modifiers). */

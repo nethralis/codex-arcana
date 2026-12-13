@@ -263,7 +263,11 @@ export function SkillCheckLiveBanner({
   return (
     <>
       {visiblePendingForMe.length > 0 && (
-        <div className="pointer-events-auto space-y-2.5 overflow-x-hidden border-b border-gold/25 bg-abyss/90 px-3 py-3 sm:px-6 lg:px-8">
+        <div
+          data-isolated-notification="true"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto space-y-2.5 overflow-x-hidden border-b border-gold/25 bg-abyss/90 px-3 py-3 sm:px-6 lg:px-8"
+        >
           {/* Golden Mobile-Friendly Pending Skill Check Prompts for Target Player */}
           {visiblePendingForMe.map((req) => {
             const isRollingThis = isPending && rollingId === req.id;
@@ -277,7 +281,11 @@ export function SkillCheckLiveBanner({
                 <button
                   type="button"
                   aria-label="Sembunyikan banner cek skill"
-                  onClick={() => dismissPendingBannerId(req.id)}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    dismissPendingBannerId(req.id);
+                  }}
                   className="absolute top-1.5 right-1.5 z-20 flex size-9 min-h-[36px] min-w-[36px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-gold-bright/80 hover:bg-surface/80 hover:text-parchment active:scale-95 transition-colors"
                 >
                   <X className="size-4" />
@@ -384,6 +392,8 @@ export function SkillCheckLiveBanner({
             <div
               role="status"
               aria-live="polite"
+              data-isolated-notification="true"
+              onPointerDown={(e) => e.stopPropagation()}
               className={cn(
                 "pointer-events-auto overflow-hidden rounded-lg border-2 shadow-[0_14px_40px_rgba(0,0,0,0.85)] backdrop-blur-md transition-all print:hidden",
                 landscapeContainer
@@ -431,6 +441,7 @@ export function SkillCheckLiveBanner({
               <button
                 type="button"
                 aria-label="Tutup hasil cek skill"
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
                   const idsToDismiss = allCompletedIdsKey

@@ -2,12 +2,14 @@
 
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Backpack,
   BookOpen,
   Coins,
   Dices,
   ExternalLink,
+  FlaskConical,
   Footprints,
   Heart,
   Loader2,
@@ -33,6 +35,7 @@ import {
   proficiencyBonus,
 } from "@/game/rules/core";
 import { isUnpackablePack } from "@/game/items/equipment-packs";
+import { isUsableInventoryItem } from "@/game/items/inventory-history";
 import { isQuestInventoryItem } from "@/game/items/quest-tag";
 import {
   SKILL_SORT_OPTIONS,
@@ -43,7 +46,13 @@ import {
   castCharacterSpellInCombatAction,
   submitPlayerActionProposalAction,
 } from "@/app/(app)/campaigns/live-action-actions";
-import { unpackInventoryPackAction } from "@/app/(app)/characters/actions";
+import {
+  toggleEquipInventoryItemAction,
+  unpackInventoryPackAction,
+} from "@/app/(app)/characters/actions";
+import { consumeInventoryItemAction } from "@/app/(app)/combat/actions";
+import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
+import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
 import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
@@ -109,6 +118,7 @@ export function PlayerQuickCharacterDrawer({
   onTriggerPendingCheck,
   onRefreshLive,
 }: PlayerQuickCharacterDrawerProps) {
+  const router = useRouter();
   const { locale } = useI18n();
   const requireDmApproval = useCombatAttackApprovalStore(
     (s) => s.requireDmApprovalByCampaign[campaignId] ?? true,
@@ -290,6 +300,71 @@ export function PlayerQuickCharacterDrawer({
           `${res.data.packLabel} dibuka! ${res.data.addedCount} jenis item masuk ke tas.`,
         );
         await onRefreshLive();
+        scheduleGlobalRouterRefresh(() => router.refresh(), 300);
+      } finally {
+        setBusyKey(null);
+      }
+    });
+  }
+
+  function handleConsumeQuickItem(item: PlayerCharacterHudSnapshot["inventory"][number]) {
+    if (item.quantity <= 0) return;
+    setBusyKey(`consume:${item.id}`);
+    startTransition(async () => {
+      try {
+        const res = await consumeInventoryItemAction({
+          characterId: character.id,
+          inventoryItemId: item.id,
+        });
+        if (!res.ok || !res.data) {
+          toast.error(res.error ?? "Gagal memakai item.");
+          return;
+        }
+        const d = res.data;
+        if (d.healedAmount > 0) {
+          useDiceOverlayStore.getState().triggerRoll({
+            id: `avatar-consume-${item.id}-${Date.now()}`,
+            title: `🧪 ${d.itemName}`,
+            subtitle: character.name,
+            naturalD20: Math.min(20, d.healedAmount),
+            modifier: 0,
+            total: d.healedAmount,
+            breakdown: d.rollBreakdown ?? `+${d.healedAmount} HP`,
+            outcomeLabel: `PULIH +${d.healedAmount} HP!`,
+            outcomeTone: "success",
+          });
+        }
+        toast.success(d.summary, { id: "avatar-consume-ok" });
+        await onRefreshLive();
+        scheduleGlobalRouterRefresh(() => router.refresh(), 300);
+      } finally {
+        setBusyKey(null);
+      }
+    });
+  }
+
+  function handleToggleEquipQuickItem(item: PlayerCharacterHudSnapshot["inventory"][number]) {
+    const nextEquipped = !item.equipped;
+    setBusyKey(`equip:${item.id}`);
+    startTransition(async () => {
+      try {
+        const res = await toggleEquipInventoryItemAction(
+          character.id,
+          item.id,
+          nextEquipped,
+        );
+        if (!res.ok) {
+          toast.error(res.error ?? "Gagal mengubah status equip item.");
+          return;
+        }
+        toast.success(
+          nextEquipped
+            ? `${item.name} dipasang (Equip) — AC & senjata otomatis disinkronkan.`
+            : `${item.name} dilepas (Unequip) — AC & senjata otomatis diperbarui.`,
+          { id: "avatar-equip-ok" },
+        );
+        await onRefreshLive();
+        scheduleGlobalRouterRefresh(() => router.refresh(), 300);
       } finally {
         setBusyKey(null);
       }
@@ -1099,13 +1174,29 @@ export function PlayerQuickCharacterDrawer({
                       {items.map((item) => {
                         const canUnpack = isUnpackablePack(item.name);
                         const isQuest = isQuestInventoryItem(item);
+                        const isEquippable =
+                          item.category === "weapon" ||
+                          item.category === "armor" ||
+                          item.category === "shield" ||
+                          item.category === "magic";
+                        const canConsume =
+                          isUsableInventoryItem(item) && item.quantity > 0;
                         const unpacking =
                           busyKey === `unpack:${item.id}` && isPending;
+                        const consuming =
+                          busyKey === `consume:${item.id}` && isPending;
+                        const equipping =
+                          busyKey === `equip:${item.id}` && isPending;
 
                         return (
                           <div
                             key={item.id}
-                            className="flex items-center justify-between gap-2 rounded border border-border bg-abyss/75 px-2.5 py-2"
+                            className={cn(
+                              "flex items-center justify-between gap-2 rounded border px-2.5 py-2",
+                              item.equipped
+                                ? "border-gold/45 bg-obsidian"
+                                : "border-border bg-abyss/75",
+                            )}
                           >
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -1139,22 +1230,62 @@ export function PlayerQuickCharacterDrawer({
                               </div>
                             </div>
 
-                            {canUnpack && (
-                              <Button
-                                type="button"
-                                size="xs"
-                                disabled={unpacking}
-                                onClick={() => handleUnpack(item.id)}
-                                className="shrink-0 bg-gold text-abyss font-semibold hover:bg-gold-bright"
-                              >
-                                {unpacking ? (
-                                  <Loader2 className="size-3 animate-spin" />
-                                ) : (
-                                  <PackageOpen className="size-3" />
-                                )}
-                                Buka Paket
-                              </Button>
-                            )}
+                            <div className="flex items-center gap-1 shrink-0">
+                              {canConsume && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  disabled={isPending}
+                                  onClick={() => handleConsumeQuickItem(item)}
+                                  className="h-6 border border-orange-400/60 bg-orange-500/20 px-2 text-[10.5px] font-semibold text-orange-100 hover:bg-orange-500/35"
+                                >
+                                  {consuming ? (
+                                    <Loader2 className="size-3 animate-spin" />
+                                  ) : (
+                                    <FlaskConical className="size-3" />
+                                  )}
+                                  Pakai / Minum
+                                </Button>
+                              )}
+
+                              {isEquippable && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant={item.equipped ? "default" : "outline"}
+                                  disabled={isPending}
+                                  onClick={() => handleToggleEquipQuickItem(item)}
+                                  className={cn(
+                                    "h-6 px-2 text-[10.5px] font-semibold",
+                                    item.equipped
+                                      ? "bg-gold text-abyss hover:bg-gold-bright"
+                                      : "border-border bg-surface text-ink-secondary hover:text-parchment",
+                                  )}
+                                >
+                                  {equipping && (
+                                    <Loader2 className="size-3 animate-spin" />
+                                  )}
+                                  {item.equipped ? "Unequip" : "Equip"}
+                                </Button>
+                              )}
+
+                              {canUnpack && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  disabled={isPending}
+                                  onClick={() => handleUnpack(item.id)}
+                                  className="h-6 bg-gold px-2 text-[10.5px] text-abyss font-semibold hover:bg-gold-bright"
+                                >
+                                  {unpacking ? (
+                                    <Loader2 className="size-3 animate-spin" />
+                                  ) : (
+                                    <PackageOpen className="size-3" />
+                                  )}
+                                  Buka Paket
+                                </Button>
+                              )}
+                            </div>
                           </div>
                         );
                       })}

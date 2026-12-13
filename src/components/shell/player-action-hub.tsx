@@ -35,6 +35,7 @@ import type { VillageShopCatalog } from "@/game/adventures/shops";
 import { formatCheckWithModifier } from "@/game/skills/check-engine";
 import { resolveSkillCheckRequestAction } from "@/app/(app)/skill-checks/actions";
 import {
+  acknowledgeAttackRollDismissedAction,
   castCombatSpellAction,
   castShieldReactionAction,
   resolveApprovedDamageRollAction,
@@ -1071,17 +1072,30 @@ export function PlayerActionHub({
             onDismiss: () => {
               if (pd.approved) {
                 addReadyDamageRoll(pd);
-              } else if (useLandscapePortalStore.getState().isFullscreen) {
-                useLandscapePortalStore
-                  .getState()
-                  .showInStageToast(
-                    `✅ KENA! Menunggu DM izinkan Roll Damage (${pd.recommendedDamageDice})…`,
-                    "info",
-                  );
               } else {
-                showDmQuickPill(
-                  `✅ KENA! Menunggu DM izinkan Roll Damage (${pd.recommendedDamageDice})…`,
+                sendCampaignClientBroadcast(
+                  campaignId,
+                  "combat",
+                  "attack_roll_dismissed",
+                  { encounterId: pd.encounterId, pendingId: pd.pendingId },
                 );
+                void acknowledgeAttackRollDismissedAction({
+                  campaignId,
+                  encounterId: pd.encounterId,
+                  pendingId: pd.pendingId,
+                });
+                if (useLandscapePortalStore.getState().isFullscreen) {
+                  useLandscapePortalStore
+                    .getState()
+                    .showInStageToast(
+                      `✅ KENA! Menunggu DM izinkan Roll Damage (${pd.recommendedDamageDice})…`,
+                      "info",
+                    );
+                } else {
+                  showDmQuickPill(
+                    `✅ KENA! Menunggu DM izinkan Roll Damage (${pd.recommendedDamageDice})…`,
+                  );
+                }
               }
             },
           });
@@ -1202,17 +1216,30 @@ export function PlayerActionHub({
               onDismiss: () => {
                 if (pd.approved) {
                   addReadyDamageRoll(pd);
-                } else if (useLandscapePortalStore.getState().isFullscreen) {
-                  useLandscapePortalStore
-                    .getState()
-                    .showInStageToast(
-                      `✅ KENA! Menunggu DM izinkan Roll Damage (${pd.recommendedDamageDice})…`,
-                      "info",
-                    );
                 } else {
-                  showDmQuickPill(
-                    `✅ KENA! Menunggu DM izinkan Roll Damage (${pd.recommendedDamageDice})…`,
+                  sendCampaignClientBroadcast(
+                    campaignId,
+                    "combat",
+                    "attack_roll_dismissed",
+                    { encounterId: pd.encounterId, pendingId: pd.pendingId },
                   );
+                  void acknowledgeAttackRollDismissedAction({
+                    campaignId,
+                    encounterId: pd.encounterId,
+                    pendingId: pd.pendingId,
+                  });
+                  if (useLandscapePortalStore.getState().isFullscreen) {
+                    useLandscapePortalStore
+                      .getState()
+                      .showInStageToast(
+                        `✅ KENA! Menunggu DM izinkan Roll Damage (${pd.recommendedDamageDice})…`,
+                        "info",
+                      );
+                  } else {
+                    showDmQuickPill(
+                      `✅ KENA! Menunggu DM izinkan Roll Damage (${pd.recommendedDamageDice})…`,
+                    );
+                  }
                 }
               },
             });
@@ -1619,6 +1646,8 @@ export function PlayerActionHub({
             <div
               role="alert"
               aria-live="assertive"
+              data-isolated-notification="true"
+              onPointerDown={(e) => e.stopPropagation()}
               className={cn(
                 "pointer-events-auto flex items-center justify-between gap-3 rounded-xl border-2 px-4 py-2.5 text-parchment backdrop-blur-md animate-in fade-in slide-in-from-top-3 duration-300",
                 centerBanner.tone === "formation"
@@ -1659,7 +1688,11 @@ export function PlayerActionHub({
               </div>
               <button
                 type="button"
-                onClick={() => setCenterBanner(null)}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCenterBanner(null);
+                }}
                 aria-label="Tutup banner"
                 className="relative z-20 flex size-9 min-h-[36px] min-w-[36px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-gold-bright/80 hover:bg-gold/15 hover:text-gold-bright shrink-0"
               >

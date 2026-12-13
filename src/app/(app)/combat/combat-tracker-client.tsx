@@ -48,6 +48,7 @@ import type { CombatWorkspaceData } from "@/lib/data/combat-data";
 import type { CombatantKindEnum, EncounterCombatantRow } from "@/types/database";
 import type { RollMode } from "@/game/dice";
 import {
+  acknowledgeAttackRollDismissedAction,
   activateClassCombatFeatureAction,
   addAdHocCombatantAction,
   addMonsterToEncounterAction,
@@ -3058,18 +3059,36 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
               useCombatAttackApprovalStore
                 .getState()
                 .addReadyDamageRoll(pendingDmg);
-            } else if (useLandscapePortalStore.getState().isFullscreen) {
-              useLandscapePortalStore
-                .getState()
-                .showInStageToast(
-                  `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
-                  "info",
-                );
             } else {
-              toast.info(
-                `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
-                { id: `wait-dmg-${pendingDmg.pendingId}`, duration: 2200 },
-              );
+              if (data.activeCampaignId) {
+                sendCampaignClientBroadcast(
+                  data.activeCampaignId,
+                  "combat",
+                  "attack_roll_dismissed",
+                  {
+                    encounterId: pendingDmg.encounterId,
+                    pendingId: pendingDmg.pendingId,
+                  },
+                );
+                void acknowledgeAttackRollDismissedAction({
+                  campaignId: data.activeCampaignId,
+                  encounterId: pendingDmg.encounterId,
+                  pendingId: pendingDmg.pendingId,
+                });
+              }
+              if (useLandscapePortalStore.getState().isFullscreen) {
+                useLandscapePortalStore
+                  .getState()
+                  .showInStageToast(
+                    `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
+                    "info",
+                  );
+              } else {
+                toast.info(
+                  `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
+                  { id: `wait-dmg-${pendingDmg.pendingId}`, duration: 2200 },
+                );
+              }
             }
           },
         });
@@ -4039,18 +4058,36 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 useCombatAttackApprovalStore
                   .getState()
                   .addReadyDamageRoll(pendingDmg);
-              } else if (useLandscapePortalStore.getState().isFullscreen) {
-                useLandscapePortalStore
-                  .getState()
-                  .showInStageToast(
-                    `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
-                    "info",
-                  );
               } else {
-                toast.info(
-                  `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
-                  { id: `wait-dmg-${pendingDmg.pendingId}`, duration: 2200 },
-                );
+                if (data.activeCampaignId) {
+                  sendCampaignClientBroadcast(
+                    data.activeCampaignId,
+                    "combat",
+                    "attack_roll_dismissed",
+                    {
+                      encounterId: pendingDmg.encounterId,
+                      pendingId: pendingDmg.pendingId,
+                    },
+                  );
+                  void acknowledgeAttackRollDismissedAction({
+                    campaignId: data.activeCampaignId,
+                    encounterId: pendingDmg.encounterId,
+                    pendingId: pendingDmg.pendingId,
+                  });
+                }
+                if (useLandscapePortalStore.getState().isFullscreen) {
+                  useLandscapePortalStore
+                    .getState()
+                    .showInStageToast(
+                      `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
+                      "info",
+                    );
+                } else {
+                  toast.info(
+                    `✅ KENA! Menunggu DM izinkan Roll Damage (${pendingDmg.recommendedDamageDice})…`,
+                    { id: `wait-dmg-${pendingDmg.pendingId}`, duration: 2200 },
+                  );
+                }
               }
             },
           });

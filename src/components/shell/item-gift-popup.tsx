@@ -118,12 +118,18 @@ export function ItemGiftPopup({
       role="dialog"
       aria-live="assertive"
       aria-label="Hadiah Item Diterima"
+      data-isolated-notification="true"
+      onPointerDown={(e) => e.stopPropagation()}
       className="pointer-events-auto fixed inset-x-3 bottom-24 z-[62] mx-auto max-w-md sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:bottom-8 print:hidden"
     >
       <div className="relative overflow-hidden rounded-xl border-2 border-gold bg-gradient-to-br from-[#2a2112] via-obsidian to-[#111e1a] p-4 shadow-[0_18px_50px_-12px_rgba(245,197,66,0.65)]">
         <button
           type="button"
-          onClick={dismissCurrent}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            dismissCurrent();
+          }}
           aria-label="Tutup notifikasi hadiah"
           className="absolute right-1.5 top-1.5 z-20 flex size-9 min-h-[36px] min-w-[36px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-ink-muted hover:bg-surface hover:text-parchment active:scale-95 transition-colors"
         >

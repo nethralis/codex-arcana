@@ -21,6 +21,7 @@ import { useDiceOverlayStore } from "@/stores/dice-overlay-store";
 import { useSkillCheckPermissionStore } from "@/stores/skill-check-permission-store";
 import { playRollRequestSound } from "@/lib/audio/handout-sfx";
 import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
+import { getDismissedIds, markIdsDismissed } from "@/lib/ui/dismissed-ids";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { InfoTip } from "@/components/ui/help-tooltip";
@@ -46,17 +47,32 @@ export function SkillCheckLiveBanner({
   const [isPending, startTransition] = useTransition();
   const [rollingId, setRollingId] = useState<string | null>(null);
   const landscapeContainer = useLandscapePortalStore((s) => s.container);
-  // Seed already-old completed checks (>15s ago) as dismissed so stale results don't re-pop on navigation
+  // Seed already-old completed checks (>15s ago) + session-dismissed IDs so stale or closed results NEVER re-pop!
   const [dismissedResultIds, setDismissedResultIds] = useState<string[]>(() => {
+    const persisted = getDismissedIds("skill_check_results");
     const cutoff = getStaleCheckCutoffMs();
-    return requests
+    const stale = requests
       .filter((r) => {
         if (r.status !== "completed" || r.roll_total === null) return false;
         const ts = Date.parse(r.resolved_at ?? r.created_at ?? "");
         return Number.isFinite(ts) && ts < cutoff;
       })
       .map((r) => r.id);
+    return Array.from(new Set([...persisted, ...stale]));
   });
+  const [dismissedPendingIds, setDismissedPendingIds] = useState<string[]>(() =>
+    getDismissedIds("skill_check_pending_banner"),
+  );
+
+  const dismissCompletedIds = useCallback((ids: string[]) => {
+    const merged = markIdsDismissed("skill_check_results", ids);
+    setDismissedResultIds((prev) => Array.from(new Set([...prev, ...merged])));
+  }, []);
+
+  const dismissPendingBannerId = useCallback((id: string) => {
+    const merged = markIdsDismissed("skill_check_pending_banner", [id]);
+    setDismissedPendingIds((prev) => Array.from(new Set([...prev, ...merged])));
+  }, []);
 
   // Live override fetched directly from `/api/campaign-live` on Realtime push (<500ms)
   const [liveOverride, setLiveOverride] = useState<{
@@ -118,6 +134,11 @@ export function SkillCheckLiveBanner({
     [effectiveRequests, currentUserId],
   );
 
+  const visiblePendingForMe = useMemo(
+    () => pendingForMe.filter((r) => !dismissedPendingIds.includes(r.id)),
+    [pendingForMe, dismissedPendingIds],
+  );
+
   const prevPendingCountRef = useRef<number>(pendingForMe.length);
   useEffect(() => {
     if (pendingForMe.length > prevPendingCountRef.current) {
@@ -156,17 +177,13 @@ export function SkillCheckLiveBanner({
       ? allCompletedIdsKey.split(",")
       : [latestCompletedId];
     const timer = setTimeout(() => {
-      setDismissedResultIds((prev) => {
-        const next = new Set(prev);
-        for (const id of idsToDismiss) next.add(id);
-        return Array.from(next);
-      });
+      dismissCompletedIds(idsToDismiss);
     }, 4500);
     return () => clearTimeout(timer);
-  }, [latestCompletedId, allCompletedIdsKey]);
+  }, [latestCompletedId, allCompletedIdsKey, dismissCompletedIds]);
 
   if (!campaignId) return null;
-  if (pendingForMe.length === 0 && !latestCompleted) return null;
+  if (visiblePendingForMe.length === 0 && !latestCompleted) return null;
 
   function handleRollNow(req: SkillCheckRequestView) {
     if (rollingId) return;
@@ -183,8 +200,9 @@ export function SkillCheckLiveBanner({
         }
         const d = res.data;
 
-        // Trigger dramatic center-screen d20 roll overlay with exact server result
+        // Trigger dramatic center-screen d20 roll overlay with exact server result & deterministic ID
         useDiceOverlayStore.getState().triggerRoll({
+          id: `skill-check-${req.id}`,
           title: d.label,
           subtitle: d.characterName
             ? `${d.characterName}${
@@ -244,18 +262,26 @@ export function SkillCheckLiveBanner({
 
   return (
     <>
-      {pendingForMe.length > 0 && (
-        <div className="space-y-2.5 overflow-x-hidden border-b border-gold/25 bg-abyss/90 px-3 py-3 sm:px-6 lg:px-8">
+      {visiblePendingForMe.length > 0 && (
+        <div className="pointer-events-auto space-y-2.5 overflow-x-hidden border-b border-gold/25 bg-abyss/90 px-3 py-3 sm:px-6 lg:px-8">
           {/* Golden Mobile-Friendly Pending Skill Check Prompts for Target Player */}
-          {pendingForMe.map((req) => {
+          {visiblePendingForMe.map((req) => {
             const isRollingThis = isPending && rollingId === req.id;
 
             return (
               <div
                 key={req.id}
                 role="alert"
-                className="mx-auto w-full max-w-6xl max-w-full overflow-hidden rounded-md border-2 border-gold bg-gradient-to-r from-[#2c2211] via-[#1c1a15] to-[#12161d] p-3 sm:p-4 shadow-[0_8px_30px_-12px_rgba(198,167,107,0.75)]"
+                className="relative mx-auto w-full max-w-6xl max-w-full overflow-hidden rounded-md border-2 border-gold bg-gradient-to-r from-[#2c2211] via-[#1c1a15] to-[#12161d] p-3 pr-11 sm:p-4 sm:pr-12 shadow-[0_8px_30px_-12px_rgba(198,167,107,0.75)]"
               >
+                <button
+                  type="button"
+                  aria-label="Sembunyikan banner cek skill"
+                  onClick={() => dismissPendingBannerId(req.id)}
+                  className="absolute top-1.5 right-1.5 z-20 flex size-9 min-h-[36px] min-w-[36px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-gold-bright/80 hover:bg-surface/80 hover:text-parchment active:scale-95 transition-colors"
+                >
+                  <X className="size-4" />
+                </button>
                 <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -359,10 +385,10 @@ export function SkillCheckLiveBanner({
               role="status"
               aria-live="polite"
               className={cn(
-                "overflow-hidden rounded-lg border-2 shadow-[0_14px_40px_rgba(0,0,0,0.85)] backdrop-blur-md transition-all print:hidden",
+                "pointer-events-auto overflow-hidden rounded-lg border-2 shadow-[0_14px_40px_rgba(0,0,0,0.85)] backdrop-blur-md transition-all print:hidden",
                 landscapeContainer
-                  ? "absolute top-2 right-2 z-[76] w-auto max-w-[300px] px-2.5 py-2 text-[11px]"
-                  : "fixed top-14 right-3 sm:top-16 sm:right-4 z-50 w-[calc(100vw-1.5rem)] max-w-sm px-3.5 py-2.5 text-xs",
+                  ? "absolute top-2 right-2 z-[76] w-auto max-w-[300px] px-2.5 py-2 pr-10 text-[11px]"
+                  : "fixed top-14 right-3 sm:top-16 sm:right-4 z-[60] w-[calc(100vw-1.5rem)] max-w-sm px-3.5 py-2.5 pr-11 text-xs",
                 latestCompleted.is_success === true
                   ? "border-emerald-rpg/75 bg-obsidian/95 text-parchment"
                   : latestCompleted.is_success === false
@@ -370,7 +396,7 @@ export function SkillCheckLiveBanner({
                     : "border-gold/60 bg-obsidian/95 text-parchment",
               )}
             >
-              <div className="flex flex-wrap items-center gap-1.5 pr-6 min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 {latestCompleted.is_success === true ? (
                   <Badge className="bg-emerald-rpg text-parchment font-bold text-[10px] uppercase">
                     <CheckCircle2 className="mr-1 size-3" /> Berhasil
@@ -405,17 +431,16 @@ export function SkillCheckLiveBanner({
               <button
                 type="button"
                 aria-label="Tutup hasil cek skill"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   const idsToDismiss = allCompletedIdsKey
                     ? allCompletedIdsKey.split(",")
                     : [latestCompleted.id];
-                  setDismissedResultIds((prev) =>
-                    Array.from(new Set([...prev, ...idsToDismiss])),
-                  );
+                  dismissCompletedIds(idsToDismiss);
                 }}
-                className="absolute top-2 right-2 rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
+                className="absolute top-1 right-1 z-20 flex size-9 min-h-[36px] min-w-[36px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-ink-muted hover:bg-surface hover:text-parchment active:scale-95 transition-colors"
               >
-                <X className="size-3.5" />
+                <X className="size-4" />
               </button>
             </div>
           );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, ShieldAlert, X } from "lucide-react";
 import { toast } from "sonner";
@@ -85,6 +85,18 @@ export function CombatConditionPopup({
   });
 
   const active = queue[0] ?? null;
+
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setQueue((prev) => prev.slice(1));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active]);
+
   if (!active) return null;
 
   const dismissCurrent = () => {
@@ -98,8 +110,8 @@ export function CombatConditionPopup({
       aria-label={`Status Kondisi ${active.condition}`}
       className={
         landscapeContainer
-          ? "absolute inset-x-3 bottom-3 z-[82] mx-auto max-w-[min(26rem,82%)] print:hidden"
-          : "fixed inset-x-3 bottom-24 z-50 mx-auto max-w-md sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:bottom-8 print:hidden"
+          ? "pointer-events-auto absolute inset-x-3 bottom-3 z-[82] mx-auto max-w-[min(26rem,82%)] print:hidden"
+          : "pointer-events-auto fixed inset-x-3 bottom-24 z-[62] mx-auto max-w-md sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:bottom-8 print:hidden"
       }
     >
       <div className="relative overflow-hidden rounded-xl border-2 border-crimson-soft bg-gradient-to-br from-[#2d1216] via-obsidian to-[#1c1016] p-4 shadow-[0_18px_50px_-12px_rgba(220,38,38,0.65)]">
@@ -107,12 +119,12 @@ export function CombatConditionPopup({
           type="button"
           onClick={dismissCurrent}
           aria-label="Tutup notifikasi kondisi"
-          className="absolute right-2.5 top-2.5 rounded-full p-1 text-ink-muted hover:bg-surface hover:text-parchment"
+          className="absolute right-1.5 top-1.5 z-20 flex size-9 min-h-[36px] min-w-[36px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-ink-muted hover:bg-surface hover:text-parchment active:scale-95 transition-colors"
         >
           <X className="size-4" />
         </button>
 
-        <div className="flex items-start gap-3 pr-6">
+        <div className="flex items-start gap-3 pr-9">
           <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-crimson-soft/60 bg-crimson-rpg/25 text-crimson-soft shadow-inner">
             <ShieldAlert className="size-6" />
           </div>

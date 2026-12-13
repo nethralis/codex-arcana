@@ -145,8 +145,19 @@ export function DmActionHub({
   const router = useRouter();
   const requestOpenGallery = useDmGalleryStore((s) => s.requestOpenGallery);
   const [hubOpen, setHubOpen] = useState(false);
-  useBodyScrollLock(hubOpen);
   const [hubOffset, setHubOffset] = useState({ x: 0, y: 0 });
+  useBodyScrollLock(hubOpen);
+  useEffect(() => {
+    if (!hubOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setHubOffset({ x: 0, y: 0 });
+        setHubOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hubOpen]);
   const hubDragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -1213,7 +1224,7 @@ export function DmActionHub({
   return (
     <>
       {/* Unified Anti-Collision Vertical Stack for DM (Top -> Bottom: Soft Refresh -> 👑 Aksi DM) */}
-      <div className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
+      <div className="pointer-events-auto fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
         {/* Expanded DM Control Center Panel (Draggable on Desktop!) */}
         {hubOpen && (
           <div
@@ -1295,7 +1306,7 @@ export function DmActionHub({
                     setHubOpen(false);
                   }}
                   aria-label="Tutup panel Aksi DM"
-                  className="rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
+                  className="relative z-20 flex size-9 min-h-[36px] min-w-[36px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-ink-muted hover:bg-surface hover:text-parchment shrink-0"
                 >
                   <X className="size-4" />
                 </button>
@@ -1989,7 +2000,7 @@ export function DmActionHub({
                             disabled={isPending}
                             onClick={() => handleCancelSkillCheck(req.id)}
                             aria-label="Batalkan cek skill"
-                            className="rounded p-1 text-ink-muted hover:text-crimson-soft"
+                            className="relative z-10 flex size-9 min-h-[36px] min-w-[36px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-ink-muted hover:bg-crimson-rpg/15 hover:text-crimson-soft shrink-0"
                           >
                             <XCircle className="size-3.5" />
                           </button>

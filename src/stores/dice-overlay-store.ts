@@ -38,24 +38,61 @@ export interface ActiveCenterDiceRoll extends CenterDiceRollPayload {
   id: string;
 }
 
+const MAX_DISMISSED_ROLL_IDS = 200;
+
 interface DiceOverlayStore {
   activeRoll: ActiveCenterDiceRoll | null;
+  dismissedRollIds: Set<string>;
   triggerRoll: (payload: CenterDiceRollPayload) => void;
-  dismissRoll: () => void;
+  dismissRoll: (rollId?: string) => void;
+  isRollDismissed: (rollId: string) => boolean;
+  resetDismissedRolls: () => void;
 }
 
 let seq = 0;
 
-export const useDiceOverlayStore = create<DiceOverlayStore>((set) => ({
+function appendDismissedId(prev: Set<string>, id: string): Set<string> {
+  if (prev.has(id)) return prev;
+  const next = new Set(prev);
+  next.add(id);
+  if (next.size > MAX_DISMISSED_ROLL_IDS) {
+    const oldest = next.values().next().value;
+    if (oldest !== undefined) next.delete(oldest);
+  }
+  return next;
+}
+
+export const useDiceOverlayStore = create<DiceOverlayStore>((set, get) => ({
   activeRoll: null,
+  dismissedRollIds: new Set<string>(),
   triggerRoll: (payload) => {
+    const explicitId = payload.id?.trim();
+    if (explicitId && get().dismissedRollIds.has(explicitId)) {
+      // Never re-open a dice roll result that the user has already dismissed!
+      return;
+    }
     seq += 1;
     set({
       activeRoll: {
         ...payload,
-        id: payload.id ?? `dice-overlay-${Date.now()}-${seq}`,
+        id: explicitId || `dice-overlay-${Date.now()}-${seq}`,
       },
     });
   },
-  dismissRoll: () => set({ activeRoll: null }),
+  dismissRoll: (rollId) =>
+    set((state) => {
+      const targetId = rollId ?? state.activeRoll?.id ?? null;
+      const nextDismissed = targetId
+        ? appendDismissedId(state.dismissedRollIds, targetId)
+        : state.dismissedRollIds;
+      const shouldClearActive =
+        !rollId || !state.activeRoll || state.activeRoll.id === rollId;
+      return {
+        activeRoll: shouldClearActive ? null : state.activeRoll,
+        dismissedRollIds: nextDismissed,
+      };
+    }),
+  isRollDismissed: (rollId) => get().dismissedRollIds.has(rollId),
+  resetDismissedRolls: () =>
+    set({ activeRoll: null, dismissedRollIds: new Set<string>() }),
 }));

@@ -80,9 +80,12 @@ function SheetContent({
         {children}
         {showCloseButton && (
           <SheetPrimitive.Close
+            type="button"
             className={cn(
-              "absolute z-10 rounded-xs opacity-80 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary",
-              landscapeContainer ? "top-2.5 right-2.5" : "top-4 right-4"
+              "absolute z-30 pointer-events-auto cursor-pointer touch-manipulation flex items-center justify-center rounded-full opacity-80 ring-offset-background transition-all hover:bg-surface/80 hover:opacity-100 active:scale-95 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary/30 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+              landscapeContainer
+                ? "top-1.5 right-1.5 size-8 min-h-[32px] min-w-[32px]"
+                : "top-2.5 right-2.5 size-9 min-h-[36px] min-w-[36px]"
             )}
           >
             <XIcon className="size-4" />

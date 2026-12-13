@@ -27,7 +27,7 @@ function CenterDiceOverlayCard({
   compactLandscape = false,
 }: {
   roll: ActiveCenterDiceRoll;
-  onDismiss: () => void;
+  onDismiss: (rollId: string) => void;
   inLandscapePortal?: boolean;
   compactLandscape?: boolean;
 }) {
@@ -40,17 +40,21 @@ function CenterDiceOverlayCard({
     ((roll.naturalD20 + 7) % 20) + 1,
   );
   const dismissedRef = useRef(false);
+  const onDismissCallbackRef = useRef(roll.onDismiss);
+  useEffect(() => {
+    onDismissCallbackRef.current = roll.onDismiss;
+  }, [roll.onDismiss]);
 
   const handleClose = useCallback(() => {
     if (dismissedRef.current) return;
     dismissedRef.current = true;
     try {
-      roll.onDismiss?.();
+      onDismissCallbackRef.current?.();
     } catch {
       // Never block UI dismiss if VFX broadcast callback fails
     }
-    onDismiss();
-  }, [onDismiss, roll]);
+    onDismiss(roll.id);
+  }, [onDismiss, roll.id]);
 
   const isCrit = !multiRolls && (roll.naturalD20 === 20 || roll.outcomeTone === "crit");
   const isFumble = !multiRolls && (roll.naturalD20 === 1 || roll.outcomeTone === "fumble");
@@ -84,16 +88,18 @@ function CenterDiceOverlayCard({
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" || e.key === " ") {
+      if (e.key === "Escape" || e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
         handleClose();
       }
     };
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
 
     return () => {
       if (tick !== null) window.clearInterval(tick);
       for (const t of timers) window.clearTimeout(t);
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [handleClose, multiRolls]);
 
@@ -113,9 +119,13 @@ function CenterDiceOverlayCard({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.16 }}
       onClick={handleClose}
+      onPointerDown={(e) => {
+        // Ensure pointer events aren't hijacked by underlying Radix Dialog DismissableLayer
+        e.stopPropagation();
+      }}
       className={cn(
         inLandscapePortal ? "absolute inset-0 p-2" : "fixed inset-0 p-3 sm:p-4",
-        "z-[85] flex items-center justify-center bg-abyss/75 backdrop-blur-xs cursor-pointer select-none print:hidden",
+        "pointer-events-auto touch-manipulation z-[95] flex items-center justify-center bg-abyss/75 backdrop-blur-xs cursor-pointer select-none print:hidden",
       )}
     >
       <motion.div
@@ -180,11 +190,13 @@ function CenterDiceOverlayCard({
           }}
           aria-label="Tutup animasi dadu"
           className={cn(
-            "absolute rounded-full p-1 text-ink-muted hover:bg-surface hover:text-parchment",
-            compact ? "top-1.5 right-1.5" : "top-3 right-3",
+            "absolute z-30 pointer-events-auto cursor-pointer touch-manipulation flex items-center justify-center rounded-full text-ink-muted hover:bg-surface hover:text-parchment active:scale-95 transition-colors",
+            compact
+              ? "top-1 right-1 size-8 min-h-[32px] min-w-[32px]"
+              : "top-2 right-2 size-9 min-h-[36px] min-w-[36px]",
           )}
         >
-          <X className={compact ? "size-3.5" : "size-4"} />
+          <X className={compact ? "size-4" : "size-4.5"} />
         </button>
 
         {/* Multi-Roll Sequential Sliding Cards (1 -> 2 -> 3 + TOTAL DAMAGE) OR Standard d20 Card */}
@@ -277,14 +289,19 @@ function CenterDiceOverlayCard({
                     TOTAL DAMAGE: {roll.total} HP
                   </span>
                 </div>
-                <p
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleClose();
+                  }}
                   className={cn(
-                    "text-ink-muted",
-                    compact ? "text-[8.5px]" : "text-[10px]",
+                    "relative z-20 pointer-events-auto cursor-pointer touch-manipulation inline-flex items-center justify-center rounded-md px-3 py-1 text-ink-muted hover:bg-surface/60 hover:text-parchment transition-colors",
+                    compact ? "text-[9.5px]" : "text-[11px]",
                   )}
                 >
                   Tap di mana saja atau klik × untuk tutup
-                </p>
+                </button>
               </motion.div>
             )}
           </div>
@@ -442,7 +459,7 @@ function CenterDiceOverlayCard({
                   )}
                 </div>
 
-                {/* Outcome Badge */}
+                {/* Outcome Badge (clickable to close cleanly on Desktop & Mobile!) */}
                 {roll.outcomeLabel && (
                   <div
                     className={cn(
@@ -450,17 +467,22 @@ function CenterDiceOverlayCard({
                       compact ? "justify-start" : "justify-center",
                     )}
                   >
-                    <span
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleClose();
+                      }}
                       className={cn(
-                        "inline-flex items-center gap-1 rounded-md border font-display font-bold uppercase tracking-wider",
-                        compact ? "px-2 py-0.5 text-[10px]" : "px-3.5 py-1.5 text-sm",
+                        "relative z-20 pointer-events-auto cursor-pointer touch-manipulation inline-flex items-center gap-1 rounded-md border font-display font-bold uppercase tracking-wider active:scale-95 transition-transform",
+                        compact ? "px-2.5 py-1 text-[10px]" : "px-4 py-1.5 text-sm",
                         effectiveTone === "crit"
-                          ? "border-gold-bright bg-gold text-abyss shadow-md"
+                          ? "border-gold-bright bg-gold text-abyss shadow-md hover:bg-gold-bright"
                           : effectiveTone === "success"
-                            ? "border-emerald-400/70 bg-emerald-rpg/30 text-emerald-100"
+                            ? "border-emerald-400/70 bg-emerald-rpg/30 text-emerald-100 hover:bg-emerald-rpg/45"
                             : effectiveTone === "fumble" || effectiveTone === "fail"
-                              ? "border-crimson-soft/70 bg-crimson-rpg/30 text-red-100"
-                              : "border-gold/50 bg-gold/15 text-gold-bright",
+                              ? "border-crimson-soft/70 bg-crimson-rpg/30 text-red-100 hover:bg-crimson-rpg/45"
+                              : "border-gold/50 bg-gold/15 text-gold-bright hover:bg-gold/25",
                       )}
                     >
                       {effectiveTone === "crit" ? (
@@ -471,7 +493,7 @@ function CenterDiceOverlayCard({
                         <XCircle className={compact ? "size-3" : "size-3.5"} />
                       ) : null}
                       {roll.outcomeLabel}
-                    </span>
+                    </button>
                   </div>
                 )}
 
@@ -486,9 +508,19 @@ function CenterDiceOverlayCard({
                   </p>
                 )}
 
-                <p className={cn("text-ink-muted", compact ? "text-[8.5px]" : "text-[10px]")}>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleClose();
+                  }}
+                  className={cn(
+                    "relative z-20 pointer-events-auto cursor-pointer touch-manipulation inline-flex items-center justify-center rounded-md px-3 py-1 text-ink-muted hover:bg-surface/60 hover:text-parchment transition-colors",
+                    compact ? "text-[9.5px]" : "text-[11px]",
+                  )}
+                >
                   Tap di mana saja atau klik × untuk tutup
-                </p>
+                </button>
               </motion.div>
             ) : (
               <div

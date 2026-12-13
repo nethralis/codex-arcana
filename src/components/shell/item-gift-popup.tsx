@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Backpack, Gift, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
@@ -95,6 +95,18 @@ export function ItemGiftPopup({
   });
 
   const active = queue[0] ?? null;
+
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setQueue((prev) => prev.slice(1));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active]);
+
   if (!active) return null;
 
   const dismissCurrent = () => {
@@ -106,19 +118,19 @@ export function ItemGiftPopup({
       role="dialog"
       aria-live="assertive"
       aria-label="Hadiah Item Diterima"
-      className="fixed inset-x-3 bottom-24 z-50 mx-auto max-w-md sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:bottom-8 print:hidden"
+      className="pointer-events-auto fixed inset-x-3 bottom-24 z-[62] mx-auto max-w-md sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:bottom-8 print:hidden"
     >
       <div className="relative overflow-hidden rounded-xl border-2 border-gold bg-gradient-to-br from-[#2a2112] via-obsidian to-[#111e1a] p-4 shadow-[0_18px_50px_-12px_rgba(245,197,66,0.65)]">
         <button
           type="button"
           onClick={dismissCurrent}
           aria-label="Tutup notifikasi hadiah"
-          className="absolute right-2.5 top-2.5 rounded-full p-1 text-ink-muted hover:bg-surface hover:text-parchment"
+          className="absolute right-1.5 top-1.5 z-20 flex size-9 min-h-[36px] min-w-[36px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-ink-muted hover:bg-surface hover:text-parchment active:scale-95 transition-colors"
         >
           <X className="size-4" />
         </button>
 
-        <div className="flex items-start gap-3 pr-6">
+        <div className="flex items-start gap-3 pr-9">
           <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-gold/60 bg-gold/20 text-gold-bright shadow-inner">
             <Gift className="size-6" />
           </div>

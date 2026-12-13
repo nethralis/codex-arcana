@@ -514,6 +514,41 @@ export function BattleMapPanel({
   // Global anti scroll-bleed while Battle Map is Fullscreen
   useBodyScrollLock(expanded);
 
+  // Escape closes any active Battle Map mini-modal / popover cleanly on desktop
+  useEffect(() => {
+    if (
+      !basicActionConfirm &&
+      !attackConfirm &&
+      !selectedTokenId &&
+      !classTrayOpen &&
+      !weaponDropupOpen
+    ) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (attackConfirm) {
+        setAttackConfirm(null);
+      } else if (basicActionConfirm) {
+        setBasicActionConfirm(null);
+      } else if (classTrayOpen) {
+        setClassTrayOpen(false);
+      } else if (weaponDropupOpen) {
+        setWeaponDropupOpen(false);
+      } else if (selectedTokenId) {
+        setSelectedTokenId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    basicActionConfirm,
+    attackConfirm,
+    selectedTokenId,
+    classTrayOpen,
+    weaponDropupOpen,
+  ]);
+
   const fullscreenRootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -3527,9 +3562,12 @@ export function BattleMapPanel({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setSelectedTokenId(null)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedTokenId(null);
+                      }}
                       aria-label="Tutup popover token"
-                      className="rounded p-0.5 text-ink-muted hover:bg-surface hover:text-parchment shrink-0"
+                      className="relative z-20 flex size-7 min-h-[28px] min-w-[28px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-ink-muted hover:bg-surface hover:text-parchment shrink-0"
                     >
                       <X className="size-3.5" />
                     </button>
@@ -4744,11 +4782,14 @@ export function BattleMapPanel({
                                 </span>
                                 <button
                                   type="button"
-                                  onClick={() => setClassTrayOpen(false)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setClassTrayOpen(false);
+                                  }}
                                   aria-label="Tutup tray fitur kelas"
-                                  className="rounded p-0.5 text-ink-muted hover:text-parchment"
+                                  className="relative z-20 flex size-7 min-h-[28px] min-w-[28px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-ink-muted hover:bg-surface hover:text-parchment shrink-0"
                                 >
-                                  <X className="size-3" />
+                                  <X className="size-3.5" />
                                 </button>
                               </div>
                               <div className="space-y-1 max-h-40 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">

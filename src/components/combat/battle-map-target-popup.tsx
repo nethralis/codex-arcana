@@ -194,12 +194,24 @@ export function BattleMapTargetPopup({
   const [step, setStep] = useState<"menu" | "weapons" | "spells">(initialStep);
   const openedAtRef = useRef<number>(0);
 
-  // Guard ~180ms after opening so the tap-release click from a token NEVER closes the backdrop immediately!
+  // Guard ~140ms after opening so the tap-release click from a token NEVER closes the backdrop immediately!
   useEffect(() => {
     if (open) {
       openedAtRef.current = Date.now();
     }
   }, [open, actor.id, target.id, role]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   const dmAttackEffects =
     role === "dm_monster_vs_pc"
@@ -380,12 +392,12 @@ export function BattleMapTargetPopup({
   return (
     <div
       onClick={() => {
-        if (Date.now() - openedAtRef.current < 180) return;
+        if (Date.now() - openedAtRef.current < 140) return;
         onClose();
       }}
       onPointerDown={(e) => e.stopPropagation()}
       className={cn(
-        "battle-map-no-select select-none pointer-events-auto z-50 flex items-center justify-center bg-black/55 p-2.5 backdrop-blur-[1px]",
+        "battle-map-no-select select-none pointer-events-auto touch-manipulation z-50 flex items-center justify-center bg-black/55 p-2.5 backdrop-blur-[1px]",
         expanded ? "absolute inset-0" : "fixed inset-0",
       )}
     >
@@ -454,11 +466,14 @@ export function BattleMapTargetPopup({
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose();
+              }}
               aria-label="Tutup pop-up target"
-              className="rounded p-0.5 text-ink-muted hover:bg-surface hover:text-parchment shrink-0"
+              className="relative z-20 flex size-8 min-h-[32px] min-w-[32px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-ink-muted hover:bg-surface hover:text-parchment active:scale-95 shrink-0"
             >
-              <X className="size-3.5" />
+              <X className="size-4" />
             </button>
           </div>
 

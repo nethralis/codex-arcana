@@ -59,6 +59,11 @@ import {
 } from "@/stores/combat-attack-approval-store";
 import { useBossVictoryStore } from "@/stores/boss-victory-store";
 import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
+import {
+  getDismissedIds,
+  markIdsDismissed,
+  unmarkIdDismissed,
+} from "@/lib/ui/dismissed-ids";
 import type { BossVictoryPayload } from "@/game/combat/boss-victory";
 import { BossVictoryDialog } from "@/components/combat/boss-victory-dialog";
 import {
@@ -178,7 +183,13 @@ export function PlayerActionHub({
       ),
     [readyDamageRolls, campaignId, currentUserId],
   );
-  const activeReadyDamage = myReadyDamageRolls[0] ?? null;
+  const [dismissedDamageModalIds, setDismissedDamageModalIds] = useState<
+    string[]
+  >(() => getDismissedIds("player_damage_roll_modal"));
+  const activeReadyDamage =
+    myReadyDamageRolls.find(
+      (d) => !dismissedDamageModalIds.includes(d.pendingId),
+    ) ?? null;
   const activeApprovedPrompt = useMemo(
     () =>
       myApprovedPrompts.find((p) => p.requestId === activeApprovedPromptId) ??
@@ -190,6 +201,14 @@ export function PlayerActionHub({
   const [hubOpen, setHubOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   useBodyScrollLock(hubOpen);
+  useEffect(() => {
+    if (!hubOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHubOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hubOpen]);
   const [expandedSections, setExpandedSections] = useState<
     Record<HubSectionKey, boolean>
   >({
@@ -203,13 +222,25 @@ export function PlayerActionHub({
   const [liveState, setLiveState] = useState<LiveStateSnapshot | null>(null);
   const fetchSeqRef = useRef(0);
 
-  // Center-screen modal states (tap backdrop to close cleanly!)
+  // Center-screen modal states (tap backdrop to close cleanly; persisted in session so realtime/polling never re-opens!)
   const [activeCheckModalId, setActiveCheckModalId] = useState<string | null>(
     null,
   );
   const [dismissedCheckModalIds, setDismissedCheckModalIds] = useState<
     string[]
-  >([]);
+  >(() => getDismissedIds("player_skill_check_modal"));
+
+  const dismissCheckModalId = useCallback((id: string) => {
+    setActiveCheckModalId((curr) => (curr === id ? null : curr));
+    const merged = markIdsDismissed("player_skill_check_modal", [id]);
+    setDismissedCheckModalIds((prev) => Array.from(new Set([...prev, ...merged])));
+  }, []);
+
+  const reopenCheckModalId = useCallback((id: string) => {
+    const next = unmarkIdDismissed("player_skill_check_modal", id);
+    setDismissedCheckModalIds(next);
+    setActiveCheckModalId(id);
+  }, []);
   const [shopNoticeOpen, setShopNoticeOpen] = useState(false);
   const [shopModalOpen, setShopModalOpen] = useState(false);
   const [restNotice, setRestNotice] = useState<{
@@ -942,12 +973,10 @@ export function PlayerActionHub({
         return;
       }
       const d = res.data;
-      setActiveCheckModalId(null);
-      setDismissedCheckModalIds((prev) =>
-        prev.includes(req.id) ? prev : [...prev, req.id],
-      );
+      dismissCheckModalId(req.id);
 
       useDiceOverlayStore.getState().triggerRoll({
+        id: `skill-check-${req.id}`,
         title: d.label,
         subtitle: d.characterName
           ? `${d.characterName}${
@@ -1026,6 +1055,7 @@ export function PlayerActionHub({
         if (pd) {
           // Stage 1 HIT/CRIT: show Hit d20 Roll ONLY (HP belum berkurang!)
           useDiceOverlayStore.getState().triggerRoll({
+            id: `atk-stage1-${prompt.requestId}`,
             title: `Tahap 1 Hit · ${res.data.weaponName ?? prompt.actionLabel}`,
             subtitle: `${res.data.attackerName} → ${res.data.targetName} (AC ${r.targetAc})`,
             naturalD20: r.naturalD20,
@@ -1067,6 +1097,7 @@ export function PlayerActionHub({
           appliedCondition: res.data.appliedCondition,
         });
         useDiceOverlayStore.getState().triggerRoll({
+          id: `atk-${prompt.requestId}`,
           title: `Serangan · ${res.data.weaponName ?? prompt.actionLabel}`,
           subtitle: `${res.data.attackerName} → ${res.data.targetName} (AC ${r.targetAc})`,
           naturalD20: r.naturalD20,
@@ -1343,6 +1374,7 @@ export function PlayerActionHub({
         targetHpAfter: d.targetHpAfter,
       });
       useDiceOverlayStore.getState().triggerRoll({
+        id: `damage-roll-${dmg.pendingId}`,
         title: `Damage · ${d.sourceName}`,
         subtitle: `${d.attackerName} → ${d.targetName}${d.damageType ? ` (${d.damageType})` : ""}`,
         naturalD20: Math.min(20, Math.max(1, d.damageTotal)),
@@ -1376,12 +1408,7 @@ export function PlayerActionHub({
         open={Boolean(modalSkillCheck)}
         onOpenChange={(open) => {
           if (!open && modalSkillCheck) {
-            setActiveCheckModalId(null);
-            setDismissedCheckModalIds((prev) =>
-              prev.includes(modalSkillCheck.id)
-                ? prev
-                : [...prev, modalSkillCheck.id],
-            );
+            dismissCheckModalId(modalSkillCheck.id);
           }
         }}
       >
@@ -1455,8 +1482,18 @@ export function PlayerActionHub({
                   </>
                 )}
               </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={isRolling}
+                onClick={() => dismissCheckModalId(modalSkillCheck.id)}
+                className="w-full border-border bg-surface text-ink-secondary hover:text-parchment"
+              >
+                Tutup Sementara
+              </Button>
               <p className="text-center text-[11px] text-ink-muted">
-                Ketuk di luar pop-up untuk menutup sementara (tetap tersimpan di Pusat Aksi Pemain).
+                Ketuk di luar pop-up atau klik Tutup untuk menyembunyikan sementara (tetap tersimpan di Pusat Aksi Pemain).
               </p>
             </div>
           </DialogContent>
@@ -1624,7 +1661,7 @@ export function PlayerActionHub({
                 type="button"
                 onClick={() => setCenterBanner(null)}
                 aria-label="Tutup banner"
-                className="rounded p-1 text-gold-bright/80 hover:bg-gold/15 hover:text-gold-bright shrink-0"
+                className="relative z-20 flex size-9 min-h-[36px] min-w-[36px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-gold-bright/80 hover:bg-gold/15 hover:text-gold-bright shrink-0"
               >
                 <X className="size-4" />
               </button>
@@ -1635,7 +1672,7 @@ export function PlayerActionHub({
             : bannerEl;
         })()}
 
-      <div className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
+      <div className="pointer-events-auto fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
         {hubOpen && (
           <div className="w-[min(92vw,340px)] max-h-[calc(100dvh-8.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden rounded-xl border border-gold/50 bg-obsidian/98 shadow-[0_16px_50px_-10px_rgba(0,0,0,0.9)] backdrop-blur-md">
             {/* Panel Header */}
@@ -1660,7 +1697,7 @@ export function PlayerActionHub({
                 type="button"
                 onClick={() => setHubOpen(false)}
                 aria-label="Tutup Pusat Aksi Pemain"
-                className="rounded p-1 text-ink-muted hover:bg-surface hover:text-parchment"
+                className="relative z-20 flex size-9 min-h-[36px] min-w-[36px] items-center justify-center rounded-full pointer-events-auto cursor-pointer touch-manipulation text-ink-muted hover:bg-surface hover:text-parchment shrink-0"
               >
                 <X className="size-4" />
               </button>
@@ -1694,10 +1731,7 @@ export function PlayerActionHub({
                         );
                         setHubOpen(false);
                         if (pendingInit) {
-                          setActiveCheckModalId(pendingInit.id);
-                          setDismissedCheckModalIds((prev) =>
-                            prev.filter((id) => id !== pendingInit.id),
-                          );
+                          reopenCheckModalId(pendingInit.id);
                         } else {
                           const dexMod = effectiveCharacter
                             ? abilityModifier(effectiveCharacter.abilities.dex)
@@ -2125,7 +2159,7 @@ export function PlayerActionHub({
               effectiveActiveTurnCharId === effectiveCharacter.id,
           )}
           pendingSkillChecks={pendingForMe}
-          onTriggerPendingCheck={(req) => setActiveCheckModalId(req.id)}
+          onTriggerPendingCheck={(req) => reopenCheckModalId(req.id)}
           onRefreshLive={() => fetchLive({ force: true })}
         />
       )}
@@ -2226,7 +2260,12 @@ export function PlayerActionHub({
         open={Boolean(activeReadyDamage) && !activeApprovedPrompt}
         onOpenChange={(open) => {
           if (!open && activeReadyDamage) {
-            // Keep it accessible in hub rather than discarding? Wait: user can click Hub to reopen if closed, or just stay open until rolled
+            const merged = markIdsDismissed("player_damage_roll_modal", [
+              activeReadyDamage.pendingId,
+            ]);
+            setDismissedDamageModalIds((prev) =>
+              Array.from(new Set([...prev, ...merged])),
+            );
           }
         }}
       >
@@ -2289,20 +2328,39 @@ export function PlayerActionHub({
               )}
             </div>
 
-            <Button
-              type="button"
-              size="sm"
-              disabled={executingDamageRoll}
-              onClick={() => void handleExecuteReadyDamageRoll(activeReadyDamage)}
-              className="w-full bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90 shadow-lg"
-            >
-              {executingDamageRoll ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Dices className="size-4" />
-              )}
-              🎲 Lempar Damage ({activeReadyDamage.approvedDamageDice})
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={executingDamageRoll}
+                onClick={() => {
+                  const merged = markIdsDismissed("player_damage_roll_modal", [
+                    activeReadyDamage.pendingId,
+                  ]);
+                  setDismissedDamageModalIds((prev) =>
+                    Array.from(new Set([...prev, ...merged])),
+                  );
+                }}
+                className="border-border bg-surface text-ink-secondary hover:text-parchment"
+              >
+                Tutup
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={executingDamageRoll}
+                onClick={() => void handleExecuteReadyDamageRoll(activeReadyDamage)}
+                className="flex-1 bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90 shadow-lg"
+              >
+                {executingDamageRoll ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <Dices className="size-4" />
+                )}
+                🎲 Lempar Damage ({activeReadyDamage.approvedDamageDice})
+              </Button>
+            </div>
           </DialogContent>
         )}
       </Dialog>

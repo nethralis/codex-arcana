@@ -187,7 +187,7 @@ function DialogContent({
             onPointerMove={handleDragPointerMove}
             onPointerUp={handleDragPointerEnd}
             onPointerCancel={handleDragPointerEnd}
-            className="hidden md:flex absolute top-0 left-10 right-10 z-20 h-5 cursor-grab active:cursor-grabbing items-center justify-center select-none touch-none group/handle"
+            className="hidden md:flex absolute top-0 left-12 right-12 z-20 h-5 cursor-grab active:cursor-grabbing items-center justify-center select-none touch-none group/handle"
           >
             <span className="h-1 w-10 rounded-full bg-gold/35 transition-colors group-hover/handle:bg-gold/65 group-active/handle:bg-gold-bright" />
           </div>
@@ -195,10 +195,13 @@ function DialogContent({
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
+            type="button"
             data-slot="dialog-close"
             className={cn(
-              "absolute z-10 rounded-xs opacity-80 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
-              landscapeContainer ? "top-2.5 right-2.5" : "top-4 right-4"
+              "absolute z-30 pointer-events-auto cursor-pointer touch-manipulation flex items-center justify-center rounded-full opacity-80 ring-offset-background transition-all hover:bg-surface/80 hover:opacity-100 active:scale-95 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent/30 data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+              landscapeContainer
+                ? "top-1.5 right-1.5 size-8 min-h-[32px] min-w-[32px]"
+                : "top-2.5 right-2.5 size-9 min-h-[36px] min-w-[36px]"
             )}
           >
             <XIcon />

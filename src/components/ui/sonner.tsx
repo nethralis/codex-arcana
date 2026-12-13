@@ -84,7 +84,7 @@ const Toaster = ({
       position={isFullscreenMap ? "top-center" : (position ?? "top-right")}
       offset={isFullscreenMap ? { top: 44 } : { top: 64, right: 16 }}
       mobileOffset={isFullscreenMap ? { top: 40, left: 16, right: 16 } : { top: 56, right: 12, left: 12 }}
-      className={`toaster group ${isFullscreenMap ? "pointer-events-none" : ""} ${className ?? ""}`}
+      className={`toaster group ${isFullscreenMap ? "pointer-events-none" : "pointer-events-auto [&_[data-close-button]]:pointer-events-auto [&_[data-close-button]]:cursor-pointer [&_[data-close-button]]:z-20 [&_[data-close-button]]:touch-manipulation"} ${className ?? ""}`}
       icons={{
         success: <CircleCheckIcon className="size-4 text-emerald-soft" />,
         info: <InfoIcon className="size-4 text-gold" />,
@@ -98,7 +98,10 @@ const Toaster = ({
               ...toastOptions,
               className: `!w-auto !max-w-[min(300px,80vw)] !rounded-full !py-1 !px-3 !text-[11px] !leading-tight pointer-events-none shadow-lg ${toastOptions?.className ?? ""}`,
             }
-          : toastOptions
+          : {
+              ...toastOptions,
+              className: `pointer-events-auto ${toastOptions?.className ?? ""}`,
+            }
       }
       style={
         {

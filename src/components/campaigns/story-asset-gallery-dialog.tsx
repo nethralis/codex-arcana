@@ -5,6 +5,7 @@ import { codexConfirm } from "@/stores/confirm-dialog-store";
 import { useMemo, useState } from "react";
 import {
   Check,
+  Compass,
   Gem,
   Gift,
   Image as ImageIcon,
@@ -13,8 +14,10 @@ import {
   Pencil,
   Plus,
   Save,
+  ScrollText,
   Search,
   Skull,
+  Swords,
   Trash2,
   UserRound,
   X,
@@ -733,9 +736,9 @@ export function StoryAssetGalleryDialog({
                             </p>
                             <Badge
                               variant="outline"
-                              className="border-amber-400/40 bg-amber-500/10 text-[9px] text-amber-200 shrink-0"
+                              className="inline-flex items-center gap-1 border-amber-400/40 bg-amber-500/10 text-[9px] text-amber-200 shrink-0"
                             >
-                              📜 Quest
+                              <ScrollText className="size-2.5 shrink-0" /> Quest
                             </Badge>
                           </div>
                           <p className="text-[11px] text-ink-secondary line-clamp-2">
@@ -982,7 +985,7 @@ export function StoryAssetGalleryDialog({
                               className="border-gold/40 bg-obsidian text-parchment"
                             >
                               <DropdownMenuLabel className="text-[10px] text-gold">
-                                Berikan Item (Tag 📜 Quest)
+                                Berikan Item (Tag Quest)
                               </DropdownMenuLabel>
                               <DropdownMenuSeparator className="bg-border" />
                               <DropdownMenuItem
@@ -1353,8 +1356,8 @@ export function StoryAssetGalleryDialog({
                           <p className="text-[11px] text-ink-secondary line-clamp-2">
                             {preset.description}
                           </p>
-                          <p className="text-[10px] text-gold/90">
-                            ⚔️ {preset.statsSummary}
+                          <p className="inline-flex items-center gap-1 text-[10px] text-gold/90">
+                            <Swords className="size-3 shrink-0" /> {preset.statsSummary}
                           </p>
                         </div>
                       </div>
@@ -1422,8 +1425,8 @@ export function StoryAssetGalleryDialog({
               {/* Section 1: Battle Map (Top-Down / Tampak Atas) grouped by Biome + A-Z */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2 border-b border-gold/30 pb-1.5">
-                  <p className="text-xs font-bold uppercase tracking-wider text-gold-bright">
-                    🗺️ Battle Map (Top-Down / Tampak Atas · Grid Combat)
+                  <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gold-bright">
+                    <MapIcon className="size-3.5 shrink-0 text-gold" /> Battle Map (Top-Down / Tampak Atas · Grid Combat)
                   </p>
                   <Badge
                     variant="outline"
@@ -1483,8 +1486,8 @@ export function StoryAssetGalleryDialog({
 
               {/* Section 2: Peta Dunia Kampanye */}
               <div className="space-y-2">
-                <p className="text-xs font-bold uppercase tracking-wider text-gold-bright border-b border-border/70 pb-1">
-                  🧭 Peta Dunia Kampanye
+                <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gold-bright border-b border-border/70 pb-1">
+                  <Compass className="size-3.5 shrink-0 text-gold" /> Peta Dunia Kampanye
                 </p>
                 <div className="rounded-md border border-gold/45 bg-abyss/85 p-3 space-y-2.5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -1561,8 +1564,8 @@ export function StoryAssetGalleryDialog({
 
               {/* Section 3: Ilustrasi Lokasi (Scenery) untuk Panduan Cerita & Handout */}
               <div className="space-y-2">
-                <p className="text-xs font-bold uppercase tracking-wider text-gold-bright border-b border-border/70 pb-1">
-                  🏞️ Ilustrasi Lokasi (Scenery · Panduan Cerita &amp; Handout)
+                <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gold-bright border-b border-border/70 pb-1">
+                  <ImageIcon className="size-3.5 shrink-0 text-gold" /> Ilustrasi Lokasi (Scenery · Panduan Cerita &amp; Handout)
                 </p>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 

@@ -3,10 +3,14 @@
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   BookOpen,
+  Crown,
+  Download,
   FolderUp,
   Image as ImageIcon,
   Loader2,
+  Lock,
   Megaphone,
   Package,
   Pencil,
@@ -15,6 +19,7 @@ import {
   ShieldCheck,
   Skull,
   Sparkles,
+  Swords,
   Trash2,
   Upload,
   Users,
@@ -1092,7 +1097,7 @@ export function DevStudioClient({
                 className="border-amber-400/55 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25 hover:text-amber-50 font-semibold"
               >
                 <Megaphone className="size-3.5 text-amber-300" />
-                📢 Pengumuman Update / Maintenance
+                Pengumuman Update / Maintenance
               </Button>
             </div>
           </div>
@@ -1123,27 +1128,31 @@ export function DevStudioClient({
       <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-gold/30 bg-obsidian p-1 sm:grid-cols-5">
         {(
           [
-            { key: "portraits", label: "🎨 Portrait Ras", icon: Users },
-            { key: "items", label: "🎒 Ikon & Item", icon: Package },
-            { key: "assets", label: "🖼️ Galeri Aset", icon: ImageIcon },
-            { key: "monsters_spells", label: "🐉 Monster & Spell", icon: Sparkles },
-            { key: "dev_access", label: "👥 Kelola Akses Dev", icon: ShieldCheck },
+            { key: "portraits", label: "Portrait Ras", icon: Users },
+            { key: "items", label: "Ikon & Item", icon: Package },
+            { key: "assets", label: "Galeri Aset", icon: ImageIcon },
+            { key: "monsters_spells", label: "Monster & Spell", icon: Sparkles },
+            { key: "dev_access", label: "Kelola Akses Dev", icon: ShieldCheck },
           ] as const
-        ).map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => setTab(t.key)}
-            className={cn(
-              "flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors",
-              tab === t.key
-                ? "bg-gold text-abyss shadow"
-                : "text-ink-secondary hover:bg-surface hover:text-parchment",
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
+        ).map((t) => {
+          const TabIcon = t.icon;
+          return (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setTab(t.key)}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-colors",
+                tab === t.key
+                  ? "bg-gold text-abyss shadow"
+                  : "text-ink-secondary hover:bg-surface hover:text-parchment",
+              )}
+            >
+              <TabIcon className="size-4 shrink-0" />
+              <span className="truncate">{t.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* ================================================================= */}
@@ -1193,7 +1202,7 @@ export function DevStudioClient({
                 onClick={handleSeedBuiltinPortraits}
                 className="border-gold/45 bg-abyss text-gold-bright hover:bg-gold/15"
               >
-                {isPending ? <Loader2 className="size-3.5 animate-spin" /> : "📥"} Muat Ulang Aset Bawaan
+                {isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5 shrink-0" />} Muat Ulang Aset Bawaan
               </Button>
               <Button
                 type="button"
@@ -1431,7 +1440,7 @@ export function DevStudioClient({
                 onClick={handleSeedBuiltinAssets}
                 className="border-gold/45 bg-abyss text-gold-bright hover:bg-gold/15"
               >
-                {isPending ? <Loader2 className="size-3.5 animate-spin" /> : "📥"} Muat Ulang Aset Bawaan
+                {isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5 shrink-0" />} Muat Ulang Aset Bawaan
               </Button>
               <Button
                 type="button"
@@ -1441,7 +1450,7 @@ export function DevStudioClient({
                 onClick={openBulkAssetModal}
                 className="border-emerald-400/50 bg-emerald-500/15 text-emerald-100 hover:bg-emerald-500/25 font-semibold"
               >
-                <FolderUp className="size-3.5 text-emerald-300" /> 📤 Upload Banyak Aset (Bulk)
+                <FolderUp className="size-3.5 text-emerald-300" /> Upload Banyak Aset (Bulk)
               </Button>
               <Button
                 type="button"
@@ -1751,7 +1760,7 @@ export function DevStudioClient({
                   Kelola Akses Dev Studio ({devUsers.filter((u) => u.isDev).length} Dev aktif / {devUsers.length} total akun)
                 </h2>
                 <p className="text-xs text-ink-secondary">
-                  Berikan atau cabut role <code className="text-gold-bright">is_dev</code> pada akun pengguna secara langsung. Akun yang terdaftar di <code className="text-gold-bright">DEV_ADMIN_EMAILS</code> terkunci permanen sebagai <strong className="text-gold-bright">👑 Master Dev</strong> dan tidak dapat dicabut oleh siapa pun.
+                  Berikan atau cabut role <code className="text-gold-bright">is_dev</code> pada akun pengguna secara langsung. Akun yang terdaftar di <code className="text-gold-bright">DEV_ADMIN_EMAILS</code> terkunci permanen sebagai <strong className="text-gold-bright">Master Dev</strong> dan tidak dapat dicabut oleh siapa pun.
                 </p>
               </div>
               <div className="relative w-full sm:w-64">
@@ -1784,12 +1793,12 @@ export function DevStudioClient({
                             {u.displayName}
                           </span>
                           {u.isMasterDev ? (
-                            <Badge className="border border-gold bg-gold/25 text-gold-bright text-[10px] font-bold">
-                              👑 Master Dev (Permanen)
+                            <Badge className="inline-flex items-center gap-1 border border-gold bg-gold/25 text-gold-bright text-[10px] font-bold">
+                              <Crown className="size-3 shrink-0" /> Master Dev (Permanen)
                             </Badge>
                           ) : u.isDev ? (
-                            <Badge className="border border-emerald-400/55 bg-emerald-500/20 text-emerald-200 text-[10px] font-semibold">
-                              🛠️ Dev Aktif
+                            <Badge className="inline-flex items-center gap-1 border border-emerald-400/55 bg-emerald-500/20 text-emerald-200 text-[10px] font-semibold">
+                              <Wrench className="size-3 shrink-0" /> Dev Aktif
                             </Badge>
                           ) : (
                             <Badge
@@ -1815,7 +1824,7 @@ export function DevStudioClient({
                             title="Master Dev terkunci permanen melalui DEV_ADMIN_EMAILS dan tidak dapat dicabut."
                             className="border-gold/50 bg-gold/10 text-gold-bright opacity-85 cursor-not-allowed text-[11px]"
                           >
-                            🔒 Terkunci Permanen
+                            <Lock className="size-3 shrink-0" /> Terkunci Permanen
                           </Button>
                         ) : (
                           <Button
@@ -2374,8 +2383,8 @@ export function DevStudioClient({
               />
             </div>
             <div className="space-y-1.5 rounded-md border border-gold/30 bg-abyss/60 p-2.5">
-              <label className="text-[11px] font-semibold text-gold-bright">
-                ⚔️ Tambah Senjata Monster dari Katalog SRD
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gold-bright">
+                <Swords className="size-3.5 shrink-0 text-gold" /> Tambah Senjata Monster dari Katalog SRD
               </label>
               <FantasySelect
                 size="sm"
@@ -2395,7 +2404,7 @@ export function DevStudioClient({
                 placeholder="Pilih senjata SRD (Longbow 6 sq, Shortsword 1 sq, Scimitar…)"
                 options={SRD_WEAPONS_CATALOG.map((w) => ({
                   value: w.id,
-                  label: `${w.isRanged ? "🏹" : "🗡️"} ${w.name} (${w.damageDice} · ${w.rangeSq} sq)`,
+                  label: `${w.name} (${w.isRanged ? "Ranged" : "Melee"} · ${w.damageDice} · ${w.rangeSq} sq)`,
                 }))}
               />
             </div>
@@ -2619,33 +2628,40 @@ export function DevStudioClient({
               <div className="flex flex-wrap gap-1.5">
                 {[
                   {
-                    label: "⚠️ Update 1 Menit",
+                    label: "Update 1 Menit",
+                    icon: AlertTriangle,
                     tone: "warning" as SystemAnnouncementTone,
-                    msg: "⚠️ Codex Arcana akan update dalam 1 menit — simpan aksimu!",
+                    msg: "Codex Arcana akan update dalam 1 menit — simpan aksimu!",
                   },
                   {
-                    label: "🛠️ Maintenance Singkat",
+                    label: "Maintenance Singkat",
+                    icon: Wrench,
                     tone: "warning" as SystemAnnouncementTone,
-                    msg: "🛠️ Maintenance singkat sedang berlangsung — mohon tunggu 1–2 menit sebelum menyimpan perubahan.",
+                    msg: "Maintenance singkat sedang berlangsung — mohon tunggu 1–2 menit sebelum menyimpan perubahan.",
                   },
                   {
-                    label: "✨ Update Sudah Live",
+                    label: "Update Sudah Live",
+                    icon: Sparkles,
                     tone: "update" as SystemAnnouncementTone,
-                    msg: "✨ Versi baru Codex Arcana sudah aktif! Klik Muat Ulang untuk menikmati fitur terbaru.",
+                    msg: "Versi baru Codex Arcana sudah aktif! Klik Muat Ulang untuk menikmati fitur terbaru.",
                   },
-                ].map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => {
-                      setAnnounceMessage(preset.msg);
-                      setAnnounceTone(preset.tone);
-                    }}
-                    className="rounded-md border border-border bg-abyss px-2.5 py-1 text-[11px] text-parchment transition-colors hover:border-amber-400/60 hover:text-amber-200"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
+                ].map((preset) => {
+                  const PresetIcon = preset.icon;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setAnnounceMessage(preset.msg);
+                        setAnnounceTone(preset.tone);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-abyss px-2.5 py-1 text-[11px] text-parchment transition-colors hover:border-amber-400/60 hover:text-amber-200"
+                    >
+                      <PresetIcon className="size-3.5 shrink-0 text-gold" />
+                      {preset.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -2654,25 +2670,29 @@ export function DevStudioClient({
               <div className="grid grid-cols-3 gap-1.5">
                 {(
                   [
-                    { value: "warning", label: "⚠️ Peringatan" },
-                    { value: "update", label: "✨ Update (+Reload)" },
-                    { value: "info", label: "📢 Info Umum" },
+                    { value: "warning", label: "Peringatan", icon: AlertTriangle },
+                    { value: "update", label: "Update (+Reload)", icon: Sparkles },
+                    { value: "info", label: "Info Umum", icon: Megaphone },
                   ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setAnnounceTone(opt.value)}
-                    className={cn(
-                      "rounded-md border px-2 py-1.5 text-[11px] font-semibold transition-colors",
-                      announceTone === opt.value
-                        ? "border-gold bg-gold text-abyss"
-                        : "border-border bg-abyss text-ink-secondary hover:text-parchment",
-                    )}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+                ).map((opt) => {
+                  const OptIcon = opt.icon;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setAnnounceTone(opt.value)}
+                      className={cn(
+                        "inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-semibold transition-colors",
+                        announceTone === opt.value
+                          ? "border-gold bg-gold text-abyss"
+                          : "border-border bg-abyss text-ink-secondary hover:text-parchment",
+                      )}
+                    >
+                      <OptIcon className="size-3.5 shrink-0" />
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -2686,7 +2706,7 @@ export function DevStudioClient({
                 rows={3}
                 value={announceMessage}
                 onChange={(e) => setAnnounceMessage(e.target.value)}
-                placeholder="⚠️ Codex Arcana akan update dalam 1 menit — simpan aksimu!"
+                placeholder="Codex Arcana akan update dalam 1 menit — simpan aksimu!"
                 className="bg-abyss border-border text-xs"
               />
             </div>

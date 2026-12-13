@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Loader2,
   Plus,
+  Ruler,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -571,8 +572,11 @@ export function SpellbookBrowser({
                         <>
                           <span className="inline-flex items-center rounded-full border border-border/80 bg-abyss px-1.5 py-0.5 font-mono text-[10px] leading-none text-gold-bright">
                             <GlossaryTerm term="sq" className="no-underline">
-                              <span title={formatRangeFeetTooltip(sp.range_text, locale)}>
-                                📏 {rangeSq}
+                              <span
+                                title={formatRangeFeetTooltip(sp.range_text, locale)}
+                                className="inline-flex items-center gap-1"
+                              >
+                                <Ruler className="size-3 shrink-0 text-gold" /> {rangeSq}
                               </span>
                             </GlossaryTerm>
                           </span>
@@ -851,10 +855,10 @@ export function SpellbookBrowser({
                   value={hbCastingTime}
                   onValueChange={setHbCastingTime}
                   options={[
-                    { value: "Action", label: "🟢 1 Action" },
-                    { value: "Bonus Action", label: "🟠 1 Bonus Action" },
-                    { value: "Reaction", label: "🟣 1 Reaction" },
-                    { value: "1 Minute", label: "⏱️ 1 Minute" },
+                    { value: "Action", label: "1 Action" },
+                    { value: "Bonus Action", label: "1 Bonus Action" },
+                    { value: "Reaction", label: "1 Reaction" },
+                    { value: "1 Minute", label: "1 Minute" },
                   ]}
                 />
               </div>
@@ -924,9 +928,9 @@ export function SpellbookBrowser({
                     setHbEffectKind(v as HomebrewSpellEffectKind)
                   }
                   options={[
-                    { value: "damage", label: "⚔️ Damage (Serangan)" },
-                    { value: "heal", label: "💚 Heal (Pemulihan HP)" },
-                    { value: "utility", label: "✨ Buff / Utilitas" },
+                    { value: "damage", label: "Damage (Serangan)" },
+                    { value: "heal", label: "Heal (Pemulihan HP)" },
+                    { value: "utility", label: "Buff / Utilitas" },
                   ]}
                 />
               </div>

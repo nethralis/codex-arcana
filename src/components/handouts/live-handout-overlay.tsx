@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Flag,
   Gem,
   Image as ImageIcon,
   Map as MapIcon,
@@ -454,7 +455,7 @@ export function HandoutInteractiveViewer({
               title="Munculkan seluruh avatar pemain party di atas Map Handout"
               className="h-6 border-emerald-400/55 bg-obsidian px-2 text-[10.5px] font-semibold text-emerald-200 hover:bg-emerald-500/15"
             >
-              <Users className="size-3" /> 👥 Deploy Party
+              <Users className="size-3 shrink-0" /> Deploy Party
             </Button>
             <Button
               type="button"
@@ -465,7 +466,7 @@ export function HandoutInteractiveViewer({
               title="Munculkan 1 pion bendera gabungan untuk mewakili seluruh party di Peta Dunia"
               className="h-6 border-gold/55 bg-obsidian px-2 text-[10.5px] font-semibold text-gold-bright hover:bg-gold/15"
             >
-              🚩 Token Party
+              <Flag className="size-3 shrink-0" /> Token Party
             </Button>
             <div className="inline-flex items-center rounded border border-border bg-obsidian p-0.5 text-[10px]">
               {(
@@ -624,9 +625,7 @@ export function HandoutInteractiveViewer({
                     )}
                   >
                     {isUnifiedBanner ? (
-                      <span aria-hidden="true" className="text-sm sm:text-base leading-none">
-                        🚩
-                      </span>
+                      <Flag className="size-3.5 sm:size-4 shrink-0 text-gold-bright" />
                     ) : token.portraitUrl ? (
                       /* eslint-disable-next-line @next/next/no-img-element */
                       <img
@@ -648,7 +647,13 @@ export function HandoutInteractiveViewer({
                       tokenMeta.text,
                     )}
                   >
-                    {isUnifiedBanner ? "🚩 Party" : token.name}
+                    {isUnifiedBanner ? (
+                      <span className="inline-flex items-center gap-0.5">
+                        <Flag className="size-2.5 shrink-0" /> Party
+                      </span>
+                    ) : (
+                      token.name
+                    )}
                   </span>
                   {canEditPartyTokens && (
                     <button

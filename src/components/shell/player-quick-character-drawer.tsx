@@ -21,6 +21,7 @@ import {
   Sparkles,
   Swords,
   UserRound,
+  Zap,
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
@@ -427,13 +428,13 @@ export function PlayerQuickCharacterDrawer({
                     <Badge
                       variant="outline"
                       className={cn(
-                        "px-1.5 py-0 font-mono text-[10px]",
+                        "inline-flex items-center gap-1 px-1.5 py-0 font-mono text-[10px]",
                         totalSlotSummary.remaining > 0
                           ? "border-gold/50 bg-gold/15 text-gold-bright"
                           : "border-border bg-abyss text-ink-muted",
                       )}
                     >
-                      ✨ Slot: {totalSlotSummary.remaining}/{totalSlotSummary.max}
+                      <Sparkles className="size-2.5 shrink-0" /> Slot: {totalSlotSummary.remaining}/{totalSlotSummary.max}
                     </Badge>
                   </GlossaryTerm>
                 )}
@@ -972,9 +973,9 @@ export function PlayerQuickCharacterDrawer({
                               {turnCheck.isReaction && (
                                 <Badge
                                   variant="outline"
-                                  className="border-amber-400/50 bg-amber-500/15 px-1 py-0 text-[9px] text-amber-200 shrink-0"
+                                  className="inline-flex items-center gap-0.5 border-amber-400/50 bg-amber-500/15 px-1 py-0 text-[9px] text-amber-200 shrink-0"
                                 >
-                                  ⚡ Reaction
+                                  <Zap className="size-2.5 shrink-0" /> Reaction
                                 </Badge>
                               )}
                             </div>
@@ -1055,9 +1056,9 @@ export function PlayerQuickCharacterDrawer({
                               {turnCheck.isReaction && (
                                 <Badge
                                   variant="outline"
-                                  className="border-amber-400/50 bg-amber-500/15 px-1 py-0 text-[9px] text-amber-200 shrink-0"
+                                  className="inline-flex items-center gap-0.5 border-amber-400/50 bg-amber-500/15 px-1 py-0 text-[9px] text-amber-200 shrink-0"
                                 >
-                                  ⚡ Reaction
+                                  <Zap className="size-2.5 shrink-0" /> Reaction
                                 </Badge>
                               )}
                             </div>
@@ -1158,7 +1159,7 @@ export function PlayerQuickCharacterDrawer({
                       : "border-border bg-abyss text-ink-secondary hover:text-parchment",
                   )}
                 >
-                  <ScrollText className="size-3" /> 📜 Quest ({questItemCount})
+                  <ScrollText className="size-3 shrink-0" /> Quest ({questItemCount})
                 </button>
               </div>
 
@@ -1225,8 +1226,8 @@ export function PlayerQuickCharacterDrawer({
                                   {item.name}
                                 </ItemDetailTooltip>
                                 {isQuest && (
-                                  <Badge className="border border-amber-400/60 bg-amber-500/20 px-1.5 py-0 text-[9px] font-semibold text-amber-200">
-                                    📜 Quest
+                                  <Badge className="inline-flex items-center gap-1 border border-amber-400/60 bg-amber-500/20 px-1.5 py-0 text-[9px] font-semibold text-amber-200">
+                                    <ScrollText className="size-2.5 shrink-0" /> Quest
                                   </Badge>
                                 )}
                                 {item.equipped && (

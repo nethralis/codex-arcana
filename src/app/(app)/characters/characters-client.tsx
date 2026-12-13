@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BookOpen, Plus, Printer, ScrollText, Shield } from "lucide-react";
+import { BookOpen, Plus, Printer, ScrollText, Shield, Sparkles } from "lucide-react";
 import type { CharacterRow } from "@/types/database";
 import type { SpellSlotsMap } from "@/game/character/calculations";
 import { formatModifier, proficiencyBonus } from "@/game/rules/core";
@@ -137,9 +137,9 @@ export function CharactersClient({
                       <div className="absolute top-2 left-2 z-10">
                         <Badge
                           title={`Skill baru Lv ${char.level}: ${newlyUnlockedSkills.join(", ")}`}
-                          className="border border-gold-bright/80 bg-gradient-to-r from-[#2c210b]/95 to-[#1c1507]/95 text-[9.5px] font-bold text-gold-bright shadow-[0_0_12px_rgba(245,197,66,0.45)] backdrop-blur-xs"
+                          className="inline-flex items-center gap-1 border border-gold-bright/80 bg-gradient-to-r from-[#2c210b]/95 to-[#1c1507]/95 text-[9.5px] font-bold text-gold-bright shadow-[0_0_12px_rgba(245,197,66,0.45)] backdrop-blur-xs"
                         >
-                          ✨ Skill Baru Terbuka!
+                          <Sparkles className="size-3 shrink-0" /> Skill Baru Terbuka!
                         </Badge>
                       </div>
                     )}

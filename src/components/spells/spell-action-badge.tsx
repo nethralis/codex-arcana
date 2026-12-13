@@ -1,5 +1,6 @@
 "use client";
 
+import { CircleDot, Clock, Shield, Zap } from "lucide-react";
 import { getSpellActionEconomy } from "@/game/combat/spell-mechanics";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
 import { cn } from "@/lib/utils";
@@ -31,8 +32,11 @@ export function SpellActionBadge({
           className,
         )}
       >
-        <GlossaryTerm term="bonus_action" className="decoration-amber-300/60">
-          🟡 Bonus Action
+        <GlossaryTerm
+          term="bonus_action"
+          className="inline-flex items-center gap-1 decoration-amber-300/60"
+        >
+          <Zap className="size-2.5 shrink-0 text-amber-300" /> Bonus Action
         </GlossaryTerm>
       </span>
     );
@@ -47,8 +51,11 @@ export function SpellActionBadge({
           className,
         )}
       >
-        <GlossaryTerm term="reaction" className="decoration-purple-300/60">
-          🟣 Reaction
+        <GlossaryTerm
+          term="reaction"
+          className="inline-flex items-center gap-1 decoration-purple-300/60"
+        >
+          <Shield className="size-2.5 shrink-0 text-purple-300" /> Reaction
         </GlossaryTerm>
       </span>
     );
@@ -63,8 +70,11 @@ export function SpellActionBadge({
           className,
         )}
       >
-        <GlossaryTerm term="action" className="decoration-emerald-300/60">
-          🟢 1 Action
+        <GlossaryTerm
+          term="action"
+          className="inline-flex items-center gap-1 decoration-emerald-300/60"
+        >
+          <CircleDot className="size-2.5 shrink-0 text-emerald-300" /> 1 Action
         </GlossaryTerm>
       </span>
     );
@@ -78,7 +88,8 @@ export function SpellActionBadge({
         className,
       )}
     >
-      ⏳ {castingTime || "Lama"}
+      <Clock className="mr-1 size-2.5 shrink-0 text-ink-muted" />
+      {castingTime || "Lama"}
     </span>
   );
 }

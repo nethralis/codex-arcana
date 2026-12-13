@@ -22,6 +22,7 @@ import {
   Settings,
   Shield,
   User as UserIcon,
+  Wrench,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -321,7 +322,7 @@ export function AppShell({
               )}
               title="Dev Studio — Pengelolaan Konten Global"
             >
-              <span>🛠️</span>
+              <Wrench className="size-4 shrink-0" />
               {!collapsed && <span className="truncate">Dev Studio</span>}
             </Link>
           )}
@@ -772,7 +773,7 @@ export function AppShell({
                 onClick={() => setMobileNavOpen(false)}
                 className="flex w-full items-center justify-center gap-1.5 rounded border border-gold/50 bg-gold/15 px-3 py-1.5 text-xs font-semibold text-gold-bright hover:bg-gold/25"
               >
-                🛠️ Dev Studio
+                <Wrench className="size-3.5 shrink-0" /> Dev Studio
               </Link>
             </div>
           )}

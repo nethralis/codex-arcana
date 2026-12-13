@@ -206,11 +206,11 @@ function CenterDiceOverlayCard({
             <div className="space-y-0.5 pr-4">
               <p
                 className={cn(
-                  "font-semibold uppercase tracking-[0.14em] text-sky-300",
+                  "inline-flex items-center gap-1 font-semibold uppercase tracking-[0.14em] text-sky-300",
                   compact ? "text-[8.5px]" : "text-[10px]",
                 )}
               >
-                ✨ Multi-Roll · Auto-Hit
+                <Sparkles className="size-3 shrink-0" /> Multi-Roll · Auto-Hit
               </p>
               <h3
                 className={cn(

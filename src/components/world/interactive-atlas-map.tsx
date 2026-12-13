@@ -504,8 +504,8 @@ function AtlasCanvas({
       {/* Pinning mode banner */}
       {pinningLocationId && (
         <div className="absolute top-2.5 right-2.5 flex items-center gap-2 rounded border border-gold bg-obsidian/92 px-2.5 py-1 text-[11px] font-semibold text-gold-bright shadow-lg backdrop-blur-xs">
-          <span className="pointer-events-none">
-            📍 Klik titik di peta untuk pin{" "}
+          <span className="pointer-events-none inline-flex items-center gap-1">
+            <MapPin className="size-3.5 shrink-0 text-gold" /> Klik titik di peta untuk pin{" "}
             {pinningLocationName ? `"${pinningLocationName}"` : "lokasi"}
           </span>
           {onCancelPinning && (

@@ -272,9 +272,12 @@ export function VillageShopModal({
                 compact
               />
               {isHostileShopLocked && effectiveFaction && (
-                <div className="rounded border border-crimson-soft/70 bg-crimson-rpg/25 px-2.5 py-1.5 text-[11px] font-semibold text-red-200">
-                  ⚔️ {effectiveFaction.name} mengunci toko ini karena reputasi{" "}
-                  <span className="underline">Musuhan (-2)</span>!
+                <div className="inline-flex items-center gap-1.5 rounded border border-crimson-soft/70 bg-crimson-rpg/25 px-2.5 py-1.5 text-[11px] font-semibold text-red-200">
+                  <Swords className="size-3.5 shrink-0" />
+                  <span>
+                    {effectiveFaction.name} mengunci toko ini karena reputasi{" "}
+                    <span className="underline">Musuhan (-2)</span>!
+                  </span>
                 </div>
               )}
             </div>

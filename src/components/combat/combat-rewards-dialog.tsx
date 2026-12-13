@@ -8,13 +8,16 @@ import {
   Crown,
   Dices,
   Gem,
+  Gift,
   Loader2,
+  Package,
   Plus,
   Sparkles,
   Trash2,
   Trophy,
   Users,
 } from "lucide-react";
+import { RpgIcon } from "@/components/ui/rpg-icon";
 import { toast } from "sonner";
 import type {
   EncounterWithCombatants,
@@ -481,7 +484,7 @@ function CombatRewardsDialogBody({
           Selesaikan &amp; Bagi Hadiah — {encounter.name}
         </DialogTitle>
         <DialogDescription className="text-xs text-ink-secondary">
-          XP &amp; Koin otomatis dibagi rata, lalu Pop-Up <strong>⚔️ Boss Dikalahkan</strong> (Statistik, MVP, &amp; Klaim Loot Fair) langsung muncul di layar semua pemain!
+          XP &amp; Koin otomatis dibagi rata, lalu Pop-Up <strong>Boss Dikalahkan</strong> (Statistik, MVP, &amp; Klaim Loot Fair) langsung muncul di layar semua pemain!
         </DialogDescription>
       </DialogHeader>
 
@@ -538,9 +541,9 @@ function CombatRewardsDialogBody({
                 )}
               >
                 <div className="min-w-0">
-                  <p className="truncate font-semibold">
-                    {isMvp ? "👑 " : ""}
-                    {pc.name}
+                  <p className="inline-flex items-center gap-1 truncate font-semibold">
+                    {isMvp && <Crown className="size-3 shrink-0 text-gold" />}
+                    <span className="truncate">{pc.name}</span>
                   </p>
                   <p className="truncate text-[10px] text-ink-muted">
                     Lv.{pc.level} {pc.class_name ?? "Petualang"}
@@ -656,8 +659,8 @@ function CombatRewardsDialogBody({
 
         {/* Paket Loot Cepat per Tingkat CR (CR 0-4 | CR 5-10 | CR 11+) */}
         <div className="rounded-md border border-gold/30 bg-obsidian/70 p-2 space-y-1.5">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-gold-bright">
-            📦 Paket Loot Cepat (Official CR)
+          <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gold-bright">
+            <Package className="size-3.5 shrink-0 text-gold" /> Paket Loot Cepat (Official CR)
           </p>
           <div className="grid grid-cols-3 gap-1.5">
             {CR_LOOT_PACKAGES.map((pkg) => (
@@ -696,12 +699,13 @@ function CombatRewardsDialogBody({
                 if (nextList[0]) setPickerSlug(nextList[0].slug);
               }}
               className={cn(
-                "rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors",
+                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors",
                 lootFilter === tab.id
                   ? "border-gold bg-gold text-abyss"
                   : "border-border bg-obsidian text-ink-secondary hover:text-parchment",
               )}
             >
+              <RpgIcon name={tab.icon} className="size-3 shrink-0" />
               {tab.id === "all"
                 ? `Semua (${OFFICIAL_SRD_UNIFIED_CATALOG.length})`
                 : tab.label}
@@ -794,13 +798,21 @@ function CombatRewardsDialogBody({
                         )
                       }
                       className={cn(
-                        "rounded border px-1.5 py-0.5 text-[9.5px] font-bold transition-colors shrink-0",
+                        "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] font-bold transition-colors shrink-0",
                         item.mvpOnly
                           ? "border-gold bg-gold text-abyss"
                           : "border-emerald-rpg/50 bg-emerald-rpg/15 text-emerald-300",
                       )}
                     >
-                      {item.mvpOnly ? "👑 Khusus MVP" : "🎁 Semua Pemain"}
+                      {item.mvpOnly ? (
+                        <>
+                          <Crown className="size-3 shrink-0" /> Khusus MVP
+                        </>
+                      ) : (
+                        <>
+                          <Gift className="size-3 shrink-0" /> Semua Pemain
+                        </>
+                      )}
                     </button>
                   </div>
                   <div className="flex items-center gap-2 text-[10px] text-ink-muted">

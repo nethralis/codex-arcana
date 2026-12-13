@@ -5,11 +5,13 @@ import { useRouter } from "next/navigation";
 import {
   Coins,
   Loader2,
+  Lock,
   PackageOpen,
   PackagePlus,
   Plus,
   Redo2,
   Scale,
+  ScrollText,
   Search,
   Shield,
   Sparkles,
@@ -74,22 +76,23 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
+import { RpgIcon, type RpgIconName } from "@/components/ui/rpg-icon";
 import { useI18n } from "@/lib/i18n/use-i18n";
 import { scheduleGlobalRouterRefresh } from "@/lib/realtime/refresh-scheduler";
 import { cn } from "@/lib/utils";
 
-const CATEGORIES: { value: "all" | "quest" | ItemCategory; label: string }[] = [
-  { value: "all", label: "Semua" },
-  { value: "quest", label: "📜 Quest" },
-  { value: "weapon", label: "Senjata" },
-  { value: "armor", label: "Zirah" },
-  { value: "shield", label: "Perisai" },
-  { value: "gear", label: "Perlengkapan" },
-  { value: "tool", label: "Alat" },
-  { value: "consumable", label: "Habis Pakai" },
-  { value: "magic", label: "Sihir" },
-  { value: "treasure", label: "Harta" },
-  { value: "custom", label: "Kustom" },
+const CATEGORIES: { value: "all" | "quest" | ItemCategory; label: string; icon: RpgIconName }[] = [
+  { value: "all", label: "Semua", icon: "layers" },
+  { value: "quest", label: "Quest", icon: "scroll" },
+  { value: "weapon", label: "Senjata", icon: "swords" },
+  { value: "armor", label: "Zirah", icon: "shield" },
+  { value: "shield", label: "Perisai", icon: "shield_check" },
+  { value: "gear", label: "Perlengkapan", icon: "backpack" },
+  { value: "tool", label: "Alat", icon: "wrench" },
+  { value: "consumable", label: "Habis Pakai", icon: "flask" },
+  { value: "magic", label: "Sihir", icon: "sparkles" },
+  { value: "treasure", label: "Harta", icon: "gem" },
+  { value: "custom", label: "Kustom", icon: "package" },
 ];
 
 export function InventoryTab({
@@ -852,7 +855,7 @@ export function InventoryTab({
             </Button>
           ) : isOwner ? (
             <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-obsidian/70 px-2.5 py-1 text-[11px] text-ink-muted">
-              🔒 Item diperoleh dari Toko atau diberikan oleh DM
+              <Lock className="size-3.5 shrink-0 text-gold" /> Item diperoleh dari Toko atau diberikan oleh DM
             </span>
           ) : null}
         </div>
@@ -882,12 +885,13 @@ export function InventoryTab({
             type="button"
             onClick={() => setCategoryFilter(cat.value)}
             className={cn(
-              "rounded border px-2.5 py-1 text-xs transition-colors",
+              "inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs transition-colors",
               categoryFilter === cat.value
                 ? "border-gold bg-gold/15 text-gold-bright font-medium"
                 : "border-border bg-obsidian text-ink-muted hover:text-parchment",
             )}
           >
+            <RpgIcon name={cat.icon} className="size-3.5 shrink-0" />
             {cat.label}
           </button>
         ))}
@@ -952,9 +956,9 @@ export function InventoryTab({
                     {isQuestInventoryItem(item) && (
                       <Badge
                         variant="outline"
-                        className="border-amber-400/50 bg-amber-500/15 text-[10px] font-semibold text-amber-200"
+                        className="inline-flex items-center gap-1 border-amber-400/50 bg-amber-500/15 text-[10px] font-semibold text-amber-200"
                       >
-                        📜 Quest
+                        <ScrollText className="size-3 shrink-0" /> Quest
                       </Badge>
                     )}
                     <Badge
@@ -1175,12 +1179,13 @@ export function InventoryTab({
                     type="button"
                     onClick={() => setSrdFilterType(tab.id)}
                     className={cn(
-                      "rounded-md border px-2 py-1 text-[10.5px] font-medium transition-colors",
+                      "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10.5px] font-medium transition-colors",
                       srdFilterType === tab.id
                         ? "border-gold bg-gold/20 text-gold-bright"
                         : "border-border bg-abyss text-ink-secondary hover:text-parchment",
                     )}
                   >
+                    <RpgIcon name={tab.icon} className="size-3.5 shrink-0" />
                     {tab.label}
                   </button>
                 ))}

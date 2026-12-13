@@ -7,21 +7,26 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Check,
+  CheckCircle2,
   Clock,
   Crown,
   Dices,
   Eye,
   EyeOff,
+  Flame,
   History,
+  Hourglass,
   Image as ImageIcon,
   Loader2,
   Moon,
   PawPrint,
   Send,
   Sparkles,
+  Star,
   Store,
   Sun,
   Swords,
+  Unlock,
   X,
   XCircle,
 } from "lucide-react";
@@ -1458,7 +1463,7 @@ export function DmActionHub({
                   <div className="p-3 space-y-2 bg-emerald-950/35">
                     <p className="flex items-center justify-between text-[11px] font-bold text-emerald-300">
                       <span className="inline-flex items-center gap-1.5">
-                        <Check className="size-3.5 text-emerald-400" /> ✅ KENA! Izinkan Roll Damage ({campaignDamageApprovals.length})
+                        <CheckCircle2 className="size-3.5 text-emerald-400" /> KENA! Izinkan Roll Damage ({campaignDamageApprovals.length})
                       </span>
                       <span className="text-[10px] font-normal text-gold-bright">
                         Tahap 2 · Damage
@@ -1494,13 +1499,21 @@ export function DmActionHub({
                               </p>
                               <Badge
                                 className={cn(
-                                  "shrink-0 font-mono text-[9.5px] font-bold",
+                                  "inline-flex items-center gap-1 shrink-0 font-mono text-[9.5px] font-bold",
                                   req.isCrit
                                     ? "bg-amber-400 text-abyss"
                                     : "bg-emerald-rpg text-parchment",
                                 )}
                               >
-                                {req.isCrit ? "🔥 CRIT!" : "✅ KENA!"}
+                                {req.isCrit ? (
+                                  <>
+                                    <Flame className="size-3 shrink-0" /> CRIT!
+                                  </>
+                                ) : (
+                                  <>
+                                    <Check className="size-3 shrink-0" /> KENA!
+                                  </>
+                                )}
                               </Badge>
                             </div>
 
@@ -1620,13 +1633,15 @@ export function DmActionHub({
                                     >
                                       {busy ? (
                                         <Loader2 className="size-3 animate-spin" />
-                                      ) : waitingPlayerDismiss ? null : (
-                                        <Check className="size-3" />
+                                      ) : waitingPlayerDismiss ? (
+                                        <Hourglass className="size-3 shrink-0" />
+                                      ) : (
+                                        <Check className="size-3 shrink-0" />
                                       )}
                                       <span className="truncate">
                                         {waitingPlayerDismiss
-                                          ? "⏳ Menunggu pemain menutup hasil Attack Roll..."
-                                          : "✅ Izinkan Roll Damage"}
+                                          ? "Menunggu pemain menutup hasil Attack Roll..."
+                                          : "Izinkan Roll Damage"}
                                       </span>
                                     </Button>
                                     <Button
@@ -1662,9 +1677,9 @@ export function DmActionHub({
                                               req.pendingId,
                                             );
                                           }}
-                                          className="shrink-0 rounded border border-amber-400/55 bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                                          className="inline-flex items-center gap-1 shrink-0 rounded border border-amber-400/55 bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
                                         >
-                                          🔓 Buka Kunci (Override)
+                                          <Unlock className="size-3 shrink-0" /> Buka Kunci (Override)
                                         </button>
                                       )}
                                     </div>
@@ -1733,8 +1748,8 @@ export function DmActionHub({
                                   align="start"
                                   className="w-64 border-gold/50 bg-obsidian p-2.5 text-xs text-parchment space-y-1"
                                 >
-                                  <p className="font-display font-bold text-gold-bright">
-                                    ⚔️ {req.weaponName}
+                                  <p className="inline-flex items-center gap-1.5 font-display font-bold text-gold-bright">
+                                    <Swords className="size-3.5 shrink-0 text-gold" /> {req.weaponName}
                                   </p>
                                   <p className="font-mono text-[11px] text-parchment">
                                     Damage:{" "}
@@ -1810,7 +1825,7 @@ export function DmActionHub({
                                     "ring-1 ring-emerald-300",
                                 )}
                               >
-                                ✅ Normal
+                                <Check className="size-3 shrink-0" /> Normal
                               </Button>
                               <Button
                                 type="button"
@@ -1825,7 +1840,10 @@ export function DmActionHub({
                                     "ring-2 ring-emerald-300",
                                 )}
                               >
-                                Adv{req.recommendedRollMode === "advantage" ? " ★" : ""}
+                                Adv
+                                {req.recommendedRollMode === "advantage" && (
+                                  <Star className="size-2.5 fill-current shrink-0" />
+                                )}
                               </Button>
                               <Button
                                 type="button"
@@ -1840,7 +1858,10 @@ export function DmActionHub({
                                     "ring-2 ring-amber-200",
                                 )}
                               >
-                                Dis{req.recommendedRollMode === "disadvantage" ? " ★" : ""}
+                                Dis
+                                {req.recommendedRollMode === "disadvantage" && (
+                                  <Star className="size-2.5 fill-current shrink-0" />
+                                )}
                               </Button>
                               <Button
                                 type="button"
@@ -1852,7 +1873,7 @@ export function DmActionHub({
                                 }
                                 className="border-crimson-rpg/50 bg-crimson-rpg/10 text-crimson-soft text-[10px]"
                               >
-                                ❌
+                                <XCircle className="size-3 shrink-0" />
                               </Button>
                             </div>
                           </div>
@@ -1912,8 +1933,8 @@ export function DmActionHub({
                                         align="start"
                                         className="w-64 border-sky-400/50 bg-obsidian p-2.5 text-xs text-parchment space-y-1"
                                       >
-                                        <p className="font-display font-bold text-sky-300">
-                                          ✨ {prop.label}
+                                        <p className="inline-flex items-center gap-1 font-display font-bold text-sky-300">
+                                          <Sparkles className="size-3.5 shrink-0" /> {prop.label}
                                         </p>
                                         {prop.damageDice && (
                                           <p className="font-mono text-[11px] text-parchment">
@@ -2422,7 +2443,7 @@ export function DmActionHub({
                 onClick={() => handleDismissHandout(previewHandout.id)}
                 className="bg-crimson-rpg text-parchment hover:bg-crimson-rpg/90"
               >
-                <EyeOff className="size-3.5" /> ✕ Matikan Handout Ini
+                <EyeOff className="size-3.5" /> Matikan Handout Ini
               </Button>
             </div>
           </DialogContent>

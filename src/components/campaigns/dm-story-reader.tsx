@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -23,6 +24,7 @@ import {
   Dices,
   Download,
   Eye,
+  FilePenLine,
   Flame,
   Gem,
   Gift,
@@ -32,6 +34,7 @@ import {
   Loader2,
   Lock,
   MessageSquareQuote,
+  Package,
   PawPrint,
   Pencil,
   Plus,
@@ -45,6 +48,7 @@ import {
   Swords,
   Trash2,
   Undo2,
+  Upload,
   UserRound,
   Users,
   XCircle,
@@ -2226,8 +2230,8 @@ export function DmStoryReader({
       <section className="panel-stone rounded-md px-3.5 py-2.5 sm:px-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted mr-1 shrink-0">
-              📖 Sesi Campaign:
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-ink-muted mr-1 shrink-0">
+              <BookOpen className="size-3.5 shrink-0 text-gold" /> Sesi Campaign:
             </span>
             {storySessions.map((ses) => {
               const isCurrent = ses.sessionNumber === activeSessionNumber;
@@ -2813,12 +2817,12 @@ export function DmStoryReader({
                         }))
                       }
                       options={[
-                        { value: "tavern", label: "🔥 Suasana: Perapian Kedai" },
-                        { value: "village_rain", label: "🌧️ Suasana: Hujan Desa" },
-                        { value: "wilderness_night", label: "🌲 Suasana: Hutan Malam" },
-                        { value: "crypt_cavern", label: "⛰️ Suasana: Gua & Makam" },
-                        { value: "coastal_waves", label: "🌊 Suasana: Ombak Pesisir" },
-                        { value: "volcano_boss", label: "🌋 Suasana: Bara & Boss" },
+                        { value: "tavern", label: "Suasana: Perapian Kedai" },
+                        { value: "village_rain", label: "Suasana: Hujan Desa" },
+                        { value: "wilderness_night", label: "Suasana: Hutan Malam" },
+                        { value: "crypt_cavern", label: "Suasana: Gua & Makam" },
+                        { value: "coastal_waves", label: "Suasana: Ombak Pesisir" },
+                        { value: "volcano_boss", label: "Suasana: Bara & Boss" },
                       ]}
                     />
                   </div>
@@ -3283,11 +3287,11 @@ export function DmStoryReader({
                       }));
                     }}
                     options={[
-                      { value: "location", label: "📍 Lokasi" },
-                      { value: "npc", label: "👤 NPC" },
-                      { value: "trap", label: "⚠️ Jebakan" },
-                      { value: "loot", label: "💎 Loot" },
-                      { value: "combat", label: "⚔️ Combat" },
+                      { value: "location", label: "Lokasi" },
+                      { value: "npc", label: "NPC" },
+                      { value: "trap", label: "Jebakan" },
+                      { value: "loot", label: "Loot" },
+                      { value: "combat", label: "Combat" },
                     ]}
                   />
                 </div>
@@ -4326,8 +4330,8 @@ export function DmStoryReader({
                               />
                               <div className="min-w-0 flex-1 space-y-0.5">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-display text-sm font-semibold text-parchment">
-                                    🐾 {compName}
+                                  <span className="inline-flex items-center gap-1 font-display text-sm font-semibold text-parchment">
+                                    <PawPrint className="size-3.5 shrink-0 text-emerald-300" /> {compName}
                                   </span>
                                   <Badge className="bg-emerald-rpg/20 text-emerald-300 border border-emerald-rpg/40 text-[9px]">
                                     Companion · {comp.species}
@@ -5090,8 +5094,9 @@ export function DmStoryReader({
                           />
                           <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="flex items-center justify-between gap-1">
-                              <span className="text-xs font-semibold text-teal-200 truncate">
-                                🐾 {detectedComp.name}
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-200 truncate">
+                                <PawPrint className="size-3.5 shrink-0 text-teal-300" />
+                                <span className="truncate">{detectedComp.name}</span>
                               </span>
                               <Badge className="bg-teal-500/20 text-teal-200 border border-teal-400/40 text-[9px] shrink-0">
                                 Animal Handling
@@ -5363,25 +5368,25 @@ export function DmStoryReader({
               type="button"
               onClick={() => setAddSessionTab("blank")}
               className={cn(
-                "rounded px-2.5 py-1.5 text-xs font-semibold transition-colors",
+                "inline-flex items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold transition-colors",
                 addSessionTab === "blank"
                   ? "bg-gold text-abyss"
                   : "text-ink-secondary hover:text-parchment",
               )}
             >
-              📝 Sesi Kosong (Tulis Sendiri)
+              <FilePenLine className="size-3.5 shrink-0" /> Sesi Kosong (Tulis Sendiri)
             </button>
             <button
               type="button"
               onClick={() => setAddSessionTab("import")}
               className={cn(
-                "rounded px-2.5 py-1.5 text-xs font-semibold transition-colors",
+                "inline-flex items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold transition-colors",
                 addSessionTab === "import"
                   ? "bg-gold text-abyss"
                   : "text-ink-secondary hover:text-parchment",
               )}
             >
-              📦 Import / Template Cerita (JSON)
+              <Package className="size-3.5 shrink-0" /> Import / Template Cerita (JSON)
             </button>
           </div>
 
@@ -5505,7 +5510,9 @@ export function DmStoryReader({
                     2. Import File JSON / Paste Template Cerita
                   </p>
                   <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-gold/45 bg-abyss px-2.5 py-1 text-[11px] font-semibold text-gold-bright hover:bg-gold/15">
-                    <span>📤 Pilih File .json</span>
+                    <span className="inline-flex items-center gap-1">
+                      <Upload className="size-3.5 shrink-0" /> Pilih File .json
+                    </span>
                     <input
                       type="file"
                       accept=".json,application/json"
@@ -5528,8 +5535,8 @@ export function DmStoryReader({
                       ✓ Siap diimpor: <strong>{importTitleOverride.trim() || preview.detectedTitle}</strong> ({preview.sceneCount} babak) → akan masuk sebagai <strong>Sesi {nextSessionNumber}</strong>.
                     </p>
                   ) : (
-                    <p className="rounded border border-crimson-soft/50 bg-crimson-rpg/15 px-2.5 py-1.5 text-[11px] text-red-200">
-                      ⚠️ {preview.error}
+                    <p className="inline-flex items-center gap-1.5 rounded border border-crimson-soft/50 bg-crimson-rpg/15 px-2.5 py-1.5 text-[11px] text-red-200">
+                      <AlertTriangle className="size-3.5 shrink-0" /> {preview.error}
                     </p>
                   );
                 })()}
@@ -5640,7 +5647,7 @@ export function DmStoryReader({
               )}
             >
               <Pencil className="size-3.5" />
-              <span>{editMode ? "Selesai Edit" : "✏️ Mode Edit"}</span>
+              <span>{editMode ? "Selesai Edit" : "Mode Edit"}</span>
             </Button>
           </ActionTooltip>
         }

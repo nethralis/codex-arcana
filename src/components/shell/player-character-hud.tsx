@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Coins,
   ExternalLink,
+  FlaskConical,
   Heart,
   Loader2,
   Lock,
@@ -463,8 +464,8 @@ export function PlayerCharacterHud({
   const quickConsumablesSection =
     consumables.length > 0 ? (
       <div className="space-y-1">
-        <p className="text-[9px] font-semibold uppercase tracking-widest text-amber-300/85">
-          🧪 Consumable Cepat (Potion)
+        <p className="inline-flex items-center gap-1 text-[9px] font-semibold uppercase tracking-widest text-amber-300/85">
+          <FlaskConical className="size-3 shrink-0" /> Consumable Cepat (Potion)
         </p>
         <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {consumables.slice(0, 6).map((item) => {
@@ -481,7 +482,7 @@ export function PlayerCharacterHud({
                 {busy ? (
                   <Loader2 className="size-2.5 shrink-0 animate-spin text-orange-300" />
                 ) : (
-                  <span className="shrink-0">🧪</span>
+                  <FlaskConical className="size-3 shrink-0 text-orange-300" />
                 )}
                 <span className="truncate max-w-[125px]">{item.name}</span>
                 <span className="shrink-0 font-mono text-[9px] text-orange-300">

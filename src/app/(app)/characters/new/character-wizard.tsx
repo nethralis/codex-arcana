@@ -4,18 +4,26 @@ import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Backpack,
   Check,
   CheckCircle2,
   ChevronDown,
+  Crosshair,
   Eye,
   Heart,
   Loader2,
+  Lock,
   RotateCcw,
+  Ruler,
   ScrollText,
   Shield,
   Sparkles,
+  Star,
+  Swords,
+  Unlock,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -82,6 +90,7 @@ import { SpellDetailTooltip } from "@/components/spells/spell-detail-tooltip";
 import { formatSpellQuickSummary } from "@/game/combat/spell-mechanics";
 import { getSpellRangeSquares } from "@/game/rules/grid-units";
 import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
+import { RpgIcon, type RpgIconName } from "@/components/ui/rpg-icon";
 import { AppearanceStudio } from "@/components/characters/appearance-studio";
 import { CharacterAvatar } from "@/components/characters/character-avatar";
 import {
@@ -103,17 +112,22 @@ import {
 } from "@/lib/i18n/srd-id";
 import { cn } from "@/lib/utils";
 
-const STEPS = [
-  { num: 1, title: "Identity", labelId: "Identitas" },
-  { num: 2, title: "Species", labelId: "Ras" },
-  { num: 3, title: "Class", labelId: "Kelas" },
-  { num: 4, title: "Background", labelId: "Latar" },
-  { num: 5, title: "Abilities", labelId: "Atribut" },
-  { num: 6, title: "Skills", labelId: "Skill" },
-  { num: 7, title: "Equipment", labelId: "🎒 Perlengkapan" },
-  { num: 8, title: "Spells", labelId: "✨ Spell" },
-  { num: 9, title: "Review", labelId: "Tinjau" },
-] as const;
+const STEPS: ReadonlyArray<{
+  num: number;
+  title: string;
+  labelId: string;
+  icon: RpgIconName;
+}> = [
+  { num: 1, title: "Identity", labelId: "Identitas", icon: "user" },
+  { num: 2, title: "Species", labelId: "Ras", icon: "users" },
+  { num: 3, title: "Class", labelId: "Kelas", icon: "swords" },
+  { num: 4, title: "Background", labelId: "Latar", icon: "book" },
+  { num: 5, title: "Abilities", labelId: "Atribut", icon: "barchart" },
+  { num: 6, title: "Skills", labelId: "Skill", icon: "list_checks" },
+  { num: 7, title: "Equipment", labelId: "Perlengkapan", icon: "backpack" },
+  { num: 8, title: "Spells", labelId: "Spell", icon: "sparkles" },
+  { num: 9, title: "Review", labelId: "Tinjau", icon: "clipboard_check" },
+];
 
 type EquipmentFilterKey =
   | "all"
@@ -126,13 +140,14 @@ type EquipmentFilterKey =
 const EQUIPMENT_FILTER_CHIPS: Array<{
   key: EquipmentFilterKey;
   label: string;
+  icon: RpgIconName;
 }> = [
-  { key: "all", label: "Semua" },
-  { key: "weapon", label: "⚔️ Senjata" },
-  { key: "armor_shield", label: "🛡️ Zirah & Perisai" },
-  { key: "ammo", label: "🏹 Amunisi" },
-  { key: "consumable", label: "🧪 Habis Pakai" },
-  { key: "gear", label: "🎒 Gear" },
+  { key: "all", label: "Semua", icon: "layers" },
+  { key: "weapon", label: "Senjata", icon: "swords" },
+  { key: "armor_shield", label: "Zirah & Perisai", icon: "shield" },
+  { key: "ammo", label: "Amunisi", icon: "crosshair" },
+  { key: "consumable", label: "Habis Pakai", icon: "flask" },
+  { key: "gear", label: "Gear", icon: "backpack" },
 ];
 
 const ALIGNMENTS = [
@@ -877,7 +892,8 @@ export function CharacterWizard({
                   <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-gold font-mono text-[11px] font-bold text-abyss">
                     {step}
                   </span>
-                  <span className="truncate text-xs font-semibold text-gold-bright">
+                  <span className="inline-flex items-center gap-1.5 truncate text-xs font-semibold text-gold-bright">
+                    <RpgIcon name={STEPS[step - 1]?.icon} className="size-3.5 text-gold" />
                     Langkah {step}/{STEPS.length}:{" "}
                     {locale === "en"
                       ? (STEPS[step - 1]?.title ?? "")
@@ -921,6 +937,13 @@ export function CharacterWizard({
                     >
                       {isDone ? <Check className="size-3" /> : s.num}
                     </span>
+                    <RpgIcon
+                      name={s.icon}
+                      className={cn(
+                        "size-3.5 shrink-0",
+                        isCurrent ? "text-gold-bright" : "text-ink-muted",
+                      )}
+                    />
                     <span className="truncate">
                       {locale === "en" ? s.title : s.labelId}
                     </span>
@@ -975,6 +998,13 @@ export function CharacterWizard({
                 >
                   {isDone ? <Check className="size-3" /> : s.num}
                 </span>
+                <RpgIcon
+                  name={s.icon}
+                  className={cn(
+                    "size-3.5 shrink-0",
+                    isCurrent ? "text-gold-bright" : isDone ? "text-gold" : "text-ink-muted",
+                  )}
+                />
                 <span className="truncate">
                   {locale === "en" ? s.title : s.labelId}
                 </span>
@@ -1339,9 +1369,15 @@ export function CharacterWizard({
                               : "border-amber-400/50 bg-amber-500/15 text-amber-200",
                           )}
                         >
-                          {prof.isSpellcaster
-                            ? "✨ Pengguna Spell"
-                            : "⚔️ Non-Spell (Fisik)"}
+                          {prof.isSpellcaster ? (
+                            <span className="inline-flex items-center gap-1">
+                              <Sparkles className="size-3 shrink-0" /> Pengguna Spell
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1">
+                              <Swords className="size-3 shrink-0" /> Non-Spell (Fisik)
+                            </span>
+                          )}
                         </Badge>
                         <Badge
                           variant="outline"
@@ -1383,9 +1419,15 @@ export function CharacterWizard({
                             : "border-amber-400/50 bg-amber-500/15 text-amber-200",
                         )}
                       >
-                        {selectedClassProfile.isSpellcaster
-                          ? "✨ Pengguna Spell"
-                          : "⚔️ Non-Spell (Fisik)"}
+                        {selectedClassProfile.isSpellcaster ? (
+                          <span className="inline-flex items-center gap-1">
+                            <Sparkles className="size-3 shrink-0" /> Pengguna Spell
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1">
+                            <Swords className="size-3 shrink-0" /> Non-Spell (Fisik)
+                          </span>
+                        )}
                       </Badge>
                     </div>
                     <p className="text-xs text-ink-muted">
@@ -1404,12 +1446,14 @@ export function CharacterWizard({
                   {availableSubclasses.length > 0 && (
                     <div className="space-y-1">
                       {level < 3 ? (
-                        <div className="rounded-md border border-border bg-obsidian/90 px-3 py-1.5 text-[11px] text-ink-muted">
-                          🔒{" "}
-                          <GlossaryTerm term="subclass" className="text-parchment font-medium">
-                            Subkelas
-                          </GlossaryTerm>{" "}
-                          otomatis terbuka saat karakter mencapai <strong className="text-gold-bright">Level 3+</strong>.
+                        <div className="inline-flex items-center gap-1.5 rounded-md border border-border bg-obsidian/90 px-3 py-1.5 text-[11px] text-ink-muted">
+                          <Lock className="size-3.5 shrink-0 text-gold" />
+                          <span>
+                            <GlossaryTerm term="subclass" className="text-parchment font-medium">
+                              Subkelas
+                            </GlossaryTerm>{" "}
+                            otomatis terbuka saat karakter mencapai <strong className="text-gold-bright">Level 3+</strong>.
+                          </span>
                         </div>
                       ) : (
                         <div className="flex flex-wrap items-center gap-2">
@@ -1449,8 +1493,9 @@ export function CharacterWizard({
                 {/* Pros (+) & Cons (-) + Martial Spotlight */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="rounded-md border border-emerald-500/30 bg-emerald-950/20 p-3 space-y-1.5 text-xs">
-                    <p className="font-semibold text-emerald-300">
-                      ✅ Kelebihan (+) {selectedClass.name}
+                    <p className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+                      <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
+                      Kelebihan (+) {selectedClass.name}
                     </p>
                     <ul className="space-y-1 text-parchment/90">
                       {selectedClassProfile.pros.map((pro, idx) => (
@@ -1462,8 +1507,9 @@ export function CharacterWizard({
                     </ul>
                   </div>
                   <div className="rounded-md border border-amber-500/30 bg-amber-950/20 p-3 space-y-1.5 text-xs">
-                    <p className="font-semibold text-amber-300">
-                      ⚠️ Kekurangan (-) &amp; Catatan
+                    <p className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
+                      <AlertTriangle className="size-3.5 shrink-0 text-amber-400" />
+                      Kekurangan (-) &amp; Catatan
                     </p>
                     <ul className="space-y-1 text-parchment/90">
                       {selectedClassProfile.cons.map((con, idx) => (
@@ -1478,8 +1524,9 @@ export function CharacterWizard({
 
                 {selectedClassProfile.martialSpotlight && (
                   <div className="rounded-md border border-gold/40 bg-gradient-to-r from-[#231b0e] via-obsidian to-[#161a24] p-3 text-xs space-y-1">
-                    <p className="font-semibold text-gold-bright">
-                      ⚔️ Mengapa {selectedClass.name} Tetap Seru &amp; Kuat Tanpa Spell Slot?
+                    <p className="inline-flex items-center gap-1.5 font-semibold text-gold-bright">
+                      <Swords className="size-3.5 shrink-0 text-gold" />
+                      Mengapa {selectedClass.name} Tetap Seru &amp; Kuat Tanpa Spell Slot?
                     </p>
                     <p className="text-parchment/90 leading-relaxed">
                       {selectedClassProfile.martialSpotlight}
@@ -1501,8 +1548,9 @@ export function CharacterWizard({
                   return (
                     <div className="rounded-md border border-purple-400/45 bg-purple-950/25 p-3.5 space-y-2 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="font-display text-sm font-semibold text-purple-200">
-                          ⭐ Subkelas Terpilih: {selectedSubclass.name} — {scSummary.headline}
+                        <p className="inline-flex items-center gap-1.5 font-display text-sm font-semibold text-purple-200">
+                          <Star className="size-4 shrink-0 text-purple-300" />
+                          Subkelas Terpilih: {selectedSubclass.name} — {scSummary.headline}
                         </p>
                         <Badge className="bg-purple-500/20 border border-purple-400/40 text-purple-200 text-[10px]">
                           Aktif di Lv {level}
@@ -1976,8 +2024,9 @@ export function CharacterWizard({
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="font-display text-xl font-semibold text-parchment">
-                  {t.builder.stepPrefix} 7 · 🎒 Perlengkapan Awal
+                <h2 className="font-display text-xl font-semibold text-parchment inline-flex items-center gap-2">
+                  <Backpack className="size-5 shrink-0 text-gold" />
+                  {t.builder.stepPrefix} 7 · Perlengkapan Awal
                 </h2>
                 <p className="text-xs text-ink-secondary">
                   {t.builder.step7Subtitle}{" "}
@@ -2064,8 +2113,9 @@ export function CharacterWizard({
             {/* Smart Ammunition Highlight Banner when Bow / Crossbow is equipped */}
             {(neededAmmo.needsArrows || neededAmmo.needsBolts) && (
               <div className="rounded-md border border-amber-400/60 bg-amber-500/10 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
-                <p className="text-amber-100">
-                  🏹 Kamu memilih senjata jarak jauh — pastikan{" "}
+                <p className="inline-flex flex-wrap items-center gap-1 text-amber-100">
+                  <Crosshair className="size-3.5 shrink-0 text-amber-300" />
+                  Kamu memilih senjata jarak jauh — pastikan{" "}
                   <GlossaryTerm term="ammunition" className="font-semibold text-gold-bright">
                     Amunisi
                   </GlossaryTerm>{" "}
@@ -2086,7 +2136,7 @@ export function CharacterWizard({
                   onClick={() => setItemCategoryFilter("ammo")}
                   className="border-amber-400/60 bg-obsidian text-amber-200 hover:bg-amber-500/20"
                 >
-                  🏹 Lihat Amunisi
+                  <Crosshair className="size-3.5 shrink-0" /> Lihat Amunisi
                 </Button>
               </div>
             )}
@@ -2105,7 +2155,7 @@ export function CharacterWizard({
                       type="button"
                       onClick={() => setItemCategoryFilter(chip.key)}
                       className={cn(
-                        "rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
                         active
                           ? "border-gold bg-gold text-abyss font-bold"
                           : highlightAmmoChip
@@ -2113,6 +2163,7 @@ export function CharacterWizard({
                             : "border-border bg-abyss text-ink-secondary hover:border-gold/45 hover:text-parchment",
                       )}
                     >
+                      <RpgIcon name={chip.icon} className="size-3.5 shrink-0" />
                       {chip.label}
                     </button>
                   );
@@ -2194,7 +2245,15 @@ export function CharacterWizard({
                                 : "bg-amber-500/20 text-amber-200 border border-amber-400/45",
                             )}
                           >
-                            {proficient ? "✓ Mahir" : "⚠️ Tidak Mahir"}
+                            {proficient ? (
+                              <span className="inline-flex items-center gap-1">
+                                <Check className="size-3 shrink-0" /> Mahir
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1">
+                                <AlertTriangle className="size-3 shrink-0" /> Tidak Mahir
+                              </span>
+                            )}
                           </span>
                         )}
                       </div>
@@ -2203,8 +2262,8 @@ export function CharacterWizard({
                           onClick={(e) => e.stopPropagation()}
                           className="inline-flex items-center gap-1 rounded bg-amber-400/20 border border-amber-400/60 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-200"
                         >
-                          <span>
-                            🏹 Wajib untuk{" "}
+                          <span className="inline-flex items-center gap-1">
+                            <Crosshair className="size-3 shrink-0" /> Wajib untuk{" "}
                             {isHighlightedArrows ? "Bow" : "Crossbow"} kamu ·
                           </span>
                           <GlossaryTerm term="ammunition" className="text-gold-bright">
@@ -2235,8 +2294,8 @@ export function CharacterWizard({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="font-display text-xl font-semibold text-parchment flex items-center gap-2">
-                  <Sparkles className="size-5 text-gold" />
-                  {t.builder.stepPrefix} 8 · ✨ Spell ({selectedClass?.name ?? ""})
+                  <Sparkles className="size-5 shrink-0 text-gold" />
+                  {t.builder.stepPrefix} 8 · Spell ({selectedClass?.name ?? ""})
                 </h2>
                 <p className="text-xs text-ink-secondary">
                   {officialSpellLimits.isSpellcaster
@@ -2271,17 +2330,23 @@ export function CharacterWizard({
                   <button
                     type="button"
                     onClick={() => setHomebrewSpellUnlock((v) => !v)}
-                    className={cn(
-                      "rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors",
-                      homebrewSpellUnlock
-                        ? "border-purple-400 bg-purple-500/20 text-purple-100"
-                        : "border-border bg-abyss text-ink-muted hover:text-parchment",
-                    )}
-                  >
-                    {homebrewSpellUnlock
-                      ? "🔓 Mode Homebrew DM Aktif"
-                      : "🔒 Aturan Resmi 5e 2024"}
-                  </button>
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                        homebrewSpellUnlock
+                          ? "border-purple-400 bg-purple-500/20 text-purple-100"
+                          : "border-border bg-abyss text-ink-muted hover:text-parchment",
+                      )}
+                    >
+                      {homebrewSpellUnlock ? (
+                        <>
+                          <Unlock className="size-3.5 shrink-0" /> Mode Homebrew DM Aktif
+                        </>
+                      ) : (
+                        <>
+                          <Lock className="size-3.5 shrink-0" /> Aturan Resmi 5e 2024
+                        </>
+                      )}
+                    </button>
                 </div>
               )}
             </div>
@@ -2289,8 +2354,8 @@ export function CharacterWizard({
             {!officialSpellLimits.isSpellcaster ? (
               <div className="rounded-lg border border-gold/40 bg-gradient-to-br from-[#231b0e] via-obsidian to-[#141a24] p-5 space-y-4">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge className="bg-amber-500/20 border border-amber-400/50 text-amber-200 text-xs">
-                    ⚔️ Non-Spell (Kelas Fisik)
+                  <Badge className="inline-flex items-center gap-1 bg-amber-500/20 border border-amber-400/50 text-amber-200 text-xs">
+                    <Swords className="size-3.5 shrink-0" /> Non-Spell (Kelas Fisik)
                   </Badge>
                   <span className="text-xs font-semibold text-gold-bright">
                     {selectedClassProfile.roleTag}
@@ -2302,8 +2367,9 @@ export function CharacterWizard({
                 </p>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="rounded-md border border-emerald-500/30 bg-abyss/80 p-3 space-y-1.5 text-xs">
-                    <p className="font-semibold text-emerald-300">
-                      ✅ Keunggulan Utama Tanpa Sihir
+                    <p className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+                      <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
+                      Keunggulan Utama Tanpa Sihir
                     </p>
                     <ul className="space-y-1 text-parchment/90">
                       {selectedClassProfile.pros.map((p, idx) => (
@@ -2312,8 +2378,9 @@ export function CharacterWizard({
                     </ul>
                   </div>
                   <div className="rounded-md border border-gold/30 bg-abyss/80 p-3 space-y-1.5 text-xs">
-                    <p className="font-semibold text-gold-bright">
-                      ⭐ Fitur Tempur Khas {selectedClass?.name} (Lv {level})
+                    <p className="inline-flex items-center gap-1.5 font-semibold text-gold-bright">
+                      <Star className="size-3.5 shrink-0 text-gold" />
+                      Fitur Tempur Khas {selectedClass?.name} (Lv {level})
                     </p>
                     {(() => {
                       const unlocked = getActiveCombatClassFeatures(
@@ -2331,8 +2398,9 @@ export function CharacterWizard({
                         <ul className="space-y-1 text-parchment/90">
                           {unlocked.map((feat) => (
                             <li key={feat.id}>
-                              <strong>
-                                {feat.icon} {feat.name}
+                              <strong className="inline-flex items-center gap-1">
+                                <RpgIcon name={feat.icon} className="size-3.5 text-gold" />
+                                {feat.name}
                               </strong>{" "}
                               — {feat.shortEffect}
                             </li>
@@ -2489,8 +2557,9 @@ export function CharacterWizard({
                               <span
                                 className="inline-flex items-center rounded-full border border-border/80 bg-abyss/80 px-1.5 py-0.5 font-mono text-[9.5px] leading-none text-gold-bright"
                               >
-                                <GlossaryTerm term="sq" className="no-underline">
-                                  📏 {rangeSqLabel}
+                                <GlossaryTerm term="sq" className="no-underline inline-flex items-center gap-1">
+                                  <Ruler className="size-3 shrink-0 text-gold" />
+                                  {rangeSqLabel}
                                 </GlossaryTerm>
                               </span>
                               {sp.concentration && (

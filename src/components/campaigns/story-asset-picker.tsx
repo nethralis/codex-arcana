@@ -450,7 +450,7 @@ export function StoryAssetPicker({
                 )}
               >
                 <FolderUp className="size-3.5" />
-                📤 Upload Banyak Aset (Bulk)
+                Upload Banyak Aset (Bulk)
               </Button>
             </div>
 

@@ -6,6 +6,7 @@ import {
   type CampaignFactionReputationSummary,
 } from "@/game/world/faction-reputation";
 import { GlossaryTerm } from "@/components/ui/glossary-term";
+import { RpgIcon } from "@/components/ui/rpg-icon";
 import { cn } from "@/lib/utils";
 
 interface FactionReputationBadgesProps {
@@ -32,7 +33,10 @@ export function FactionReputationBadges({
     <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
       {factions.map((fac) => {
         const meta = getReputationTierMeta(fac.reputationTier);
-        const badgeText = formatFactionReputationBadge(fac, locale);
+        const badgeText = formatFactionReputationBadge(fac, locale).replace(
+          /^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]+\s*/u,
+          "",
+        );
         const persuasionLine =
           locale === "en" ? meta.persuasionHintEn : meta.persuasionHintId;
         const priceLine =
@@ -60,7 +64,7 @@ export function FactionReputationBadges({
             )}
           >
             <GlossaryTerm
-              title={`${meta.emoji} Reputasi: ${fac.name} (${locale === "en" ? meta.labelEn : meta.labelId})`}
+              title={`Reputasi: ${fac.name} (${locale === "en" ? meta.labelEn : meta.labelId})`}
               description={desc}
               rule={
                 meta.persuasionMode === "advantage"
@@ -69,9 +73,10 @@ export function FactionReputationBadges({
                     ? "Harga +30% / Toko Kunci · Disadvantage Persuasion"
                     : meta.priceBadgeId
               }
-              className="no-underline"
+              className="no-underline inline-flex items-center gap-1"
             >
-              {badgeText}
+              <RpgIcon name={meta.emoji} className="size-3 shrink-0" />
+              <span>{badgeText}</span>
             </GlossaryTerm>
           </span>
         );

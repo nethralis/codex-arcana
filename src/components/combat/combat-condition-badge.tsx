@@ -14,6 +14,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { ConditionIcon } from "@/components/ui/rpg-icon";
 import { cn } from "@/lib/utils";
 
 interface CombatConditionBadgeProps {
@@ -76,7 +77,7 @@ export function CombatConditionBadge({
           onClick={(e) => {
             e.stopPropagation();
           }}
-          title={`${meta.emoji} ${meta.label} — ketuk untuk melihat efek, asal, & durasi`}
+          title={`${meta.label} — ketuk untuk melihat efek, asal, & durasi`}
           className={cn(
             "inline-flex items-center gap-1 rounded-full border font-semibold transition-colors cursor-pointer whitespace-nowrap",
             compact
@@ -86,7 +87,10 @@ export function CombatConditionBadge({
             className,
           )}
         >
-          <span>{meta.emoji}</span>
+          <ConditionIcon
+            condition={condition}
+            className={compact ? "size-2.5 shrink-0" : "size-3 shrink-0"}
+          />
           <span className="max-w-[110px] truncate">{meta.label}</span>
           {roundsChip && (
             <span className="rounded bg-black/35 px-1 font-mono text-[8.5px] text-gold-bright">
@@ -103,7 +107,7 @@ export function CombatConditionBadge({
       >
         <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-1">
           <p className="font-display text-xs font-bold text-gold-bright flex items-center gap-1.5 truncate">
-            <span>{meta.emoji}</span>
+            <ConditionIcon condition={condition} className="size-3.5 shrink-0" />
             <span className="truncate">{meta.label}</span>
           </p>
           <span

@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus, Sparkles, Trash2 } from "lucide-react";
+import { PawPrint, Plus, Sparkles, Trash2 } from "lucide-react";
 import {
   CLASS_TAG_PRESETS,
   matchClassPresetValue,
@@ -26,7 +26,7 @@ const RULESET_SKILLS = getRuleset("dnd5e-2024").skills;
 const SKILL_OPTIONS = [
   {
     value: "ability:initiative",
-    label: "⚡ Initiative (DEX)",
+    label: "Initiative (DEX)",
   },
   ...RULESET_SKILLS.map((s) => ({
     value: `skill:${s.key}`,
@@ -194,8 +194,8 @@ export function StoryTriggerEditor({
         </div>
 
         <div className="space-y-1">
-          <Label className="text-[11px]">
-            🐾 Preset Companion / Satwa (Opsional — untuk Animal Handling)
+          <Label className="inline-flex items-center gap-1 text-[11px]">
+            <PawPrint className="size-3.5 shrink-0 text-gold" /> Preset Companion / Satwa (Opsional — untuk Animal Handling)
           </Label>
           <FantasySelect
             size="sm"

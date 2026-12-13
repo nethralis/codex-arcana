@@ -2,7 +2,32 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Shield, Sparkles, Swords, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CircleDot,
+  Crosshair,
+  Dices,
+  Flame,
+  FlaskConical,
+  Handshake,
+  Heart,
+  Lock,
+  Pencil,
+  Ruler,
+  Send,
+  Settings,
+  Shield,
+  Skull,
+  Sparkles,
+  Star,
+  Sword,
+  Swords,
+  Target,
+  X,
+  Zap,
+} from "lucide-react";
+import { RpgIcon } from "@/components/ui/rpg-icon";
 import type { EncounterCombatantRow } from "@/types/database";
 import type { PartyCombatCharacter } from "@/lib/data/combat-data";
 import type { CombatConditionOrigin } from "@/game/combat/condition-meta";
@@ -126,28 +151,28 @@ function renderActionEconomyBadge(
 ) {
   if (economy === "bonus_action") {
     return (
-      <span className="shrink-0 rounded border border-orange-400/50 bg-orange-500/15 px-1 py-0 text-[8.5px] font-bold text-orange-200">
-        🟠 Bonus
+      <span className="inline-flex items-center gap-0.5 shrink-0 rounded border border-orange-400/50 bg-orange-500/15 px-1 py-0 text-[8.5px] font-bold text-orange-200">
+        <Zap className="size-2.5 shrink-0" /> Bonus
       </span>
     );
   }
   if (economy === "reaction") {
     return (
-      <span className="shrink-0 rounded border border-purple-400/50 bg-purple-500/15 px-1 py-0 text-[8.5px] font-bold text-purple-200">
-        🟣 Reaction
+      <span className="inline-flex items-center gap-0.5 shrink-0 rounded border border-purple-400/50 bg-purple-500/15 px-1 py-0 text-[8.5px] font-bold text-purple-200">
+        <Shield className="size-2.5 shrink-0" /> Reaction
       </span>
     );
   }
   if (economy === "free") {
     return (
-      <span className="shrink-0 rounded border border-sky-400/50 bg-sky-500/15 px-1 py-0 text-[8.5px] font-bold text-sky-200">
-        ✨ Gratis
+      <span className="inline-flex items-center gap-0.5 shrink-0 rounded border border-sky-400/50 bg-sky-500/15 px-1 py-0 text-[8.5px] font-bold text-sky-200">
+        <Sparkles className="size-2.5 shrink-0" /> Gratis
       </span>
     );
   }
   return (
-    <span className="shrink-0 rounded border border-emerald-400/50 bg-emerald-500/15 px-1 py-0 text-[8.5px] font-bold text-emerald-200">
-      🟢 1 Aksi
+    <span className="inline-flex items-center gap-0.5 shrink-0 rounded border border-emerald-400/50 bg-emerald-500/15 px-1 py-0 text-[8.5px] font-bold text-emerald-200">
+      <CircleDot className="size-2.5 shrink-0" /> 1 Aksi
     </span>
   );
 }
@@ -381,8 +406,6 @@ export function BattleMapTargetPopup({
     return a.name.localeCompare(b.name);
   });
 
-  const actionCtaLabel = !isDm && requireDmApproval ? "📨 Ajukan" : "🎲 Lempar";
-
   // Build concise remaining Spell Slot entries for Self popup header (e.g. `Lv1 (2/2) · Lv2 (1/2)`)
   const selfSpellSlotSummary =
     role === "self" && actorPc
@@ -439,14 +462,30 @@ export function BattleMapTargetPopup({
                 </button>
               )}
               <div className="min-w-0">
-                <p className="font-display text-xs font-bold text-gold-bright truncate">
-                  {role === "self"
-                    ? `⭐ ${actor.name} (Diri Sendiri)`
-                    : role === "ally"
-                      ? `🤝 ${target.name} (Sekutu)`
-                      : role === "dm_monster_vs_pc"
-                        ? `🐉 ${actor.name} → ${target.name}`
-                        : `🎯 ${target.name}`}
+                <p className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-gold-bright truncate">
+                  {role === "self" ? (
+                    <>
+                      <Star className="size-3.5 shrink-0 text-gold" />
+                      <span className="truncate">{actor.name} (Diri Sendiri)</span>
+                    </>
+                  ) : role === "ally" ? (
+                    <>
+                      <Handshake className="size-3.5 shrink-0 text-emerald-300" />
+                      <span className="truncate">{target.name} (Sekutu)</span>
+                    </>
+                  ) : role === "dm_monster_vs_pc" ? (
+                    <>
+                      <Flame className="size-3.5 shrink-0 text-crimson-soft" />
+                      <span className="truncate">
+                        {actor.name} → {target.name}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Target className="size-3.5 shrink-0 text-crimson-soft" />
+                      <span className="truncate">{target.name}</span>
+                    </>
+                  )}
                 </p>
                 <div className="mt-0.5 flex flex-wrap items-center gap-1 font-mono text-[9.5px]">
                   <Badge
@@ -458,9 +497,9 @@ export function BattleMapTargetPopup({
                   {role !== "self" && (
                     <Badge
                       variant="outline"
-                      className="border-sky-400/40 bg-sky-500/10 px-1 py-0 text-[9px] text-sky-200"
+                      className="inline-flex items-center gap-0.5 border-sky-400/40 bg-sky-500/10 px-1 py-0 text-[9px] text-sky-200"
                     >
-                      📏 {distanceSq} sq
+                      <Ruler className="size-2.5 shrink-0" /> {distanceSq} sq
                     </Badge>
                   )}
                   {role === "enemy" ? (
@@ -512,7 +551,7 @@ export function BattleMapTargetPopup({
           {role === "self" && selfSpellSlotSummary.length > 0 && (
             <div className="flex flex-wrap items-center gap-1 pt-0.5">
               <span className="inline-flex flex-wrap items-center gap-1 rounded-full border border-sky-400/45 bg-sky-500/12 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-sky-200">
-                ✨ Slot:{" "}
+                <Sparkles className="size-3 shrink-0 text-sky-300" /> Slot:{" "}
                 {selfSpellSlotSummary
                   .map((s) => `Lv${s.level} (${s.current}/${s.max})`)
                   .join(" · ")}
@@ -568,7 +607,7 @@ export function BattleMapTargetPopup({
                     >
                       <Swords className="size-5 text-gold-bright" />
                       <span className="font-display text-xs font-bold text-gold-bright">
-                        ⚔️ Senjata
+                        Senjata
                       </span>
                       <span className="text-[9.5px] text-ink-secondary">
                         {weaponRows.filter((w) => w.inRange).length} masuk jarak
@@ -582,7 +621,7 @@ export function BattleMapTargetPopup({
                     >
                       <Sparkles className="size-5 text-sky-300" />
                       <span className="font-display text-xs font-bold text-sky-200">
-                        ✨ Spell
+                        Spell
                       </span>
                       <span className="text-[9.5px] text-ink-secondary">
                         {spellRows.length > 0
@@ -602,8 +641,9 @@ export function BattleMapTargetPopup({
           {/* ═══ ENEMY STEP 2A: Scrollable Weapons List (In-Range Top, Dimmed Out-of-Range Below) ═══ */}
           {role === "enemy" && step === "weapons" && (
             <div className="space-y-1.5">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-gold-bright">
-                ⚔️ Pilih Senjata (Jarak target: {distanceSq} sq)
+              <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gold-bright">
+                <Swords className="size-3.5 shrink-0 text-gold" />
+                Pilih Senjata (Jarak target: {distanceSq} sq)
               </p>
               {weaponRows.map((w) => {
                 const blockedByAction = !isDm && actor.action_used;
@@ -620,10 +660,15 @@ export function BattleMapTargetPopup({
                     )}
                   >
                     <div className="min-w-0 flex-1 space-y-0.5">
-                      <p className="text-[11px] font-bold text-parchment truncate">
-                        {w.isRanged ? "🏹" : "🗡️"} {w.name}{" "}
+                      <p className="inline-flex items-center gap-1 text-[11px] font-bold text-parchment truncate">
+                        {w.isRanged ? (
+                          <Crosshair className="size-3.5 shrink-0 text-sky-300" />
+                        ) : (
+                          <Sword className="size-3.5 shrink-0 text-gold" />
+                        )}
+                        <span className="truncate">{w.name}</span>
                         {!w.isProficient && (
-                          <span className="text-[9px] text-amber-300">⚠️</span>
+                          <AlertTriangle className="size-3 shrink-0 text-amber-300" />
                         )}
                       </p>
                       <p className="font-mono text-[9.5px] text-ink-secondary">
@@ -656,11 +701,19 @@ export function BattleMapTargetPopup({
                             : "bg-abyss border border-border text-ink-muted opacity-70",
                         )}
                       >
-                        {isReadOnly
-                          ? "🔒"
-                          : blockedByAction
-                            ? "Aksi Habis"
-                            : actionCtaLabel}
+                        {isReadOnly ? (
+                          <Lock className="size-3.5 shrink-0" />
+                        ) : blockedByAction ? (
+                          "Aksi Habis"
+                        ) : !isDm && requireDmApproval ? (
+                          <>
+                            <Send className="size-3 shrink-0" /> Ajukan
+                          </>
+                        ) : (
+                          <>
+                            <Dices className="size-3.5 shrink-0" /> Lempar
+                          </>
+                        )}
                       </Button>
                     ) : (
                       <span className="shrink-0 rounded border border-border/60 bg-obsidian px-1.5 py-0.5 text-[9px] text-ink-muted">
@@ -676,8 +729,8 @@ export function BattleMapTargetPopup({
           {/* ═══ ENEMY STEP 2B: Scrollable Offensive / Debuff Spells ONLY ═══ */}
           {role === "enemy" && step === "spells" && (
             <div className="space-y-1.5">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
-                ✨ Spell Ofensif &amp; Debuff (Jarak target: {distanceSq} sq)
+              <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                <Sparkles className="size-3.5 shrink-0" /> Spell Ofensif &amp; Debuff (Jarak target: {distanceSq} sq)
               </p>
               {spellRows.length === 0 ? (
                 <p className="rounded border border-dashed border-border py-4 text-center text-[11px] text-ink-muted">
@@ -701,9 +754,13 @@ export function BattleMapTargetPopup({
                         <div className="flex flex-wrap items-center gap-1">
                           <SpellDetailTooltip
                             spell={spell}
-                            className="text-[11px] font-bold text-parchment hover:text-gold-bright"
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-parchment hover:text-gold-bright"
                           >
-                            {elig.economy === "bonus_action" ? "🟠 " : "✨ "}
+                            {elig.economy === "bonus_action" ? (
+                              <Zap className="size-3 shrink-0 text-amber-300" />
+                            ) : (
+                              <Sparkles className="size-3 shrink-0 text-sky-300" />
+                            )}
                             {spell.name}
                           </SpellDetailTooltip>
                           <span className="rounded bg-obsidian px-1 py-0 font-mono text-[9px] text-gold">
@@ -714,8 +771,8 @@ export function BattleMapTargetPopup({
                           {summary.effectLabel} · {maxSq} sq
                         </p>
                         {isFreeFavoredEnemy && (
-                          <p className="text-[9.5px] font-semibold text-emerald-300">
-                            🎯 Gratis Favored Enemy (sisa {feRemaining}/{feQuota}× · 0 Slot)
+                          <p className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-emerald-300">
+                            <Target className="size-3 shrink-0" /> Gratis Favored Enemy (sisa {feRemaining}/{feQuota}× · 0 Slot)
                           </p>
                         )}
                         {!inRange ? (
@@ -748,13 +805,19 @@ export function BattleMapTargetPopup({
                               : "bg-abyss border border-border text-ink-muted opacity-70",
                           )}
                         >
-                          {isReadOnly
-                            ? "🔒"
-                            : !elig.allowed
-                              ? "Terkunci"
-                              : !isDm && requireDmApproval
-                                ? "📨 Ajukan"
-                                : "✨ Rapal"}
+                          {isReadOnly ? (
+                            <Lock className="size-3.5 shrink-0" />
+                          ) : !elig.allowed ? (
+                            "Terkunci"
+                          ) : !isDm && requireDmApproval ? (
+                            <>
+                              <Send className="size-3 shrink-0" /> Ajukan
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles className="size-3 shrink-0" /> Rapal
+                            </>
+                          )}
                         </Button>
                       ) : (
                         <span className="shrink-0 rounded border border-border/60 bg-obsidian px-1.5 py-0.5 text-[9px] text-ink-muted">
@@ -773,8 +836,8 @@ export function BattleMapTargetPopup({
             <div className="space-y-2.5">
               {/* Heal & Buff Spells */}
               <div className="space-y-1.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                  💚 Spell Heal &amp; Buff Sekutu
+                <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                  <Heart className="size-3.5 shrink-0" /> Spell Heal &amp; Buff Sekutu
                 </p>
                 {spellRows.length === 0 ? (
                   <p className="rounded border border-dashed border-border py-2.5 text-center text-[10.5px] text-ink-muted">
@@ -796,9 +859,13 @@ export function BattleMapTargetPopup({
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <SpellDetailTooltip
                             spell={spell}
-                            className="text-[11px] font-bold text-parchment hover:text-gold-bright"
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-parchment hover:text-gold-bright"
                           >
-                            {elig.economy === "bonus_action" ? "🟠 " : "💚 "}
+                            {elig.economy === "bonus_action" ? (
+                              <Zap className="size-3 shrink-0 text-amber-300" />
+                            ) : (
+                              <Heart className="size-3 shrink-0 text-emerald-300" />
+                            )}
                             {spell.name}
                           </SpellDetailTooltip>
                           <p className="text-[9.5px] text-ink-secondary">
@@ -824,7 +891,13 @@ export function BattleMapTargetPopup({
                           }}
                           className="h-7 shrink-0 bg-emerald-rpg px-2.5 text-[10.5px] font-bold text-parchment hover:bg-emerald-rpg/90 disabled:opacity-45"
                         >
-                          {isReadOnly ? "🔒" : "✨ Rapal"}
+                          {isReadOnly ? (
+                            <Lock className="size-3.5 shrink-0" />
+                          ) : (
+                            <>
+                              <Sparkles className="size-3 shrink-0" /> Rapal
+                            </>
+                          )}
                         </Button>
                       </div>
                     );
@@ -832,10 +905,10 @@ export function BattleMapTargetPopup({
                 )}
               </div>
 
-              {/* 🧪 Give Potion to Ally (1 sq, including K.O.!) */}
+              {/* Give Potion to Ally (1 sq, including K.O.!) */}
               <div className="space-y-1.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-orange-300">
-                  🧪 Berikan Potion (🟠 Bonus Action · 1 sq)
+                <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-orange-300">
+                  <FlaskConical className="size-3.5 shrink-0" /> Berikan Potion (Bonus Action · 1 sq)
                 </p>
                 {consumables.length === 0 ? (
                   <p className="rounded border border-dashed border-border py-2 text-center text-[10.5px] text-ink-muted">
@@ -857,16 +930,19 @@ export function BattleMapTargetPopup({
                         )}
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="text-[11px] font-bold text-parchment truncate">
-                            🧪 {item.name} (×{item.quantity})
+                          <p className="inline-flex items-center gap-1 text-[11px] font-bold text-parchment truncate">
+                            <FlaskConical className="size-3.5 shrink-0 text-orange-300" />
+                            <span className="truncate">
+                              {item.name} (×{item.quantity})
+                            </span>
                           </p>
                           {!inPotionRange ? (
                             <p className="text-[9.5px] font-semibold text-crimson-soft">
                               Kurang {Math.max(1, distanceSq - 1)} sq
                             </p>
                           ) : target.hp_current <= 0 ? (
-                            <p className="text-[9.5px] text-emerald-300">
-                              💀 Langsung membangunkan {target.name}!
+                            <p className="inline-flex items-center gap-1 text-[9.5px] text-emerald-300">
+                              <Skull className="size-3 shrink-0" /> Langsung membangunkan {target.name}!
                             </p>
                           ) : null}
                         </div>
@@ -880,11 +956,13 @@ export function BattleMapTargetPopup({
                           }}
                           className="h-7 shrink-0 bg-orange-500 px-2.5 text-[10.5px] font-bold text-abyss hover:bg-orange-400 disabled:opacity-45"
                         >
-                          {isReadOnly
-                            ? "🔒"
-                            : bonusSpent
-                              ? "Bonus Habis"
-                              : "Berikan"}
+                          {isReadOnly ? (
+                            <Lock className="size-3.5 shrink-0" />
+                          ) : bonusSpent ? (
+                            "Bonus Habis"
+                          ) : (
+                            "Berikan"
+                          )}
                         </Button>
                       </div>
                     );
@@ -900,8 +978,8 @@ export function BattleMapTargetPopup({
               {/* Class Features with GlossaryTerm */}
               {classFeatures.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-gold-bright">
-                    ⭐ Fitur Khas {actorPc?.class_name ?? "Kelas"} (Lv {actorPc?.level ?? 1})
+                  <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gold-bright">
+                    <Star className="size-3.5 shrink-0 text-gold" /> Fitur Khas {actorPc?.class_name ?? "Kelas"} (Lv {actorPc?.level ?? 1})
                   </p>
                   {classFeatures.map((feat) => {
                     const cfUses = readClassFeatureUses(actor.notes);
@@ -951,7 +1029,7 @@ export function BattleMapTargetPopup({
                       >
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-1 text-[11px] font-bold text-parchment">
-                            <span>{feat.icon}</span>
+                            <RpgIcon name={feat.icon} className="size-3.5 text-gold" />
                             <GlossaryTerm term={glossKey} costBadge={quota.label}>
                               {feat.name}
                             </GlossaryTerm>
@@ -986,17 +1064,19 @@ export function BattleMapTargetPopup({
                               : "bg-gold text-abyss hover:bg-gold-bright",
                           )}
                         >
-                          {isRangerMarkSelfNotice
-                            ? "Tap Musuh"
-                            : isReadOnly
-                              ? "🔒"
-                              : smiteNoSlots
-                                ? "0 Slot"
-                                : quotaExhausted
-                                  ? quota.label
-                                  : economyBlocked
-                                    ? "Terpakai"
-                                    : "Pakai"}
+                          {isRangerMarkSelfNotice ? (
+                            "Tap Musuh"
+                          ) : isReadOnly ? (
+                            <Lock className="size-3.5 shrink-0" />
+                          ) : smiteNoSlots ? (
+                            "0 Slot"
+                          ) : quotaExhausted ? (
+                            quota.label
+                          ) : economyBlocked ? (
+                            "Terpakai"
+                          ) : (
+                            "Pakai"
+                          )}
                         </Button>
                       </div>
                     );
@@ -1007,8 +1087,8 @@ export function BattleMapTargetPopup({
               {/* Self Buff / Heal Spells */}
               {spellRows.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
-                    ✨ Buff &amp; Heal Diri
+                  <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                    <Sparkles className="size-3.5 shrink-0" /> Buff &amp; Heal Diri
                   </p>
                   {spellRows.map(({ spell, summary, elig }) => {
                     // Reaction spells (e.g. Shield, Absorb Elements) can be cast off-turn even when isReadOnly!
@@ -1050,7 +1130,13 @@ export function BattleMapTargetPopup({
                           }}
                           className="h-7 shrink-0 bg-sky-400 px-2.5 text-[10.5px] font-bold text-abyss hover:bg-sky-300 disabled:opacity-45"
                         >
-                          {isReadOnly ? "🔒" : "✨ Rapal"}
+                          {isReadOnly && elig.economy !== "reaction" ? (
+                            <Lock className="size-3.5 shrink-0" />
+                          ) : (
+                            <>
+                              <Sparkles className="size-3 shrink-0" /> Rapal
+                            </>
+                          )}
                         </Button>
                       </div>
                     );
@@ -1058,10 +1144,10 @@ export function BattleMapTargetPopup({
                 </div>
               )}
 
-              {/* 🧪 Drink Potion Self */}
+              {/* Drink Potion Self */}
               <div className="space-y-1.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-orange-300">
-                  🧪 Minum Potion (🟠 Bonus Action)
+                <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-orange-300">
+                  <FlaskConical className="size-3.5 shrink-0" /> Minum Potion (Bonus Action)
                 </p>
                 {consumables.length === 0 ? (
                   <p className="rounded border border-dashed border-border py-2 text-center text-[10.5px] text-ink-muted">
@@ -1077,8 +1163,11 @@ export function BattleMapTargetPopup({
                         className="flex items-center justify-between gap-2 rounded-lg border border-orange-400/45 bg-abyss/90 px-2.5 py-1.5"
                       >
                         <div className="min-w-0 flex-1 flex flex-wrap items-center gap-1">
-                          <p className="text-[11px] font-bold text-parchment truncate">
-                            🧪 {item.name} (×{item.quantity})
+                          <p className="inline-flex items-center gap-1 text-[11px] font-bold text-parchment truncate">
+                            <FlaskConical className="size-3.5 shrink-0 text-orange-300" />
+                            <span className="truncate">
+                              {item.name} (×{item.quantity})
+                            </span>
                           </p>
                           {renderActionEconomyBadge("bonus_action")}
                         </div>
@@ -1092,11 +1181,13 @@ export function BattleMapTargetPopup({
                           }}
                           className="h-7 shrink-0 bg-orange-500 px-2.5 text-[10.5px] font-bold text-abyss hover:bg-orange-400 disabled:opacity-45"
                         >
-                          {isReadOnly
-                            ? "🔒"
-                            : bonusSpent
-                              ? "Bonus Habis"
-                              : "Minum"}
+                          {isReadOnly ? (
+                            <Lock className="size-3.5 shrink-0" />
+                          ) : bonusSpent ? (
+                            "Bonus Habis"
+                          ) : (
+                            "Minum"
+                          )}
                         </Button>
                       </div>
                     );
@@ -1112,8 +1203,8 @@ export function BattleMapTargetPopup({
               {/* Active Buff / Debuff Warning Badges for DM attacking PC */}
               {dmAttackEffects.hints.length > 0 && (
                 <div className="rounded-lg border border-amber-400/45 bg-amber-500/10 p-2 space-y-1">
-                  <p className="text-[9.5px] font-bold uppercase tracking-wider text-amber-200">
-                    ⚠️ Efek Aktif Penyerang &amp; Target
+                  <p className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider text-amber-200">
+                    <AlertTriangle className="size-3 shrink-0" /> Efek Aktif Penyerang &amp; Target
                   </p>
                   <div className="flex flex-wrap gap-1">
                     {dmAttackEffects.hints.map((h) => (
@@ -1134,8 +1225,11 @@ export function BattleMapTargetPopup({
               {target.id !== actor.id && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-1">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-crimson-soft truncate">
-                      🐉 Senjata SRD {actor.name} ({distanceSq} sq)
+                    <p className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-crimson-soft truncate">
+                      <Flame className="size-3.5 shrink-0" />
+                      <span className="truncate">
+                        Senjata SRD {actor.name} ({distanceSq} sq)
+                      </span>
                     </p>
                     <div className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-abyss p-0.5">
                       {(
@@ -1179,8 +1273,13 @@ export function BattleMapTargetPopup({
                         )}
                       >
                         <div className="min-w-0 flex-1 space-y-0.5">
-                          <p className="text-[11px] font-bold text-parchment truncate">
-                            {w.isRanged ? "🏹" : "🗡️"} {w.name}
+                          <p className="inline-flex items-center gap-1 text-[11px] font-bold text-parchment truncate">
+                            {w.isRanged ? (
+                              <Crosshair className="size-3.5 shrink-0 text-sky-300" />
+                            ) : (
+                              <Sword className="size-3.5 shrink-0 text-crimson-soft" />
+                            )}
+                            <span className="truncate">{w.name}</span>
                           </p>
                           <p className="font-mono text-[9.5px] text-ink-secondary">
                             Hit {hitSign} · {w.damageDice} {w.damageType} · {w.rangeSq} sq
@@ -1206,7 +1305,7 @@ export function BattleMapTargetPopup({
                           }}
                           className="h-7 shrink-0 bg-crimson-rpg px-2.5 text-[10.5px] font-bold text-parchment hover:bg-crimson-rpg/90"
                         >
-                          🎲 Serang
+                          <Dices className="size-3.5 shrink-0" /> Serang
                         </Button>
                       </div>
                     );
@@ -1216,8 +1315,8 @@ export function BattleMapTargetPopup({
 
               {monsterSpells.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
-                    ✨ Spell Monster / Boss (Bebas Semua Level · 0 Slot)
+                  <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                    <Sparkles className="size-3.5 shrink-0" /> Spell Monster / Boss (Bebas Semua Level · 0 Slot)
                   </p>
                   {monsterSpells.map((sp) => {
                     const spRange = getSpellRangeSquares(sp.rangeText);
@@ -1235,8 +1334,9 @@ export function BattleMapTargetPopup({
                       >
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-1">
-                            <span className="text-[11px] font-bold text-parchment truncate">
-                              ✨ {sp.name}
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-parchment truncate">
+                              <Sparkles className="size-3 shrink-0 text-sky-300" />
+                              <span className="truncate">{sp.name}</span>
                             </span>
                             <span className="rounded bg-obsidian px-1 py-0 font-mono text-[9px] text-sky-300">
                               {sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`}
@@ -1266,7 +1366,7 @@ export function BattleMapTargetPopup({
                           }}
                           className="h-7 shrink-0 bg-sky-500 px-2.5 text-[10.5px] font-bold text-abyss hover:bg-sky-400"
                         >
-                          ✨ Rapal
+                          <Sparkles className="size-3 shrink-0" /> Rapal
                         </Button>
                       </div>
                     );
@@ -1286,7 +1386,7 @@ export function BattleMapTargetPopup({
                     }}
                     className="h-7 flex-1 border-gold/40 bg-abyss text-[10.5px] text-gold-bright"
                   >
-                    ⚙️ Serang Custom
+                    <Settings className="size-3.5 shrink-0" /> Serang Custom
                   </Button>
                 )}
                 {onDmEditCombatant && (
@@ -1300,7 +1400,7 @@ export function BattleMapTargetPopup({
                     }}
                     className="h-7 border-border bg-abyss text-[10.5px] text-parchment"
                   >
-                    ✏️ Edit Token
+                    <Pencil className="size-3.5 shrink-0" /> Edit Token
                   </Button>
                 )}
               </div>

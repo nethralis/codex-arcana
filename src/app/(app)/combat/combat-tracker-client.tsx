@@ -7,12 +7,18 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
+  Backpack,
+  BarChart3,
   BookOpen,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CircleAlert,
+  Clock,
   CopyPlus,
   Crosshair,
   Dices,
@@ -20,6 +26,7 @@ import {
   EyeOff,
   Flame,
   Footprints,
+  Handshake,
   Heart,
   Loader2,
   Lock,
@@ -29,6 +36,7 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   Shield,
@@ -43,6 +51,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { RpgIcon } from "@/components/ui/rpg-icon";
 import { toast } from "sonner";
 import type { CombatWorkspaceData } from "@/lib/data/combat-data";
 import type { CombatantKindEnum, EncounterCombatantRow } from "@/types/database";
@@ -4494,8 +4503,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
           {data.isDm && (sessionTabs.length > 1 || data.activeSessionNumber > 1) && (
             <div className="panel-stone rounded-md px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted mr-1">
-                  📖 Filter Sesi:
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-ink-muted mr-1">
+                  <BookOpen className="size-3.5 shrink-0 text-gold" /> Filter Sesi:
                 </span>
                 {sessionTabs.map((tab) => {
                   const isSelectedTab = selectedSessionFilter === tab.sessionNumber;
@@ -4849,7 +4858,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           : "text-ink-secondary hover:text-parchment",
                       )}
                     >
-                      <span>🛡️ Fase Formasi</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Shield className="size-3.5 shrink-0" /> Fase Formasi
+                      </span>
                       {activeEncounter.status === "prep" && (
                         <span
                           className={cn(
@@ -4875,7 +4886,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           : "text-ink-secondary hover:text-parchment",
                       )}
                     >
-                      <span>⚔️ Fase Pertarungan</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Swords className="size-3.5 shrink-0" /> Fase Pertarungan
+                      </span>
                       {activeEncounter.status === "active" && (
                         <span className="size-1.5 rounded-full bg-emerald-200 animate-pulse" />
                       )}
@@ -4985,8 +4998,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           title="Progres Initiative Party (Fase Formasi)"
                           description={`Menunjukkan ${partyInitReadyCount} dari ${partyInitTotalCount} pemain party sudah melempar Initiative untuk menentukan urutan giliran Ronde 1. Nilai otomatis ter-update real-time saat pemain melempar dadu.`}
                           rule="1d20 + DEX Mod · Urutan tertinggi jalan duluan"
+                          className="inline-flex items-center gap-1"
                         >
-                          🎲 Init: {partyInitReadyCount}/{partyInitTotalCount} Siap
+                          <Dices className="size-3.5 shrink-0" /> Init: {partyInitReadyCount}/{partyInitTotalCount} Siap
                         </GlossaryTerm>
                       </Badge>
 
@@ -5091,7 +5105,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
 
                       <div className="inline-flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-abyss px-2.5 py-1 text-[11px] text-parchment">
                         <label className="inline-flex items-center gap-1.5 font-medium cursor-pointer">
-                          <span>⏱️ Timer</span>
+                          <Clock className="size-3.5 shrink-0 text-gold" />
+                          <span>Timer</span>
                           <Switch
                             checked={turnTimerEnabled}
                             onCheckedChange={(checked) =>
@@ -5173,7 +5188,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                 onClick={handleResetTurnTimer}
                                 className="h-6 px-2 text-[10px] border-sky-500/40 bg-sky-950/50 text-sky-200 hover:bg-sky-900/60"
                               >
-                                🔄 Reset
+                                <RefreshCw className="size-3 shrink-0" /> Reset
                               </Button>
                             </ActionTooltip>
                           </>
@@ -5223,7 +5238,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                     : "border-crimson-rpg/55 bg-crimson-rpg/15 text-crimson-soft hover:bg-crimson-rpg hover:text-parchment",
                                 )}
                               >
-                                <Skull className="size-3.5" /> 💀 Game Over
+                                <Skull className="size-3.5" /> Game Over
                               </Button>
                             </ActionTooltip>
                           );
@@ -5404,8 +5419,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   <div className="rounded-lg border border-amber-400/60 bg-gradient-to-r from-[#2c1a0e] via-obsidian to-[#191524] p-3 text-xs space-y-2 shadow-lg">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="font-display text-sm font-bold text-amber-300">
-                          🔥 Saving Throw Spell: {pendingSpellSave.spellName} (DC{" "}
+                        <p className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-amber-300">
+                          <Flame className="size-4 shrink-0 text-amber-400" /> Saving Throw Spell: {pendingSpellSave.spellName} (DC{" "}
                           {pendingSpellSave.spellSaveDc} ·{" "}
                           {pendingSpellSave.saveAbility.toUpperCase()})
                         </p>
@@ -5445,7 +5460,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                 : "border border-amber-400/50 bg-obsidian text-amber-200 hover:bg-amber-500/20",
                             )}
                           >
-                            🎲 Roll Save: {mon.name}
+                            <Dices className="size-3.5 shrink-0" /> Roll Save: {mon.name}
                           </Button>
                         ))}
                     </div>
@@ -6167,8 +6182,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                             );
                             if (!incap) return null;
                             return (
-                              <div className="rounded border border-crimson-soft/70 bg-crimson-rpg/20 px-3 py-1.5 text-xs font-semibold text-red-100">
-                                ⚠️ Tidak bisa beraksi ({incap}) saat giliran ini!
+                              <div className="inline-flex items-center gap-1.5 rounded border border-crimson-soft/70 bg-crimson-rpg/20 px-3 py-1.5 text-xs font-semibold text-red-100">
+                                <AlertTriangle className="size-3.5 shrink-0 text-amber-300" /> Tidak bisa beraksi ({incap}) saat giliran ini!
                               </div>
                             );
                           })()}
@@ -6233,7 +6248,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                                 "opacity-55",
                                             )}
                                           >
-                                            <span>{act.emoji}</span>
+                                            <RpgIcon name={act.emoji} className="size-3.5 text-gold" />
                                             <span>{act.labelId}</span>
                                           </button>
                                         </PopoverTrigger>
@@ -6250,8 +6265,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                         className="w-64 sm:w-72 border-gold/50 bg-obsidian text-parchment p-2.5 space-y-2 text-xs"
                                       >
                                         <div className="flex items-center justify-between gap-2">
-                                          <p className="font-display font-bold text-gold-bright text-xs min-w-0">
-                                            🤝 Pilih Rekan yang Dibantu
+                                          <p className="inline-flex items-center gap-1.5 font-display font-bold text-gold-bright text-xs min-w-0">
+                                            <Handshake className="size-3.5 shrink-0 text-gold" /> Pilih Rekan yang Dibantu
                                           </p>
                                           <button
                                             type="button"
@@ -6340,7 +6355,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                         !data.isDm && comb.action_used && "opacity-55",
                                       )}
                                     >
-                                      <span>{act.emoji}</span>
+                                      <RpgIcon name={act.emoji} className="size-3.5 text-gold" />
                                       <span>{act.labelId}</span>
                                     </button>
                                     <GlossaryTerm
@@ -6372,7 +6387,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                   onClick={() => handleStepTurn("next")}
                                   className="ml-auto bg-emerald-rpg text-parchment font-bold hover:bg-emerald-rpg/90 h-6 px-2 text-[10.5px]"
                                 >
-                                  ✅ Akhiri Giliran
+                                  <CheckCircle2 className="size-3.5 shrink-0" /> Akhiri Giliran
                                 </Button>
                               )}
                             </div>
@@ -6416,7 +6431,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                     onClick={() => handleRollDeathSave(comb)}
                                     className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 shadow-sm"
                                   >
-                                    💀 Lempar Death Save (1d20)
+                                    <Skull className="size-3.5 shrink-0" /> Lempar Death Save (1d20)
                                   </Button>
                                 )}
                               <div className="flex items-center gap-1">
@@ -6487,9 +6502,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
               <Flame className="size-5" /> Penyusun Encounter
               <Badge
                 variant="outline"
-                className="border-gold/50 bg-gold/15 font-mono text-[11px] text-gold-bright"
+                className="inline-flex items-center gap-1 border-gold/50 bg-gold/15 font-mono text-[11px] text-gold-bright"
               >
-                📖 Sesi{" "}
+                <BookOpen className="size-3 shrink-0" /> Sesi{" "}
                 {selectedSessionFilter === "all"
                   ? data.activeSessionNumber
                   : selectedSessionFilter}
@@ -6549,8 +6564,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 className="mt-0.5 size-4 accent-gold shrink-0"
               />
               <span className="min-w-0 space-y-0.5 text-xs">
-                <span className="block font-semibold text-parchment">
-                  🛡️ Gunakan{" "}
+                <span className="inline-flex items-center gap-1 font-semibold text-parchment">
+                  <Shield className="size-3.5 shrink-0 text-gold" /> Gunakan{" "}
                   <GlossaryTerm term="fase_formasi" className="text-gold-bright">
                     Fase Formasi
                   </GlossaryTerm>
@@ -6934,8 +6949,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                           options={targetOptions}
                         />
                         {!data.isDm && selectedOpt?.disabled && (
-                          <p className="text-[10.5px] font-medium text-crimson-soft">
-                            🔴 Target di luar jangkauan senjata ({weaponSpec.rangeSummary}). Dekati musuh atau ganti senjata jarak jauh.
+                          <p className="inline-flex items-center gap-1 text-[10.5px] font-medium text-crimson-soft">
+                            <CircleAlert className="size-3.5 shrink-0" /> Target di luar jangkauan senjata ({weaponSpec.rangeSummary}). Dekati musuh atau ganti senjata jarak jauh.
                           </p>
                         )}
                       </>
@@ -6956,8 +6971,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                     if (dmEffects.hints.length === 0) return null;
                     return (
                       <div className="rounded-lg border border-amber-400/45 bg-amber-500/10 p-2 space-y-1">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-amber-200">
-                          ⚠️ Buff / Kondisi Aktif Penyerang &amp; Target
+                        <p className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                          <AlertTriangle className="size-3.5 shrink-0" /> Buff / Kondisi Aktif Penyerang &amp; Target
                         </p>
                         <div className="flex flex-wrap gap-1">
                           {dmEffects.hints.map((h) => (
@@ -7327,24 +7342,25 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 <div className="grid grid-cols-4 gap-1 rounded-md border border-border bg-abyss p-1 text-[10.5px]">
                   {(
                     [
-                      ["combat", "⚔️ Combat & Token"],
-                      ["bag", "🎒 Inventori"],
-                      ["spells", "✨ Spell & Slot"],
-                      ["stats", "📊 Stats & Koin"],
+                      ["combat", "Combat & Token", Swords],
+                      ["bag", "Inventori", Backpack],
+                      ["spells", "Spell & Slot", Sparkles],
+                      ["stats", "Stats & Koin", BarChart3],
                     ] as const
-                  ).map(([key, label]) => (
+                  ).map(([key, label, TabIcon]) => (
                     <button
                       key={key}
                       type="button"
                       onClick={() => setEditModalTab(key)}
                       className={cn(
-                        "rounded px-1.5 py-1.5 font-semibold transition-colors truncate",
+                        "inline-flex items-center justify-center gap-1 rounded px-1.5 py-1.5 font-semibold transition-colors truncate",
                         editModalTab === key
                           ? "bg-gold text-abyss shadow-sm"
                           : "text-ink-secondary hover:text-parchment",
                       )}
                     >
-                      {label}
+                      <TabIcon className="size-3.5 shrink-0" />
+                      <span className="truncate">{label}</span>
                     </button>
                   ))}
                 </div>
@@ -7504,7 +7520,9 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                         checked={editConcentrating}
                         onCheckedChange={setEditConcentrating}
                       />
-                      <span>✨ Konsentrasi Aktif</span>
+                      <span className="inline-flex items-center gap-1">
+                        <Sparkles className="size-3.5 shrink-0 text-gold" /> Konsentrasi Aktif
+                      </span>
                     </label>
                     <Button
                       type="button"
@@ -7524,7 +7542,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                       }}
                       className="border-emerald-400/50 bg-emerald-500/10 text-emerald-soft hover:bg-emerald-500/20 h-6 px-2 text-[10.5px]"
                     >
-                      🔄 Reset Aksi / Bonus / Reaksi &amp; Death Saves
+                      <RefreshCw className="size-3 shrink-0" /> Reset Aksi / Bonus / Reaksi &amp; Death Saves
                     </Button>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
@@ -7911,8 +7929,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                             options={spellTargetOptions}
                           />
                           {blockedSpellTarget && (
-                            <p className="text-[10.5px] font-medium text-crimson-soft">
-                              🔴 Target di luar jangkauan spell ({spellRangeSpec.label}).
+                            <p className="inline-flex items-center gap-1 text-[10.5px] font-medium text-crimson-soft">
+                              <CircleAlert className="size-3.5 shrink-0" /> Target di luar jangkauan spell ({spellRangeSpec.label}).
                             </p>
                           )}
                         </div>
@@ -8022,8 +8040,8 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   : "fixed bottom-5 left-1/2 -translate-x-1/2",
               )}
             >
-              <p className="font-semibold leading-snug text-parchment">
-                ⚔️{" "}
+              <p className="inline-flex flex-wrap items-center gap-1 font-semibold leading-snug text-parchment">
+                <Swords className="size-3.5 shrink-0 text-crimson-soft" />
                 <span className="text-gold-bright">{oa.moverName}</span>{" "}
                 menjauh dari{" "}
                 <span className="text-crimson-soft">{oa.enemyName}</span>! Beri{" "}
@@ -8062,7 +8080,7 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                   }}
                   className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 h-7 px-3 text-[11px]"
                 >
-                  ⚔️ Ya, Serang
+                  <Swords className="size-3.5 shrink-0" /> Ya, Serang
                 </Button>
               </div>
             </div>

@@ -433,7 +433,7 @@ export function FloatingMiniMap({
               className="h-9 rounded-full border border-gold/60 bg-obsidian/95 px-3.5 text-gold-bright shadow-[0_8px_28px_-6px_rgba(0,0,0,0.85)] backdrop-blur-md hover:bg-gold hover:text-abyss font-semibold"
             >
               <MapIcon className="size-3.5" />
-              <span className="text-xs">🗺️ {locale === "en" ? "Map" : "Peta"}</span>
+              <span className="text-xs">{locale === "en" ? "Map" : "Peta"}</span>
             </Button>
           </ActionTooltip>
         ) : mode === "default" ? (
@@ -853,11 +853,11 @@ export function FloatingMiniMap({
                         });
                       }}
                       options={[
-                        { value: "location", label: "📍 Lokasi" },
-                        { value: "npc", label: "👤 NPC" },
-                        { value: "trap", label: "⚠️ Jebakan" },
-                        { value: "loot", label: "💎 Loot / Harta" },
-                        { value: "combat", label: "⚔️ Combat / Musuh" },
+                        { value: "location", label: "Lokasi" },
+                        { value: "npc", label: "NPC" },
+                        { value: "trap", label: "Jebakan" },
+                        { value: "loot", label: "Loot / Harta" },
+                        { value: "combat", label: "Combat / Musuh" },
                       ]}
                     />
                     <FantasySelect

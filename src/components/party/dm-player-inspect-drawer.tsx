@@ -976,8 +976,8 @@ export function DmPlayerInspectDrawer({
                         className="flex items-start justify-between gap-2 rounded border border-emerald-rpg/40 bg-emerald-950/20 px-2.5 py-2"
                       >
                         <div className="min-w-0">
-                          <p className="font-semibold text-emerald-soft">
-                            🐾 {c.name}
+                          <p className="inline-flex items-center gap-1.5 font-semibold text-emerald-soft">
+                            <PawPrint className="size-3.5 shrink-0 text-gold" /> {c.name}
                           </p>
                           {c.description && (
                             <p className="text-[10.5px] text-ink-secondary">

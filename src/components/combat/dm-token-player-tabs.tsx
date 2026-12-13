@@ -678,8 +678,9 @@ export function DmTokenPlayerTabs({
                 key={c.id}
                 className="flex items-center justify-between gap-2 rounded border border-border/70 bg-obsidian px-2 py-1"
               >
-                <span className="font-medium text-parchment truncate">
-                  🐾 {c.name}
+                <span className="inline-flex items-center gap-1.5 font-medium text-parchment truncate">
+                  <PawPrint className="size-3.5 shrink-0 text-gold" />
+                  <span className="truncate">{c.name}</span>
                 </span>
                 <Button
                   type="button"

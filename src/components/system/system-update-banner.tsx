@@ -213,7 +213,7 @@ export function SystemUpdateBanner() {
           <div className="flex min-w-0 items-center gap-2">
             <Sparkles className="size-3.5 shrink-0 text-gold-bright" />
             <span className="truncate font-medium">
-              ✨ Versi baru Codex Arcana tersedia
+              Versi baru Codex Arcana tersedia
               {updateAvailable.version &&
               updateAvailable.version !== APP_VERSION
                 ? ` (v${updateAvailable.version})`

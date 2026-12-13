@@ -3,12 +3,14 @@
 import { useEffect, useState, useTransition } from "react";
 import {
   CheckCircle2,
+  CheckSquare,
   Clock,
   Dices,
   Loader2,
   Lock,
   Send,
   ShieldCheck,
+  Square,
   Swords,
   Users,
   X,
@@ -283,7 +285,11 @@ export function DmSkillCheckDialog({
                             : "border-border bg-obsidian text-ink-muted hover:text-parchment",
                       )}
                     >
-                      <span>{checked ? "☑" : "☐"}</span>
+                      {checked ? (
+                        <CheckSquare className="size-3.5 shrink-0 text-gold" />
+                      ) : (
+                        <Square className="size-3.5 shrink-0 text-ink-muted" />
+                      )}
                       <span className="max-w-[130px] truncate">
                         {m.characterName ?? m.displayName}
                       </span>

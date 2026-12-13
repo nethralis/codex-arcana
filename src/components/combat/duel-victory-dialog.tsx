@@ -44,11 +44,11 @@ export function DuelVictoryDialog({
           <div className="mx-auto flex size-14 items-center justify-center rounded-full border-2 border-gold bg-gold/20 text-gold-bright shadow-[0_0_24px_rgba(212,175,55,0.45)]">
             <Trophy className="size-7" />
           </div>
-          <Badge className="mx-auto w-fit border border-gold/50 bg-gold/15 text-gold-bright text-[10.5px] font-bold tracking-wider uppercase">
-            ⚔️ Duel 1v1 Selesai · Non-Lethal Sparring
+          <Badge className="mx-auto w-fit inline-flex items-center gap-1 border border-gold/50 bg-gold/15 text-gold-bright text-[10.5px] font-bold tracking-wider uppercase">
+            <Swords className="size-3 shrink-0" /> Duel 1v1 Selesai · Non-Lethal Sparring
           </Badge>
-          <DialogTitle className="font-display text-2xl font-bold text-gold-bright">
-            🏆 Pemenang Duel: {payload.winnerName}!
+          <DialogTitle className="inline-flex items-center justify-center gap-2 font-display text-2xl font-bold text-gold-bright">
+            <Trophy className="size-5 shrink-0 text-gold" /> Pemenang Duel: {payload.winnerName}!
           </DialogTitle>
           <DialogDescription className="text-xs text-ink-secondary leading-relaxed">
             <strong className="text-parchment">{payload.loserName}</strong> tumbang

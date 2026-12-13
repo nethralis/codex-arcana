@@ -1,7 +1,21 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { BookOpen, Search, Shield, Swords } from "lucide-react";
+import {
+  Backpack,
+  BookOpen,
+  Coins,
+  Crosshair,
+  Layers,
+  Ruler,
+  Scale,
+  Search,
+  Shield,
+  Skull,
+  Sparkles,
+  Sword,
+  Swords,
+} from "lucide-react";
 import type { SpellbookPageData } from "@/lib/data/character-data";
 import type { MonsterCompendiumData } from "@/lib/data/combat-data";
 import type { ContentSourceRow, ItemRow } from "@/types/database";
@@ -105,21 +119,26 @@ export function CompendiumClient({
 
       <Tabs defaultValue="spells" className="space-y-5">
         <TabsList className="flex h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto no-scrollbar bg-obsidian border border-border p-1">
-          <TabsTrigger value="spells" className="shrink-0 text-xs">
+          <TabsTrigger value="spells" className="shrink-0 inline-flex items-center gap-1.5 text-xs">
+            <Sparkles className="size-3.5 shrink-0 text-gold" />
             {t.compendium.spellsTab} ({spellbookData.spells.length})
           </TabsTrigger>
           {canViewMonsters && monsterData && (
-            <TabsTrigger value="monsters" className="shrink-0 text-xs">
+            <TabsTrigger value="monsters" className="shrink-0 inline-flex items-center gap-1.5 text-xs">
+              <Skull className="size-3.5 shrink-0 text-gold" />
               {t.compendium.monstersTab} ({monsterData.monsters.length})
             </TabsTrigger>
           )}
-          <TabsTrigger value="equipment" className="shrink-0 text-xs">
+          <TabsTrigger value="equipment" className="shrink-0 inline-flex items-center gap-1.5 text-xs">
+            <Backpack className="size-3.5 shrink-0 text-gold" />
             {t.compendium.equipmentTab} ({items.length})
           </TabsTrigger>
-          <TabsTrigger value="handbook" className="shrink-0 text-xs">
-            ⚔️ Senjata &amp; Zirah ({SRD_WEAPONS_CATALOG.length + SRD_ARMOR_CATALOG.length})
+          <TabsTrigger value="handbook" className="shrink-0 inline-flex items-center gap-1.5 text-xs">
+            <Swords className="size-3.5 shrink-0 text-gold" />
+            Senjata &amp; Zirah ({SRD_WEAPONS_CATALOG.length + SRD_ARMOR_CATALOG.length})
           </TabsTrigger>
-          <TabsTrigger value="rules" className="shrink-0 text-xs">
+          <TabsTrigger value="rules" className="shrink-0 inline-flex items-center gap-1.5 text-xs">
+            <BookOpen className="size-3.5 shrink-0 text-gold" />
             {t.compendium.rulesTab}
           </TabsTrigger>
         </TabsList>
@@ -182,23 +201,24 @@ export function CompendiumClient({
               <div className="flex flex-wrap gap-1.5">
                 {(
                   [
-                    ["all", "Semua"],
-                    ["melee", "🗡️ Melee"],
-                    ["ranged", "🏹 Ranged"],
-                    ["armor", "🛡️ Zirah & Perisai"],
+                    ["all", "Semua", Layers],
+                    ["melee", "Melee", Sword],
+                    ["ranged", "Ranged", Crosshair],
+                    ["armor", "Zirah & Perisai", Shield],
                   ] as const
-                ).map(([k, lbl]) => (
+                ).map(([k, lbl, FilterIcon]) => (
                   <button
                     key={k}
                     type="button"
                     onClick={() => setHandbookFilter(k)}
                     className={cn(
-                      "rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors",
+                      "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors",
                       handbookFilter === k
                         ? "border-gold bg-gold text-abyss"
                         : "border-border bg-abyss text-ink-secondary hover:text-parchment",
                     )}
                   >
+                    <FilterIcon className="size-3.5 shrink-0" />
                     {lbl}
                   </button>
                 ))}
@@ -218,8 +238,13 @@ export function CompendiumClient({
                     className="panel-stone rounded-md p-3.5 space-y-1.5 text-xs"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-display text-sm font-bold text-parchment">
-                        {w.isRanged ? "🏹" : "🗡️"} {w.name}
+                      <span className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-parchment">
+                        {w.isRanged ? (
+                          <Crosshair className="size-3.5 shrink-0 text-sky-300" />
+                        ) : (
+                          <Sword className="size-3.5 shrink-0 text-gold" />
+                        )}
+                        {w.name}
                       </span>
                       <Badge
                         variant="outline"
@@ -233,8 +258,8 @@ export function CompendiumClient({
                         {w.damageDice} {w.damageType}
                       </span>
                       <GlossaryTerm term="sq" className="no-underline">
-                        <span className="rounded bg-sky-500/15 border border-sky-400/40 px-1.5 py-0.5 text-sky-200 font-bold">
-                          📏 {w.rangeSq} sq
+                        <span className="inline-flex items-center gap-1 rounded bg-sky-500/15 border border-sky-400/40 px-1.5 py-0.5 text-sky-200 font-bold">
+                          <Ruler className="size-3 shrink-0" /> {w.rangeSq} sq
                         </span>
                       </GlossaryTerm>
                     </div>
@@ -256,8 +281,14 @@ export function CompendiumClient({
                         })}
                       </div>
                     )}
-                    <p className="font-mono text-[10.5px] text-ink-muted pt-0.5">
-                      💰 {w.costGp} GP · ⚖️ {w.weightLb} lb
+                    <p className="inline-flex items-center gap-2 font-mono text-[10.5px] text-ink-muted pt-0.5">
+                      <span className="inline-flex items-center gap-1">
+                        <Coins className="size-3 shrink-0 text-gold" /> {w.costGp} GP
+                      </span>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-1">
+                        <Scale className="size-3 shrink-0" /> {w.weightLb} lb
+                      </span>
                     </p>
                   </div>
                 ))}
@@ -277,8 +308,8 @@ export function CompendiumClient({
                     className="panel-stone rounded-md p-3.5 space-y-1.5 text-xs"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-display text-sm font-bold text-parchment">
-                        🛡️ {a.name}
+                      <span className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-parchment">
+                        <Shield className="size-3.5 shrink-0 text-gold" /> {a.name}
                       </span>
                       <Badge
                         variant="outline"
@@ -302,8 +333,14 @@ export function CompendiumClient({
                         </span>
                       )}
                     </div>
-                    <p className="font-mono text-[10.5px] text-ink-muted">
-                      💰 {a.costGp} GP · ⚖️ {a.weightLb} lb
+                    <p className="inline-flex items-center gap-2 font-mono text-[10.5px] text-ink-muted">
+                      <span className="inline-flex items-center gap-1">
+                        <Coins className="size-3 shrink-0 text-gold" /> {a.costGp} GP
+                      </span>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-1">
+                        <Scale className="size-3 shrink-0" /> {a.weightLb} lb
+                      </span>
                     </p>
                   </div>
                 ))}

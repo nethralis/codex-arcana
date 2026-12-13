@@ -571,8 +571,8 @@ export function BossVictoryDialog({
                         <Crown className="size-4" />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-[9.5px] font-bold uppercase tracking-wider text-gold">
-                          👑 MVP Pertarungan
+                        <p className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider text-gold">
+                          <Crown className="size-3 shrink-0" /> MVP Pertarungan
                         </p>
                         <p className="font-display text-sm font-bold text-parchment truncate">
                           {victory.mvpCharacterName}
@@ -637,9 +637,9 @@ export function BossVictoryDialog({
                             >
                               <div className="flex items-center justify-between gap-1.5">
                                 <div className="flex items-center gap-1.5 min-w-0">
-                                  <span className="font-display text-xs font-bold text-parchment truncate">
-                                    {isMvp ? "👑 " : ""}
-                                    {st.characterName}
+                                  <span className="inline-flex items-center gap-1 font-display text-xs font-bold text-parchment truncate">
+                                    {isMvp && <Crown className="size-3 shrink-0 text-gold" />}
+                                    <span className="truncate">{st.characterName}</span>
                                   </span>
                                   {st.className && (
                                     <span className="text-[9.5px] text-ink-muted truncate">
@@ -850,8 +850,8 @@ export function BossVictoryDialog({
 
                               <div className="shrink-0">
                                 {isDm ? (
-                                  <Badge className="border border-gold/45 bg-gold/15 text-gold-bright text-[9.5px]">
-                                    👑 MVP: {victory.mvpCharacterName ?? "MVP"}
+                                  <Badge className="inline-flex items-center gap-1 border border-gold/45 bg-gold/15 text-gold-bright text-[9.5px]">
+                                    <Crown className="size-3 shrink-0" /> MVP: {victory.mvpCharacterName ?? "MVP"}
                                   </Badge>
                                 ) : check.reason === "already_claimed" ? (
                                   <Badge className="bg-emerald-rpg text-parchment font-semibold text-[9.5px]">
@@ -1068,9 +1068,13 @@ export function BossVictoryDialog({
                     </div>
                     <Progress value={pct} className="h-2" />
                     <p className="text-[11px] text-ink-muted">
-                      {canClaimNow
-                        ? "✅ Kapasitas sudah cukup! Klik tombol di bawah untuk mengklaim loot."
-                        : `Masih kelebihan ${overBy} lb — buang minimal ${overBy} lb lagi.`}
+                      {canClaimNow ? (
+                        <span className="inline-flex items-center gap-1 text-emerald-300">
+                          <Check className="size-3.5 shrink-0" /> Kapasitas sudah cukup! Klik tombol di bawah untuk mengklaim loot.
+                        </span>
+                      ) : (
+                        `Masih kelebihan ${overBy} lb — buang minimal ${overBy} lb lagi.`
+                      )}
                     </p>
                   </div>
 

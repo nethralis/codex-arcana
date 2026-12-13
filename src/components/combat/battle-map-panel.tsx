@@ -2,12 +2,24 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  Brain,
+  Check,
+  CircleDot,
+  Clock,
   CopyPlus,
   Crosshair,
   Crown,
+  Dices,
   Eye,
   EyeOff,
+  Flag,
+  Footprints,
+  Hand,
+  Hourglass,
   Image as ImageIcon,
+  Lightbulb,
+  Lock,
   Maximize2,
   Minimize2,
   Move,
@@ -15,13 +27,21 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  Send,
   Shield,
   Skull,
+  Sparkles,
+  Star,
+  Sword,
+  Swords,
+  Target,
   Trash2,
   X,
+  Zap,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { ConditionIcon, RpgIcon, type RpgIconName } from "@/components/ui/rpg-icon";
 import { toast } from "sonner";
 import type {
   EncounterWithCombatants,
@@ -329,25 +349,25 @@ function computeDefaultTokenPos(
 /** Compact status/condition icon badges pinned to the corner of Battle Map tokens */
 const BASIC_ACTION_MINI_CONFIRM_COPY: Record<
   CombatBasicActionType,
-  { emoji: string; label: string; shortDesc: string }
+  { icon: RpgIconName; label: string; shortDesc: string }
 > = {
   dash: {
-    emoji: "🏃",
+    icon: "footprints",
     label: "Dash",
     shortDesc: "Gandakan jarak gerakmu (2× sq) pada giliran ini.",
   },
   dodge: {
-    emoji: "🛡️",
+    icon: "shield",
     label: "Dodge",
     shortDesc: "Serangan musuh ke arahmu jadi Disadvantage hingga giliran berikutnya.",
   },
   disengage: {
-    emoji: "🌀",
+    icon: "wind",
     label: "Disengage",
     shortDesc: "Mundur aman tanpa memicu Opportunity Attack dari musuh terdekat.",
   },
   help: {
-    emoji: "🤝",
+    icon: "handshake",
     label: "Help",
     shortDesc: "Bantu 1 sekutu agar mendapat Advantage pada serangan berikutnya.",
   },
@@ -355,38 +375,36 @@ const BASIC_ACTION_MINI_CONFIRM_COPY: Record<
 
 const TOKEN_CONDITION_BADGE_MAP: Record<
   string,
-  { icon: string; ringClass: string; label: string }
+  { ringClass: string; label: string }
 > = {
-  poisoned: { icon: "☠️", ringClass: "border-purple-400 bg-purple-950/95", label: "Poisoned" },
-  stunned: { icon: "⚡", ringClass: "border-yellow-400 bg-yellow-950/95", label: "Stunned" },
-  paralyzed: { icon: "🧊", ringClass: "border-yellow-300 bg-yellow-950/95", label: "Paralyzed" },
-  prone: { icon: "⬇️", ringClass: "border-orange-400 bg-orange-950/95", label: "Prone" },
-  bleeding: { icon: "🩸", ringClass: "border-red-400 bg-red-950/95", label: "Bleeding" },
-  blinded: { icon: "🙈", ringClass: "border-slate-300 bg-slate-900/95", label: "Blinded" },
-  frightened: { icon: "😱", ringClass: "border-orange-400 bg-orange-950/95", label: "Frightened" },
-  restrained: { icon: "⛓️", ringClass: "border-orange-400 bg-orange-950/95", label: "Restrained" },
-  grappled: { icon: "🤼", ringClass: "border-orange-300 bg-orange-950/95", label: "Grappled" },
-  incapacitated: { icon: "💫", ringClass: "border-yellow-400 bg-yellow-950/95", label: "Incapacitated" },
-  invisible: { icon: "👻", ringClass: "border-sky-300 bg-sky-950/95", label: "Invisible" },
-  charmed: { icon: "💜", ringClass: "border-pink-400 bg-pink-950/95", label: "Charmed" },
-  deafened: { icon: "🔇", ringClass: "border-slate-400 bg-slate-900/95", label: "Deafened" },
-  exhaustion: { icon: "🥵", ringClass: "border-amber-500 bg-amber-950/95", label: "Exhaustion" },
-  stabilized: { icon: "🩹", ringClass: "border-emerald-400 bg-emerald-950/95", label: "Stabilized" },
-  dashing: { icon: "💨", ringClass: "border-sky-400 bg-sky-950/95", label: "Dashing" },
-  dodging: { icon: "🛡️", ringClass: "border-emerald-400 bg-emerald-950/95", label: "Dodging" },
-  disengaging: { icon: "🕊️", ringClass: "border-sky-300 bg-sky-950/95", label: "Disengaging" },
-  helped: { icon: "🤝", ringClass: "border-gold bg-obsidian/95", label: "Helped" },
+  poisoned: { ringClass: "border-purple-400 bg-purple-950/95", label: "Poisoned" },
+  stunned: { ringClass: "border-yellow-400 bg-yellow-950/95", label: "Stunned" },
+  paralyzed: { ringClass: "border-yellow-300 bg-yellow-950/95", label: "Paralyzed" },
+  prone: { ringClass: "border-orange-400 bg-orange-950/95", label: "Prone" },
+  bleeding: { ringClass: "border-red-400 bg-red-950/95", label: "Bleeding" },
+  blinded: { ringClass: "border-slate-300 bg-slate-900/95", label: "Blinded" },
+  frightened: { ringClass: "border-orange-400 bg-orange-950/95", label: "Frightened" },
+  restrained: { ringClass: "border-orange-400 bg-orange-950/95", label: "Restrained" },
+  grappled: { ringClass: "border-orange-300 bg-orange-950/95", label: "Grappled" },
+  incapacitated: { ringClass: "border-yellow-400 bg-yellow-950/95", label: "Incapacitated" },
+  invisible: { ringClass: "border-sky-300 bg-sky-950/95", label: "Invisible" },
+  charmed: { ringClass: "border-pink-400 bg-pink-950/95", label: "Charmed" },
+  deafened: { ringClass: "border-slate-400 bg-slate-900/95", label: "Deafened" },
+  exhaustion: { ringClass: "border-amber-500 bg-amber-950/95", label: "Exhaustion" },
+  stabilized: { ringClass: "border-emerald-400 bg-emerald-950/95", label: "Stabilized" },
+  dashing: { ringClass: "border-sky-400 bg-sky-950/95", label: "Dashing" },
+  dodging: { ringClass: "border-emerald-400 bg-emerald-950/95", label: "Dodging" },
+  disengaging: { ringClass: "border-sky-300 bg-sky-950/95", label: "Disengaging" },
+  helped: { ringClass: "border-gold bg-obsidian/95", label: "Helped" },
 };
 
 function getTokenConditionBadge(cond: string): {
-  icon: string;
   ringClass: string;
   label: string;
 } {
   const found = TOKEN_CONDITION_BADGE_MAP[cond.trim().toLowerCase()];
   if (found) return found;
   return {
-    icon: "✨",
     ringClass: "border-gold/70 bg-obsidian/95",
     label: cond,
   };
@@ -961,8 +979,8 @@ export function BattleMapPanel({
     (isPlayerWaitingTurn || isTimerExpiredForPlayer);
 
   const playerLockLabel = isTimerExpiredForPlayer
-    ? "⏱️ Waktu Habis — Menunggu DM"
-    : "⏳ Tunggu giliranmu";
+    ? "Waktu Habis — Menunggu DM"
+    : "Tunggu giliranmu";
 
   const monsterById = useMemo(
     () => new Map(monsters.map((m) => [m.id, m])),
@@ -2239,15 +2257,15 @@ export function BattleMapPanel({
             {visibleCombatants.length}
           </Badge>
           {isPvpDuel && (
-            <Badge className="border border-amber-400/60 bg-amber-500/20 text-[10px] font-bold text-amber-200">
-              ⚔️ Duel 1v1
+            <Badge className="inline-flex items-center gap-1 border border-amber-400/60 bg-amber-500/20 text-[10px] font-bold text-amber-200">
+              <Swords className="size-3 shrink-0" /> Duel 1v1
             </Badge>
           )}
           {encounter.status === "active" && isPcTurnActiveForTimer && (
             <div className="inline-flex items-center gap-1">
               <Badge
                 className={cn(
-                  "font-mono text-[10px] font-bold border px-2 py-0.5 transition-colors",
+                  "inline-flex items-center gap-1 font-mono text-[10px] font-bold border px-2 py-0.5 transition-colors",
                   turnSecondsLeft === 0
                     ? "animate-pulse border-crimson-soft bg-crimson-rpg/90 text-parchment"
                     : turnSecondsLeft <= 5
@@ -2255,9 +2273,10 @@ export function BattleMapPanel({
                       : "border-emerald-400/60 bg-emerald-950/75 text-emerald-200",
                 )}
               >
+                <Clock className="size-3 shrink-0" />
                 {turnSecondsLeft === 0
-                  ? "⏱️ Waktu Habis — Menunggu DM"
-                  : `⏱️ ${turnSecondsLeft} dtk`}
+                  ? "Waktu Habis — Menunggu DM"
+                  : `${turnSecondsLeft} dtk`}
               </Badge>
               {isDm && onResetTurnTimer && (
                 <button
@@ -2267,7 +2286,7 @@ export function BattleMapPanel({
                   title={`Reset Timer Giliran Pemain ke ${effectiveTurnTimerDuration} detik`}
                   className="inline-flex items-center gap-1 rounded border border-gold/50 bg-gold/15 px-1.5 py-0.5 text-[10px] font-bold text-gold-bright hover:bg-gold/25 disabled:opacity-45"
                 >
-                  🔄 Reset Timer ({effectiveTurnTimerDuration}s)
+                  <RefreshCw className="size-3 shrink-0" /> Reset Timer ({effectiveTurnTimerDuration}s)
                 </button>
               )}
             </div>
@@ -2288,12 +2307,12 @@ export function BattleMapPanel({
                   : "border-gold/40 bg-abyss text-gold-bright hover:bg-gold/15",
               )}
             >
-              👑 {dmFreeMode ? "Mode Bebas: ON" : "Mode Bebas DM"}
+              <Crown className="size-3 shrink-0" /> {dmFreeMode ? "Mode Bebas: ON" : "Mode Bebas DM"}
             </button>
           )}
           {isPlayerWaitingTurn && (
-            <Badge className="border border-gold/45 bg-abyss/90 text-[10px] font-semibold text-amber-200 px-2 py-0.5">
-              ⏳ Tunggu giliranmu...
+            <Badge className="inline-flex items-center gap-1 border border-gold/45 bg-abyss/90 text-[10px] font-semibold text-amber-200 px-2 py-0.5">
+              <Hourglass className="size-3 shrink-0" /> Tunggu giliranmu...
             </Badge>
           )}
           {isDm && (
@@ -2475,7 +2494,7 @@ export function BattleMapPanel({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/45 bg-gradient-to-r from-[#2c210e] via-obsidian to-[#141a24] px-3 py-2 text-xs">
           <div className="min-w-0 space-y-0.5">
             <p className="font-display font-bold text-amber-300 flex items-center gap-1.5">
-              🛡️{" "}
+              <Shield className="size-3.5 shrink-0 text-amber-300" />
               <GlossaryTerm term="fase_formasi" className="text-amber-200">
                 Fase Formasi
               </GlossaryTerm>{" "}
@@ -2496,15 +2515,21 @@ export function BattleMapPanel({
             <Badge
               variant="outline"
               className={cn(
-                "shrink-0 text-[10.5px] font-semibold",
+                "inline-flex items-center gap-1 shrink-0 text-[10.5px] font-semibold",
                 encounter.is_visible_to_players
                   ? "border-sky-400/60 bg-sky-500/15 text-sky-200"
                   : "border-amber-400/60 bg-amber-500/15 text-amber-200",
               )}
             >
-              {encounter.is_visible_to_players
-                ? "👁️ Terbuka ke Pemain"
-                : "🔒 Tersembunyi (Buka di Tab 🛡️ Fase Formasi)"}
+              {encounter.is_visible_to_players ? (
+                <>
+                  <Eye className="size-3 shrink-0" /> Terbuka ke Pemain
+                </>
+              ) : (
+                <>
+                  <Lock className="size-3 shrink-0" /> Tersembunyi (Buka di Tab Fase Formasi)
+                </>
+              )}
             </Badge>
           )}
         </div>
@@ -2611,15 +2636,15 @@ export function BattleMapPanel({
 
             {/* Pill Timer Giliran (⏱️ 10 dtk / Waktu Habis!) & Pill Tunggu Giliranmu di Bar Atas Fullscreen */}
             {isPvpDuel && (
-              <span className="pointer-events-auto shrink-0 rounded-full border border-amber-400/65 bg-amber-500/20 px-2 py-0.5 text-[9.5px] font-bold text-amber-200 backdrop-blur-md shadow">
-                ⚔️ Duel
+              <span className="pointer-events-auto inline-flex items-center gap-1 shrink-0 rounded-full border border-amber-400/65 bg-amber-500/20 px-2 py-0.5 text-[9.5px] font-bold text-amber-200 backdrop-blur-md shadow">
+                <Swords className="size-3 shrink-0" /> Duel
               </span>
             )}
             {encounter.status === "active" && isPcTurnActiveForTimer && (
               <div className="pointer-events-auto inline-flex shrink-0 items-center gap-1">
                 <span
                   className={cn(
-                    "shrink-0 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-bold backdrop-blur-md shadow-lg whitespace-nowrap",
+                    "inline-flex items-center gap-1 shrink-0 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-bold backdrop-blur-md shadow-lg whitespace-nowrap",
                     turnSecondsLeft === 0
                       ? "animate-pulse border-crimson-soft bg-crimson-rpg/95 text-parchment"
                       : turnSecondsLeft <= 5
@@ -2627,9 +2652,10 @@ export function BattleMapPanel({
                         : "border-emerald-400/65 bg-emerald-950/88 text-emerald-200",
                   )}
                 >
+                  <Clock className="size-3 shrink-0" />
                   {turnSecondsLeft === 0
-                    ? "⏱️ Waktu Habis — Menunggu DM"
-                    : `⏱️ ${turnSecondsLeft} dtk`}
+                    ? "Waktu Habis — Menunggu DM"
+                    : `${turnSecondsLeft} dtk`}
                 </span>
                 {isDm && onResetTurnTimer && (
                   <button
@@ -2637,9 +2663,9 @@ export function BattleMapPanel({
                     disabled={isPending}
                     onClick={() => onResetTurnTimer()}
                     title={`Reset Timer Giliran ke ${effectiveTurnTimerDuration} detik`}
-                    className="shrink-0 rounded-full border border-gold/60 bg-obsidian/90 px-2 py-0.5 text-[9px] font-bold text-gold-bright hover:bg-gold hover:text-abyss backdrop-blur-md shadow disabled:opacity-45 whitespace-nowrap"
+                    className="inline-flex items-center gap-1 shrink-0 rounded-full border border-gold/60 bg-obsidian/90 px-2 py-0.5 text-[9px] font-bold text-gold-bright hover:bg-gold hover:text-abyss backdrop-blur-md shadow disabled:opacity-45 whitespace-nowrap"
                   >
-                    🔄 {effectiveTurnTimerDuration}s
+                    <RefreshCw className="size-2.5 shrink-0" /> {effectiveTurnTimerDuration}s
                   </button>
                 )}
               </div>
@@ -2654,30 +2680,39 @@ export function BattleMapPanel({
                     : "Mode Aturan (Tap-to-Move monster & senjata SRD)"
                 }
                 className={cn(
-                  "pointer-events-auto shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-bold backdrop-blur-md shadow whitespace-nowrap transition-colors",
+                  "pointer-events-auto inline-flex items-center gap-1 shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-bold backdrop-blur-md shadow whitespace-nowrap transition-colors",
                   dmFreeMode
                     ? "border-gold-bright bg-gold text-abyss"
                     : "border-gold/45 bg-obsidian/88 text-gold-bright hover:bg-gold/20",
                 )}
               >
-                👑 {dmFreeMode ? "Bebas: ON" : "Bebas"}
+                <Crown className="size-3 shrink-0" /> {dmFreeMode ? "Bebas: ON" : "Bebas"}
               </button>
             )}
             {isPlayerWaitingTurn && (
-              <span className="pointer-events-auto shrink-0 rounded-full border border-gold/45 bg-obsidian/88 px-2 py-0.5 text-[9.5px] font-semibold text-amber-200 backdrop-blur-md shadow-lg whitespace-nowrap">
-                ⏳ Tunggu giliranmu...
+              <span className="pointer-events-auto inline-flex items-center gap-1 shrink-0 rounded-full border border-gold/45 bg-obsidian/88 px-2 py-0.5 text-[9.5px] font-semibold text-amber-200 backdrop-blur-md shadow-lg whitespace-nowrap">
+                <Hourglass className="size-3 shrink-0" /> Tunggu giliranmu...
               </span>
             )}
 
             {/* Ultra-Compact Mode Bidik Pill moved into Top Bar (zero clutter at bottom of Battle Map!) */}
             {targetingMode && targetingMeta && (
               <div className="pointer-events-auto inline-flex min-w-0 max-w-[48%] items-center gap-1.5 rounded-full border border-emerald-400/75 bg-obsidian/92 px-2 py-0.5 text-[9.5px] font-semibold text-emerald-200 backdrop-blur-md shadow-xl">
-                <span className="min-w-0 truncate">
-                  {targetingMeta.kind === "attack"
-                    ? `🎯 Tap musuh`
-                    : targetingMeta.spell
-                      ? `✨ ${formatCompactTokenName(targetingMeta.spell.name, 12)}`
-                      : "✨ Tap target"}
+                <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                  {targetingMeta.kind === "attack" ? (
+                    <>
+                      <Target className="size-3 shrink-0" /> Tap musuh
+                    </>
+                  ) : targetingMeta.spell ? (
+                    <>
+                      <Sparkles className="size-3 shrink-0" />{" "}
+                      {formatCompactTokenName(targetingMeta.spell.name, 12)}
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="size-3 shrink-0" /> Tap target
+                    </>
+                  )}
                 </span>
                 {targetingMeta.kind === "spell" &&
                   targetingMeta.spell &&
@@ -2699,17 +2734,17 @@ export function BattleMapPanel({
                         }
                         setTargetingMode(null);
                       }}
-                      className="shrink-0 rounded-full bg-sky-400 px-1.5 py-0 text-[9px] font-bold text-abyss hover:bg-sky-300"
+                      className="inline-flex items-center gap-0.5 shrink-0 rounded-full bg-sky-400 px-1.5 py-0 text-[9px] font-bold text-abyss hover:bg-sky-300"
                     >
-                      ✨ Rapal
+                      <Sparkles className="size-2.5 shrink-0" /> Rapal
                     </button>
                   )}
                 <button
                   type="button"
                   onClick={() => setTargetingMode(null)}
-                  className="shrink-0 rounded-full border border-crimson-soft/70 bg-crimson-rpg/35 px-1.5 py-0 text-[9px] font-bold text-parchment hover:bg-crimson-rpg"
+                  className="inline-flex items-center gap-0.5 shrink-0 rounded-full border border-crimson-soft/70 bg-crimson-rpg/35 px-1.5 py-0 text-[9px] font-bold text-parchment hover:bg-crimson-rpg"
                 >
-                  ✕ Batal
+                  <X className="size-2.5 shrink-0" /> Batal
                 </button>
               </div>
             )}
@@ -2941,8 +2976,8 @@ export function BattleMapPanel({
                   }}
                 >
                   {cell.triggersOpportunityAttack && (
-                    <span className="pointer-events-none select-none text-[10px] sm:text-xs leading-none text-amber-200 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
-                      ⚠️
+                    <span className="pointer-events-none select-none flex items-center justify-center text-amber-200 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+                      <AlertTriangle className="size-3 shrink-0" />
                     </span>
                   )}
                 </button>
@@ -3233,17 +3268,17 @@ export function BattleMapPanel({
                     <span
                       aria-label="Sekarat (0 HP)"
                       title={`K.O. · Death Saves: ${comb.death_save_successes}✓ / ${comb.death_save_failures}✗`}
-                      className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-crimson-rpg/35 text-sm sm:text-base drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]"
+                      className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-crimson-rpg/35 text-crimson-soft drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]"
                     >
-                      💀
+                      <Skull className="size-4 sm:size-5 shrink-0" />
                     </span>
                   )}
                   {isTargetInRange && (
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute -top-0.5 -left-0.5 z-20 flex size-4 items-center justify-center rounded-full bg-emerald-500 text-[9px] shadow"
+                      className="pointer-events-none absolute -top-0.5 -left-0.5 z-20 flex size-4 items-center justify-center rounded-full bg-emerald-500 text-abyss shadow"
                     >
-                      🎯
+                      <Target className="size-2.5 shrink-0" />
                     </span>
                   )}
                   {tokenFx && flashBgClass && (
@@ -3352,11 +3387,11 @@ export function BattleMapPanel({
                             key={cond}
                             title={badge.label}
                             className={cn(
-                              "flex size-4 sm:size-[18px] items-center justify-center rounded-full border text-[9px] sm:text-[10px] leading-none shadow-md",
+                              "flex size-4 sm:size-[18px] items-center justify-center rounded-full border shadow-md",
                               badge.ringClass,
                             )}
                           >
-                            {badge.icon}
+                            <ConditionIcon condition={cond} className="size-2.5 shrink-0" />
                           </span>
                         );
                       })}
@@ -3741,7 +3776,7 @@ export function BattleMapPanel({
                                     }}
                                     className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 text-[10.5px] h-7 disabled:opacity-45"
                                   >
-                                    ⚔️ Serang
+                                    <Swords className="size-3.5 shrink-0" /> Serang
                                   </Button>
                                   <Button
                                     type="button"
@@ -3758,9 +3793,15 @@ export function BattleMapPanel({
                                         : "border border-sky-400/60 bg-sky-500/25 text-sky-100 hover:bg-sky-500/40",
                                     )}
                                   >
-                                    {actionUsed && canCastAnySpell
-                                      ? "🟡 Spell"
-                                      : "✨ Spell"}
+                                    {actionUsed && canCastAnySpell ? (
+                                      <>
+                                        <Zap className="size-3.5 shrink-0 text-amber-300" /> Spell
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Sparkles className="size-3.5 shrink-0" /> Spell
+                                      </>
+                                    )}
                                   </Button>
                                 </div>
                                 {actionUsed && (
@@ -3833,8 +3874,8 @@ export function BattleMapPanel({
                                   {previewPc && previewPc.spells.length > 0 && (
                                     <p className="text-[9.5px] leading-snug text-ink-secondary">
                                       {inRangeSpells.length > 0 ? (
-                                        <span className="text-sky-300">
-                                          ✨ Spell masuk jarak:{" "}
+                                        <span className="inline-flex items-center gap-1 text-sky-300">
+                                          <Sparkles className="size-3 shrink-0" /> Spell masuk jarak:{" "}
                                           {inRangeSpells
                                             .slice(0, 2)
                                             .map((s) => s.name)
@@ -3858,7 +3899,7 @@ export function BattleMapPanel({
                                 disabled
                                 className="w-full h-7 bg-abyss/80 border border-border/70 text-amber-200/85 text-[10.5px] font-semibold opacity-80 cursor-not-allowed"
                               >
-                                ⏳ Tunggu giliranmu
+                                <Hourglass className="size-3 shrink-0" /> Tunggu giliranmu
                               </Button>
                             </div>
                           );
@@ -3882,7 +3923,7 @@ export function BattleMapPanel({
                           }}
                           className="w-full bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 text-[11px] h-7 animate-pulse"
                         >
-                          🎲 Lempar Death Save ({myActiveTurnCombatant.death_save_successes}✓/{myActiveTurnCombatant.death_save_failures}✗)
+                          <Dices className="size-3.5 shrink-0" /> Lempar Death Save ({myActiveTurnCombatant.death_save_successes}✓/{myActiveTurnCombatant.death_save_failures}✗)
                         </Button>
                       ) : (
                         <Button
@@ -3895,7 +3936,7 @@ export function BattleMapPanel({
                           }}
                           className="w-full bg-gold text-abyss font-bold hover:bg-gold-bright text-[11px] h-7"
                         >
-                          ⚔️ Serang Musuh
+                          <Swords className="size-3.5 shrink-0" /> Serang Musuh
                         </Button>
                       )}
                     </div>
@@ -3973,8 +4014,12 @@ export function BattleMapPanel({
                         }}
                         className="inline-flex h-7 items-center gap-1 rounded-full border border-gold/55 bg-abyss px-2.5 text-[11px] font-semibold text-gold-bright hover:border-gold-bright"
                       >
-                        <span>
-                          {activeQuickWeaponMeta.isRanged ? "🏹" : "🗡️"}{" "}
+                        <span className="inline-flex items-center gap-1">
+                          {activeQuickWeaponMeta.isRanged ? (
+                            <Crosshair className="size-3.5 shrink-0 text-sky-300" />
+                          ) : (
+                            <Sword className="size-3.5 shrink-0 text-gold" />
+                          )}
                           {formatCompactTokenName(activeQuickWeaponMeta.weaponName, 16)}{" "}
                           ({activeQuickWeaponMeta.rangeSpec.maxSq} sq)
                         </span>
@@ -4008,10 +4053,16 @@ export function BattleMapPanel({
                                       : "text-parchment hover:bg-gold/15",
                                   )}
                                 >
-                                  <span className="min-w-0 truncate">
-                                    {w.ranged ? "🏹 " : "🗡️ "}
-                                    {w.name}
-                                    {!w.isProficient && " ⚠️"}
+                                  <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                                    {w.ranged ? (
+                                      <Crosshair className="size-3 shrink-0" />
+                                    ) : (
+                                      <Sword className="size-3 shrink-0" />
+                                    )}
+                                    <span className="truncate">{w.name}</span>
+                                    {!w.isProficient && (
+                                      <AlertTriangle className="size-3 shrink-0 text-amber-300" />
+                                    )}
                                   </span>
                                   <span className="shrink-0 font-mono text-[9.5px] opacity-85">
                                     {w.damageDice} · {spec.maxSq} sq
@@ -4032,7 +4083,9 @@ export function BattleMapPanel({
                                   : "text-parchment hover:bg-gold/15",
                               )}
                             >
-                              <span className="min-w-0 truncate">👊 Tangan Kosong</span>
+                              <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                                <Hand className="size-3 shrink-0" /> Tangan Kosong
+                              </span>
                               <span className="shrink-0 font-mono text-[9.5px] opacity-85">
                                 {activeQuickWeaponMeta.pc?.unarmedAttack.damageDice ?? "1d4"} · 1 sq
                               </span>
@@ -4069,9 +4122,10 @@ export function BattleMapPanel({
                             activeOpportunityReactor.moverId,
                           )
                         }
-                        className="text-[11px] font-bold text-purple-100 hover:text-white"
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-purple-100 hover:text-white"
                       >
-                        🟣 Reaction: Opportunity Attack! ({formatCompactTokenName(activeOpportunityReactor.moverName, 12)})
+                        <Shield className="size-3.5 shrink-0 text-purple-300" />
+                        Reaction: Opportunity Attack! ({formatCompactTokenName(activeOpportunityReactor.moverName, 12)})
                       </button>
                       {onDismissOpportunityAttack && (
                         <button
@@ -4092,7 +4146,7 @@ export function BattleMapPanel({
                       onClick={() => onCastShieldReaction(shieldReactionCombatant)}
                       className="inline-flex h-7 items-center gap-1 rounded-full border border-purple-400/75 bg-purple-900/80 px-2.5 text-[11px] font-bold text-purple-100 hover:bg-purple-800 shadow-[0_0_12px_rgba(168,85,247,0.45)]"
                     >
-                      🟣 Shield (+5 AC)
+                      <Shield className="size-3.5 shrink-0 text-purple-300" /> Shield (+5 AC)
                     </button>
                   )}
                 </div>
@@ -4100,8 +4154,8 @@ export function BattleMapPanel({
 
               {portraitNeedsDeathSave && portraitControlled && onRollDeathSave && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-crimson-soft">
-                    💀 {portraitControlled.name} K.O. (0 HP) — Lempar Death Save!
+                  <span className="inline-flex items-center gap-1 font-semibold text-crimson-soft">
+                    <Skull className="size-3.5 shrink-0" /> {portraitControlled.name} K.O. (0 HP) — Lempar Death Save!
                   </span>
                   <Button
                     type="button"
@@ -4110,14 +4164,14 @@ export function BattleMapPanel({
                     onClick={() => onRollDeathSave(portraitControlled)}
                     className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 animate-pulse"
                   >
-                    🎲 Lempar Death Save ({portraitControlled.death_save_successes}✓/{portraitControlled.death_save_failures}✗)
+                    <Dices className="size-3.5 shrink-0" /> Lempar Death Save ({portraitControlled.death_save_successes}✓/{portraitControlled.death_save_failures}✗)
                   </Button>
                 </div>
               )}
               {portraitConcCheck && onRollConcentrationCheck && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-sky-200">
-                    🧠 {portraitConcCheck.combatantName} menerima damage saat Konsentrasi!
+                  <span className="inline-flex items-center gap-1 font-semibold text-sky-200">
+                    <Brain className="size-3.5 shrink-0" /> {portraitConcCheck.combatantName} menerima damage saat Konsentrasi!
                   </span>
                   <Button
                     type="button"
@@ -4131,7 +4185,7 @@ export function BattleMapPanel({
                     }
                     className="border border-sky-300/70 bg-sky-700 text-parchment font-bold hover:bg-sky-600 animate-pulse"
                   >
-                    🎲 Cek Konsentrasi (DC {portraitConcCheck.dc})
+                    <Dices className="size-3.5 shrink-0" /> Cek Konsentrasi (DC {portraitConcCheck.dc})
                   </Button>
                 </div>
               )}
@@ -4144,13 +4198,13 @@ export function BattleMapPanel({
         <div className="border-t border-emerald-400/45 bg-obsidian/95 px-2.5 py-2 space-y-1.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             {targetingMeta.kind === "attack" ? (
-              <span className="font-semibold text-[11px] text-emerald-300">
-                🎯 Mode Serang ({targetingMeta.label} · {targetingMeta.rangeSpec.maxSq} sq) — Tap musuh hijau di peta
+              <span className="inline-flex items-center gap-1 font-semibold text-[11px] text-emerald-300">
+                <Target className="size-3.5 shrink-0" /> Mode Serang ({targetingMeta.label} · {targetingMeta.rangeSpec.maxSq} sq) — Tap musuh hijau di peta
               </span>
             ) : targetingMeta.spell && targetingMeta.spellSummary ? (
               <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px]">
-                <span className="font-semibold text-sky-200 truncate">
-                  ✨ {targetingMeta.spell.name}
+                <span className="inline-flex items-center gap-1 font-semibold text-sky-200 truncate">
+                  <Sparkles className="size-3.5 shrink-0" /> {targetingMeta.spell.name}
                 </span>
                 <span className="text-ink-secondary truncate">
                   · {targetingMeta.spellSummary.castingLabel} · {targetingMeta.spellSummary.rangeLabel} · {targetingMeta.spellSummary.effectLabel}
@@ -4197,7 +4251,7 @@ export function BattleMapPanel({
                     }}
                     className="h-6 bg-sky-500 text-abyss font-bold hover:bg-sky-400 px-2 text-[10px]"
                   >
-                    ✨ Rapal Sekarang
+                    <Sparkles className="size-3 shrink-0" /> Rapal Sekarang
                   </Button>
                 )}
               <Button
@@ -4207,14 +4261,16 @@ export function BattleMapPanel({
                 onClick={() => setTargetingMode(null)}
                 className="h-6 border-crimson-soft/60 bg-crimson-rpg/15 text-crimson-soft px-2 text-[10px]"
               >
-                ✕ Batal
+                <X className="size-3 shrink-0" /> Batal
               </Button>
             </div>
           </div>
 
           {targetingMode.recommendation && (
             <div className="flex items-center justify-between gap-2 rounded border border-amber-400/50 bg-amber-500/15 px-2 py-1 text-[10.5px] text-amber-100">
-              <span className="truncate">💡 {targetingMode.recommendation.message}</span>
+              <span className="inline-flex items-center gap-1 truncate">
+                <Lightbulb className="size-3.5 shrink-0 text-amber-300" /> {targetingMode.recommendation.message}
+              </span>
               <Button
                 type="button"
                 size="xs"
@@ -4256,13 +4312,17 @@ export function BattleMapPanel({
                         )
                       }
                       className={cn(
-                        "shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap",
+                        "inline-flex items-center gap-1 shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap",
                         active
                           ? "border-gold bg-gold text-abyss"
                           : "border-border bg-abyss text-parchment hover:border-gold/50",
                       )}
                     >
-                      {w.ranged ? "🏹 " : "⚔️ "}
+                      {w.ranged ? (
+                        <Crosshair className="size-3 shrink-0" />
+                      ) : (
+                        <Swords className="size-3 shrink-0" />
+                      )}
                       {w.name} ({spec.maxSq} sq)
                     </button>
                   );
@@ -4275,13 +4335,13 @@ export function BattleMapPanel({
                     )
                   }
                   className={cn(
-                    "shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap",
+                    "inline-flex items-center gap-1 shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap",
                     targetingMode.weaponId === ""
                       ? "border-gold bg-gold text-abyss"
                       : "border-border bg-abyss text-parchment hover:border-gold/50",
                   )}
                 >
-                  👊 Tangan Kosong (1 sq)
+                  <Hand className="size-3 shrink-0" /> Tangan Kosong (1 sq)
                 </button>
               </>
             ) : (
@@ -4521,42 +4581,50 @@ export function BattleMapPanel({
                       </Badge>
                       <GlossaryTerm
                         term="movement"
-                        className="font-mono text-[9.5px] font-semibold text-gold-bright shrink-0"
+                        className="inline-flex items-center gap-0.5 font-mono text-[9.5px] font-semibold text-gold-bright shrink-0"
                       >
-                        👣 {remSq}/{maxSq} sq
+                        <Footprints className="size-2.5 shrink-0" /> {remSq}/{maxSq} sq
                       </GlossaryTerm>
                       <GlossaryTerm
                         term="action"
                         className={cn(
-                          "rounded-full border px-1.5 py-0 text-[8.5px] font-bold shrink-0 transition-opacity whitespace-nowrap",
+                          "inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0 text-[8.5px] font-bold shrink-0 transition-opacity whitespace-nowrap",
                           activeTurnCombatant.action_used
                             ? "border-border/60 bg-abyss/75 text-ink-muted opacity-70"
                             : "border-emerald-400/60 bg-emerald-500/20 text-emerald-200",
                         )}
                       >
-                        {activeTurnCombatant.action_used
-                          ? "Aksi: Habis"
-                          : "🟢 Aksi: 1"}
+                        {activeTurnCombatant.action_used ? (
+                          "Aksi: Habis"
+                        ) : (
+                          <>
+                            <CircleDot className="size-2.5 shrink-0 text-emerald-300" /> Aksi: 1
+                          </>
+                        )}
                       </GlossaryTerm>
                       <GlossaryTerm
                         term="bonus_action"
                         className={cn(
-                          "rounded-full border px-1.5 py-0 text-[8.5px] font-bold shrink-0 transition-opacity whitespace-nowrap",
+                          "inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0 text-[8.5px] font-bold shrink-0 transition-opacity whitespace-nowrap",
                           activeTurnCombatant.bonus_action_used
                             ? "border-border/60 bg-abyss/75 text-ink-muted opacity-70"
                             : "border-orange-400/60 bg-orange-500/20 text-orange-200",
                         )}
                       >
-                        {activeTurnCombatant.bonus_action_used
-                          ? "Bonus: Habis"
-                          : "🟠 Bonus: 1"}
+                        {activeTurnCombatant.bonus_action_used ? (
+                          "Bonus: Habis"
+                        ) : (
+                          <>
+                            <Zap className="size-2.5 shrink-0 text-orange-300" /> Bonus: 1
+                          </>
+                        )}
                       </GlossaryTerm>
                     </>
                   ) : (
                     <span className="text-[10px] font-medium text-amber-200 whitespace-nowrap">
                       {encounter.status === "prep" ? (
-                        <GlossaryTerm term="fase_formasi" className="text-amber-200">
-                          🛡️ Fase Formasi
+                        <GlossaryTerm term="fase_formasi" className="inline-flex items-center gap-1 text-amber-200">
+                          <Shield className="size-3 shrink-0" /> Fase Formasi
                         </GlossaryTerm>
                       ) : (
                         "Pertarungan Selesai"
@@ -4582,9 +4650,10 @@ export function BattleMapPanel({
                               activeOpportunityReactor.moverId,
                             )
                           }
-                          className="text-[9.5px] font-bold text-purple-100 whitespace-nowrap"
+                          className="inline-flex items-center gap-1 text-[9.5px] font-bold text-purple-100 whitespace-nowrap"
                         >
-                          🟣 Reaction: Opportunity Attack! ({formatCompactTokenName(activeOpportunityReactor.moverName, 10)})
+                          <Shield className="size-3 shrink-0 text-purple-300" />
+                          Reaction: Opportunity Attack! ({formatCompactTokenName(activeOpportunityReactor.moverName, 10)})
                         </button>
                         {onDismissOpportunityAttack && (
                           <button
@@ -4606,9 +4675,9 @@ export function BattleMapPanel({
                           onClick={() =>
                             onCastShieldReaction(shieldReactionCombatant)
                           }
-                          className="text-[9.5px] font-bold text-purple-100 hover:text-white whitespace-nowrap"
+                          className="inline-flex items-center gap-1 text-[9.5px] font-bold text-purple-100 hover:text-white whitespace-nowrap"
                         >
-                          🟣 Shield (+5 AC)
+                          <Shield className="size-3 shrink-0 text-purple-300" /> Shield (+5 AC)
                         </button>
                         {onDismissShieldPrompt && (
                           <button
@@ -4637,7 +4706,7 @@ export function BattleMapPanel({
                     }
                     className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-sky-300/80 bg-gradient-to-r from-sky-900/95 via-indigo-900/95 to-sky-900/95 px-2.5 h-6 text-[10px] font-bold text-sky-100 shadow-[0_0_16px_rgba(56,189,248,0.65)] hover:border-gold-bright animate-pulse shrink-0 whitespace-nowrap"
                   >
-                    🎲 Cek Konsentrasi (DC {activeConcentrationCheck.dc})
+                    <Dices className="size-3 shrink-0" /> Cek Konsentrasi (DC {activeConcentrationCheck.dc})
                     {isDm ? ` · ${formatCompactTokenName(activeConcentrationCheck.combatantName, 10)}` : ""}
                   </button>
                 )}
@@ -4654,8 +4723,8 @@ export function BattleMapPanel({
                   >
                     {targetingMeta.spell && targetingMeta.spellSummary && (
                       <div className="flex items-center justify-between gap-1.5 text-[9.5px]">
-                        <span className="min-w-0 flex-1 truncate font-semibold text-sky-200">
-                          ✨ {targetingMeta.spellSummary.castingLabel} · {targetingMeta.spellSummary.rangeLabel} · {targetingMeta.spellSummary.effectLabel}
+                        <span className="inline-flex items-center gap-1 min-w-0 flex-1 truncate font-semibold text-sky-200">
+                          <Sparkles className="size-3 shrink-0" /> {targetingMeta.spellSummary.castingLabel} · {targetingMeta.spellSummary.rangeLabel} · {targetingMeta.spellSummary.effectLabel}
                         </span>
                         <SpellDetailTooltip
                           spell={{
@@ -4704,7 +4773,7 @@ export function BattleMapPanel({
                               )
                             }
                             className={cn(
-                              "shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-semibold transition-colors whitespace-nowrap",
+                              "inline-flex items-center gap-1 shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-semibold transition-colors whitespace-nowrap",
                               !elig.allowed
                                 ? "border-border/50 bg-abyss/50 text-ink-muted opacity-45 cursor-not-allowed line-through"
                                 : active
@@ -4714,7 +4783,11 @@ export function BattleMapPanel({
                                     : "border-sky-400/45 bg-abyss/90 text-sky-100 hover:border-sky-300",
                             )}
                           >
-                            {elig.economy === "bonus_action" ? "🟠 " : "✨ "}
+                            {elig.economy === "bonus_action" ? (
+                              <Zap className="size-2.5 shrink-0 text-amber-300" />
+                            ) : (
+                              <Sparkles className="size-2.5 shrink-0" />
+                            )}
                             {sp.name} ({spec.maxSq === 0 ? "Self" : `${spec.maxSq} sq`})
                           </button>
                         );
@@ -4723,8 +4796,8 @@ export function BattleMapPanel({
                   </div>
                 ) : targetingMode && targetingMeta && targetingMode.recommendation ? (
                   <div className="pointer-events-auto flex items-center justify-between gap-1.5 rounded-full border border-amber-400/65 bg-obsidian/94 px-2.5 py-1 text-[9.5px] text-amber-100 shadow-xl">
-                    <span className="min-w-0 truncate">
-                      💡 {targetingMode.recommendation.message}
+                    <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                      <Lightbulb className="size-3 shrink-0 text-amber-300" /> {targetingMode.recommendation.message}
                     </span>
                     <button
                       type="button"
@@ -4778,8 +4851,8 @@ export function BattleMapPanel({
                           onActivateClassFeature && (
                             <div className="absolute bottom-8 right-0 z-40 w-[250px] max-w-[85vw] rounded-xl border border-gold/60 bg-obsidian/96 p-2 shadow-2xl backdrop-blur-md space-y-1.5 animate-in fade-in slide-in-from-bottom-2 duration-150">
                               <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-1">
-                                <span className="text-[10.5px] font-bold text-gold-bright truncate">
-                                  ⭐ Fitur {controlledPc?.class_name ?? "Kelas"} (Lv{" "}
+                                <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-gold-bright truncate">
+                                  <Star className="size-3 shrink-0 text-gold" /> Fitur {controlledPc?.class_name ?? "Kelas"} (Lv{" "}
                                   {controlledPc?.level ?? 1})
                                 </span>
                                 <button
@@ -4833,8 +4906,9 @@ export function BattleMapPanel({
                                       )}
                                     >
                                       <div className="min-w-0 flex-1">
-                                        <p className="text-[10.5px] font-semibold text-parchment truncate">
-                                          {feat.icon} {feat.name}
+                                        <p className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-parchment truncate">
+                                          <RpgIcon name={feat.icon} className="size-3 text-gold" />
+                                          <span className="truncate">{feat.name}</span>
                                         </p>
                                         <p className="text-[9px] text-gold-bright/90 truncate">
                                           {quota.label}
@@ -4886,9 +4960,9 @@ export function BattleMapPanel({
                             }}
                             title={`Fitur Kelas (${unlockedClassFeatures.map((f) => f.name).join(", ")})`}
                             aria-label="Buka fitur khas kelas"
-                            className="flex size-7 items-center justify-center rounded-full border border-gold-bright/75 bg-gradient-to-br from-[#2b210b]/95 to-obsidian/95 text-xs text-gold-bright shadow-lg backdrop-blur-md transition-all hover:bg-gold/25 active:scale-95"
+                            className="flex size-7 items-center justify-center rounded-full border border-gold-bright/75 bg-gradient-to-br from-[#2b210b]/95 to-obsidian/95 text-gold-bright shadow-lg backdrop-blur-md transition-all hover:bg-gold/25 active:scale-95"
                           >
-                            ⭐
+                            <Star className="size-3.5 fill-gold text-gold-bright" />
                           </button>
                         )}
                       </div>
@@ -4912,7 +4986,7 @@ export function BattleMapPanel({
                         onClick={() => onRollDeathSave(controlled)}
                         className="shrink-0 bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90 h-6 px-2.5 text-[10px] ring-1 ring-crimson-soft/80 shadow-[0_0_14px_rgba(220,38,38,0.75)] animate-pulse whitespace-nowrap"
                       >
-                        🎲 Lempar Death Save ({controlled.death_save_successes}✓/{controlled.death_save_failures}✗)
+                        <Dices className="size-3 shrink-0" /> Lempar Death Save ({controlled.death_save_successes}✓/{controlled.death_save_failures}✗)
                       </Button>
                     ) : (
                       <>
@@ -4927,12 +5001,12 @@ export function BattleMapPanel({
                                 key={act.type}
                                 type="button"
                                 disabled={isPending}
-                                title={`${mini.emoji} ${mini.label} (🟢 Action) — ${mini.shortDesc}`}
+                                title={`${mini.label} (Action) — ${mini.shortDesc}`}
                                 aria-label={mini.label}
                                 onClick={() => {
                                   if (disabledAction) {
                                     notifyMap(
-                                      "Action sudah terpakai di giliran ini — kamu masih bisa memakai sisa gerak / Bonus Action, atau klik ✓ Akhiri.",
+                                      "Action sudah terpakai di giliran ini — kamu masih bisa memakai sisa gerak / Bonus Action, atau klik Akhiri.",
                                       "info",
                                     );
                                     return;
@@ -4948,7 +5022,7 @@ export function BattleMapPanel({
                                   });
                                 }}
                                 className={cn(
-                                  "relative flex size-6 shrink-0 items-center justify-center rounded-md border text-[12px] leading-none transition-colors active:scale-95",
+                                  "relative flex size-6 shrink-0 items-center justify-center rounded-md border transition-colors active:scale-95",
                                   basicActionConfirm?.actionType === act.type
                                     ? "border-gold-bright bg-gold/25 text-gold-bright ring-1 ring-gold/60"
                                     : disabledAction
@@ -4958,7 +5032,7 @@ export function BattleMapPanel({
                                         : "border-border/85 bg-abyss/85 text-parchment hover:border-gold/60 hover:bg-gold/15",
                                 )}
                               >
-                                {mini.emoji}
+                                <RpgIcon name={mini.icon} className="size-3.5 text-gold-bright" />
                                 <span
                                   aria-hidden="true"
                                   className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-400 ring-1 ring-abyss"
@@ -4998,9 +5072,15 @@ export function BattleMapPanel({
                             }
                             className="h-7 border-gold/50 bg-abyss px-2 text-[10.5px] font-semibold text-gold-bright whitespace-nowrap"
                           >
-                            {encounter.is_visible_to_players
-                              ? "🔒 Sembunyikan"
-                              : "👁️ Buka Formasi"}
+                            {encounter.is_visible_to_players ? (
+                              <>
+                                <Lock className="size-3 shrink-0" /> Sembunyikan
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="size-3 shrink-0" /> Buka Formasi
+                              </>
+                            )}
                           </Button>
                         )}
                         {onStartCombat && (() => {
@@ -5020,23 +5100,23 @@ export function BattleMapPanel({
                               onClick={onStartCombat}
                               className="h-7 bg-emerald-rpg px-2.5 text-[10.5px] font-bold text-parchment hover:bg-emerald-rpg/90 disabled:opacity-50 whitespace-nowrap"
                             >
-                              ⚔️ Mulai Pertarungan
+                              <Swords className="size-3.5 shrink-0" /> Mulai Pertarungan
                             </Button>
                           );
                         })()}
                       </div>
                     ) : (
-                      <span className="px-2.5 py-1 text-[10.5px] font-semibold text-amber-200 whitespace-nowrap">
-                        🛡️ Fase Formasi — Menunggu DM mengatur posisi
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-semibold text-amber-200 whitespace-nowrap">
+                        <Shield className="size-3.5 shrink-0" /> Fase Formasi — Menunggu DM mengatur posisi
                       </span>
                     )
                   ) : encounter.status === "completed" ? (
-                    <span className="px-2 py-1 text-[10.5px] text-ink-secondary whitespace-nowrap">
-                      🏁 Pertarungan Selesai
+                    <span className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] text-ink-secondary whitespace-nowrap">
+                      <Flag className="size-3 shrink-0 text-gold" /> Pertarungan Selesai
                     </span>
                   ) : (
-                    <span className="px-2 py-1 text-[10.5px] text-ink-secondary whitespace-nowrap">
-                      👁️ Mode Preview
+                    <span className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] text-ink-secondary whitespace-nowrap">
+                      <Eye className="size-3 shrink-0 text-sky-300" /> Mode Preview
                     </span>
                   )}
                 </div>
@@ -5077,11 +5157,11 @@ export function BattleMapPanel({
             >
               <div className="flex items-center justify-between gap-2">
                 <p className="font-display text-xs font-bold text-gold-bright flex items-center gap-1.5">
-                  <span className="text-sm">{info.emoji}</span>
+                  <RpgIcon name={info.icon} className="size-4 text-gold" />
                   {info.label}
                 </p>
-                <span className="rounded bg-abyss px-1.5 py-0.5 text-[9px] font-semibold text-ink-muted">
-                  🟢 1 Aksi
+                <span className="inline-flex items-center gap-1 rounded bg-abyss px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                  <CircleDot className="size-2.5 shrink-0" /> 1 Aksi
                 </span>
               </div>
 
@@ -5192,18 +5272,31 @@ export function BattleMapPanel({
             )}
           >
             <div className="flex items-center justify-between gap-2">
-              <p className="font-display text-xs font-bold text-gold-bright truncate">
-                {attackConfirm.isRanged ? "🏹" : "⚔️"} Serang {attackConfirm.target.name}
+              <p className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-gold-bright truncate">
+                {attackConfirm.isRanged ? (
+                  <Crosshair className="size-3.5 shrink-0 text-sky-300" />
+                ) : (
+                  <Swords className="size-3.5 shrink-0 text-gold" />
+                )}
+                <span className="truncate">Serang {attackConfirm.target.name}</span>
               </p>
               <span
                 className={cn(
-                  "shrink-0 rounded-full border px-1.5 py-0 text-[9px] font-bold",
+                  "inline-flex items-center gap-0.5 shrink-0 rounded-full border px-1.5 py-0 text-[9px] font-bold",
                   attackConfirm.isProficient
                     ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
                     : "border-amber-400/70 bg-amber-500/20 text-amber-200",
                 )}
               >
-                {attackConfirm.isProficient ? "✓ Mahir" : "⚠️ Tidak Mahir"}
+                {attackConfirm.isProficient ? (
+                  <>
+                    <Check className="size-2.5 shrink-0" /> Mahir
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle className="size-2.5 shrink-0" /> Tidak Mahir
+                  </>
+                )}
               </span>
             </div>
 
@@ -5238,7 +5331,9 @@ export function BattleMapPanel({
 
             {attackConfirm.disadvantageReasons.length > 0 && (
               <div className="rounded-md border border-amber-400/65 bg-amber-500/15 px-2 py-1 text-[10px] leading-snug text-amber-100">
-                <span className="font-bold text-amber-300">⚠️ Disadvantage: </span>
+                <span className="inline-flex items-center gap-1 font-bold text-amber-300 mr-1">
+                  <AlertTriangle className="size-3 shrink-0" /> Disadvantage:
+                </span>
                 {attackConfirm.disadvantageReasons.join(" · ")}
               </div>
             )}
@@ -5269,7 +5364,15 @@ export function BattleMapPanel({
                 }}
                 className="h-7 flex-1 bg-gold px-2.5 text-[11px] font-bold text-abyss hover:bg-gold-bright"
               >
-                {!isDm && requireDmApproval ? "📨 Ajukan ke DM" : "🎲 Lempar Dadu"}
+                {!isDm && requireDmApproval ? (
+                  <>
+                    <Send className="size-3 shrink-0" /> Ajukan ke DM
+                  </>
+                ) : (
+                  <>
+                    <Dices className="size-3.5 shrink-0" /> Lempar Dadu
+                  </>
+                )}
               </Button>
             </div>
           </div>

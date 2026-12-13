@@ -6,14 +6,18 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Backpack,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Compass,
   Dices,
   Eye,
+  Flame,
   Heart,
   Loader2,
   Lock,
+  Map as MapIcon,
+  Megaphone,
   Moon,
   Shield,
   Sparkles,
@@ -1800,13 +1804,13 @@ export function PlayerActionHub({
                   Pusat Aksi Pemain
                 </span>
                 {effectiveCombatPhase === "prep" && (
-                  <Badge className="h-4 border border-amber-400/60 bg-amber-500/20 px-1.5 text-[9.5px] font-bold text-amber-200">
-                    🛡️ Formasi
+                  <Badge className="inline-flex items-center gap-1 h-4 border border-amber-400/60 bg-amber-500/20 px-1.5 text-[9.5px] font-bold text-amber-200">
+                    <Shield className="size-2.5 shrink-0" /> Formasi
                   </Badge>
                 )}
                 {effectiveCombatPhase === "active" && (
-                  <Badge className="h-4 border border-crimson-soft/70 bg-crimson-rpg/30 px-1.5 text-[9.5px] font-bold text-red-100">
-                    ⚔️ Combat
+                  <Badge className="inline-flex items-center gap-1 h-4 border border-crimson-soft/70 bg-crimson-rpg/30 px-1.5 text-[9.5px] font-bold text-red-100">
+                    <Swords className="size-2.5 shrink-0" /> Combat
                   </Badge>
                 )}
               </div>
@@ -1919,7 +1923,9 @@ export function PlayerActionHub({
                     onClick={() => setHubOpen(false)}
                     className="w-full border border-amber-400/50 bg-amber-500/20 text-amber-100 font-semibold hover:bg-amber-500/30"
                   >
-                    <Link href="/combat">🗺️ Atur Posisi di Battle Map</Link>
+                    <Link href="/combat" className="inline-flex items-center gap-1.5">
+                      <MapIcon className="size-3.5 shrink-0" /> Atur Posisi di Battle Map
+                    </Link>
                   </Button>
                 </div>
               )}
@@ -1949,8 +1955,8 @@ export function PlayerActionHub({
                           Mode: {prompt.rollMode}
                         </p>
                       </div>
-                      <span className="shrink-0 rounded bg-gold px-2 py-0.5 text-[10px] font-bold text-abyss">
-                        🎲 Lempar
+                      <span className="inline-flex items-center gap-1 shrink-0 rounded bg-gold px-2 py-0.5 text-[10px] font-bold text-abyss">
+                        <Dices className="size-3 shrink-0" /> Lempar
                       </span>
                     </button>
                   ))}
@@ -2319,8 +2325,8 @@ export function PlayerActionHub({
                       : "Normal"}
                 </Badge>
               </div>
-              <DialogTitle className="font-display text-sm sm:text-base text-gold-bright leading-tight">
-                ⚔️ DM Mengizinkan!
+              <DialogTitle className="inline-flex items-center gap-1.5 font-display text-sm sm:text-base text-gold-bright leading-tight">
+                <Swords className="size-4 shrink-0 text-gold" /> DM Mengizinkan!
               </DialogTitle>
               <DialogDescription className="sr-only">
                 Konfirmasi lempar dadu serangan atau spell yang telah diizinkan DM.
@@ -2367,7 +2373,7 @@ export function PlayerActionHub({
                 ) : (
                   <Dices className="size-3.5" />
                 )}
-                🎲 Lempar Dadu!
+                Lempar Dadu!
               </Button>
             </div>
           </DialogContent>
@@ -2392,8 +2398,16 @@ export function PlayerActionHub({
           <DialogContent className="max-w-[92vw] sm:max-w-xs border-2 border-emerald-400/80 bg-gradient-to-b from-[#132920] via-obsidian to-[#11151d] p-3.5 text-parchment shadow-[0_18px_60px_rgba(16,185,129,0.35)]">
             <DialogHeader className="text-left space-y-1">
               <div className="flex items-center justify-between gap-1.5">
-                <Badge className="w-fit bg-emerald-rpg text-parchment font-bold text-[9.5px] px-1.5 py-0 uppercase tracking-wider">
-                  {activeReadyDamage.isCrit ? "🔥 CRITICAL HIT!" : "✅ SERANGAN KENA!"}
+                <Badge className="inline-flex items-center gap-1 w-fit bg-emerald-rpg text-parchment font-bold text-[9.5px] px-1.5 py-0 uppercase tracking-wider">
+                  {activeReadyDamage.isCrit ? (
+                    <>
+                      <Flame className="size-3 shrink-0" /> CRITICAL HIT!
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="size-3 shrink-0" /> SERANGAN KENA!
+                    </>
+                  )}
                 </Badge>
                 {activeReadyDamage.damageMultiplier !== 1 && (
                   <Badge
@@ -2411,8 +2425,8 @@ export function PlayerActionHub({
                   </Badge>
                 )}
               </div>
-              <DialogTitle className="font-display text-sm sm:text-base text-emerald-300 leading-tight">
-                🎲 Tahap 2: Lempar Damage!
+              <DialogTitle className="inline-flex items-center gap-1.5 font-display text-sm sm:text-base text-emerald-300 leading-tight">
+                <Dices className="size-4 shrink-0" /> Tahap 2: Lempar Damage!
               </DialogTitle>
               <DialogDescription className="text-[11px] text-ink-secondary">
                 {activeReadyDamage.sourceName} →{" "}
@@ -2477,7 +2491,7 @@ export function PlayerActionHub({
                 ) : (
                   <Dices className="size-4" />
                 )}
-                🎲 Lempar Damage ({activeReadyDamage.approvedDamageDice})
+                Lempar Damage ({activeReadyDamage.approvedDamageDice})
               </Button>
             </div>
           </DialogContent>
@@ -2497,8 +2511,8 @@ export function PlayerActionHub({
               <Badge className="w-fit bg-gold text-abyss font-bold text-[10px] uppercase tracking-wider">
                 <Swords className="mr-1 size-3" /> Panggilan Battle Map
               </Badge>
-              <DialogTitle className="font-display text-lg sm:text-xl text-gold-bright">
-                📢 DM Memanggil ke Battle Map!
+              <DialogTitle className="inline-flex items-center gap-1.5 font-display text-lg sm:text-xl text-gold-bright">
+                <Megaphone className="size-4 shrink-0 text-gold" /> DM Memanggil ke Battle Map!
               </DialogTitle>
               <DialogDescription className="text-xs text-ink-secondary">
                 Encounter <strong className="text-parchment">{battleMapSummon.encounterName}</strong>{" "}

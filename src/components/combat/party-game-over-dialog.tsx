@@ -59,7 +59,7 @@ export function PartyGameOverDialog({
                 Kekalahan Total · TPK
               </Badge>
               <DialogTitle className="font-display text-lg sm:text-xl font-black tracking-wide text-crimson-soft">
-                💀 PARTY GUGUR — GAME OVER
+                PARTY GUGUR — GAME OVER
               </DialogTitle>
               <DialogDescription className="text-xs text-ink-secondary truncate">
                 {payload.encounterName} · Bertahan {payload.roundsSurvived} Ronde (Tanpa Loot/XP)
@@ -136,7 +136,7 @@ export function PartyGameOverDialog({
               }}
               className="bg-crimson-rpg text-parchment font-bold hover:bg-crimson-rpg/90"
             >
-              <RotateCcw className="size-3.5" /> 🔄 Reset &amp; Coba Ulang
+              <RotateCcw className="size-3.5" /> Reset &amp; Coba Ulang
             </Button>
           )}
           <Button

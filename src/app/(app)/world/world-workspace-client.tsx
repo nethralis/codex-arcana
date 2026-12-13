@@ -4,6 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   CheckSquare,
   Compass,
   Crown,
@@ -22,6 +23,7 @@ import {
   Shield,
   Sparkles,
   Square,
+  Store,
   Trash2,
   Unlock,
   Users,
@@ -1240,7 +1242,7 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                             <MapPin className="size-3" />
                             {pinningLocationId === selectedLocation.id
                               ? "Batal Pin"
-                              : "📍 Pin di Peta"}
+                              : "Pin di Peta"}
                           </Button>
                         </ActionTooltip>
                         {selectedLocation.map_x !== null && (
@@ -2374,24 +2376,25 @@ export function WorldWorkspaceClient({ data }: { data: WorldWorkspaceData }) {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge
                         variant="outline"
-                        className={cn("text-[10px]", repMeta.badgeClassName)}
+                        className={cn("inline-flex items-center gap-1 text-[10px]", repMeta.badgeClassName)}
                       >
-                        🏪 {repTier <= -2 && shopLocked ? "Toko Dikunci" : repMeta.priceBadgeId}
+                        <Store className="size-3 shrink-0" />
+                        {repTier <= -2 && shopLocked ? "Toko Dikunci" : repMeta.priceBadgeId}
                       </Badge>
                       {repMeta.persuasionMode === "advantage" && (
                         <Badge
                           variant="outline"
-                          className="border-emerald-400/55 bg-emerald-500/15 text-[10px] text-emerald-200"
+                          className="inline-flex items-center gap-1 border-emerald-400/55 bg-emerald-500/15 text-[10px] text-emerald-200"
                         >
-                          ✨ Advantage Persuasion
+                          <Sparkles className="size-3 shrink-0" /> Advantage Persuasion
                         </Badge>
                       )}
                       {repMeta.persuasionMode === "disadvantage" && (
                         <Badge
                           variant="outline"
-                          className="border-crimson-soft/70 bg-crimson-rpg/20 text-[10px] text-red-200"
+                          className="inline-flex items-center gap-1 border-crimson-soft/70 bg-crimson-rpg/20 text-[10px] text-red-200"
                         >
-                          ⚠️ Disadvantage Persuasion
+                          <AlertTriangle className="size-3 shrink-0" /> Disadvantage Persuasion
                         </Badge>
                       )}
                     </div>

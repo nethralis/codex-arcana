@@ -7,6 +7,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  Backpack,
+  BarChart3,
+  BookOpen,
+  Check,
   ChevronDown,
   Dices,
   Download,
@@ -18,11 +22,16 @@ import {
   PawPrint,
   Pencil,
   Printer,
+  ScrollText,
   Shield,
   Skull,
   Sparkles,
+  Star,
   Swords,
+  Target,
   Trash2,
+  TrendingUp,
+  Unlock,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { FullCharacterSheetData } from "@/lib/data/character-data";
@@ -946,9 +955,9 @@ export function CharacterSheetClient({
                 return (
                   <span
                     title={`Terbuka di Lv ${character.level}: ${newlyUnlocked.join(", ")}`}
-                    className="absolute -bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-gold-bright/85 bg-[#231a09]/95 px-2 py-0.5 text-[9.5px] font-bold text-gold-bright shadow-md"
+                    className="absolute -bottom-2 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-gold-bright/85 bg-[#231a09]/95 px-2 py-0.5 text-[9.5px] font-bold text-gold-bright shadow-md"
                   >
-                    ✨ Skill Baru Terbuka!
+                    <Sparkles className="size-3 shrink-0" /> Skill Baru Terbuka!
                   </span>
                 );
               })()}
@@ -1221,23 +1230,29 @@ export function CharacterSheetClient({
       {/* Progressive Disclosure: 4 Compact Character Sheet Tabs */}
       <Tabs defaultValue="stats" className="panel-stone rounded-md p-3.5 sm:p-5">
         <TabsList className="mb-4 flex h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto no-scrollbar bg-abyss border border-border p-1">
-          <TabsTrigger value="stats" className="shrink-0 text-xs">
+          <TabsTrigger value="stats" className="shrink-0 inline-flex items-center gap-1.5 text-xs">
+            <BarChart3 className="size-3.5 shrink-0 text-gold" />
             Ringkasan &amp; Stats
           </TabsTrigger>
-          <TabsTrigger value="actions" className="shrink-0 text-xs">
+          <TabsTrigger value="actions" className="shrink-0 inline-flex items-center gap-1.5 text-xs">
+            <Swords className="size-3.5 shrink-0 text-gold" />
             Aksi &amp; Spell ({computedAttacks.length + spells.length})
           </TabsTrigger>
-          <TabsTrigger value="inventory" className="shrink-0 text-xs">
+          <TabsTrigger value="inventory" className="shrink-0 inline-flex items-center gap-1.5 text-xs">
+            <Backpack className="size-3.5 shrink-0 text-gold" />
             Inventory &amp; Companion ({liveInventory.length})
           </TabsTrigger>
-          <TabsTrigger value="features" className="shrink-0 text-xs">
+          <TabsTrigger value="features" className="shrink-0 inline-flex items-center gap-1.5 text-xs">
+            <BookOpen className="size-3.5 shrink-0 text-gold" />
             Fitur &amp; Catatan
           </TabsTrigger>
-          <TabsTrigger value="progression" className="shrink-0 text-xs">
-            📈 Progres Kelas
+          <TabsTrigger value="progression" className="shrink-0 inline-flex items-center gap-1.5 text-xs">
+            <TrendingUp className="size-3.5 shrink-0 text-gold" />
+            Progres Kelas
           </TabsTrigger>
-          <TabsTrigger value="history" className="shrink-0 text-xs">
-            📜 Riwayat Aksi &amp; Item ({sheet.activityLogs.length})
+          <TabsTrigger value="history" className="shrink-0 inline-flex items-center gap-1.5 text-xs">
+            <ScrollText className="size-3.5 shrink-0 text-gold" />
+            Riwayat Aksi &amp; Item ({sheet.activityLogs.length})
           </TabsTrigger>
         </TabsList>
 
@@ -1445,9 +1460,9 @@ export function CharacterSheetClient({
                         {prof === "expertise" && (
                           <GlossaryTerm
                             term="expertise"
-                            className="text-[10px] font-bold text-gold shrink-0"
+                            className="inline-flex items-center text-[10px] font-bold text-gold shrink-0"
                           >
-                            ★
+                            <Star className="size-3 fill-gold text-gold" />
                           </GlossaryTerm>
                         )}
                       </div>
@@ -1591,8 +1606,9 @@ export function CharacterSheetClient({
         <TabsContent value="history" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="font-display text-base font-semibold text-gold-bright">
-                📜 Riwayat Aksi Combat &amp; Pemakaian Item
+              <h2 className="inline-flex items-center gap-2 font-display text-base font-semibold text-gold-bright">
+                <ScrollText className="size-4 shrink-0 text-gold" />
+                Riwayat Aksi Combat &amp; Pemakaian Item
               </h2>
               <p className="text-xs text-ink-secondary">
                 Catatan kronologis serangan, spell, amunisi, konsumsi item, dan paket yang dibuka oleh{" "}
@@ -1603,8 +1619,8 @@ export function CharacterSheetClient({
               {(
                 [
                   ["all", "Semua"],
-                  ["combat", "⚔️ Combat & Spell"],
-                  ["item", "🎒 Pemakaian Item"],
+                  ["combat", "Combat & Spell"],
+                  ["item", "Pemakaian Item"],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -1612,12 +1628,14 @@ export function CharacterSheetClient({
                   type="button"
                   onClick={() => setHistoryFilter(key)}
                   className={cn(
-                    "rounded px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-medium transition-colors",
                     historyFilter === key
                       ? "bg-gold text-abyss font-semibold"
                       : "text-ink-secondary hover:text-parchment",
                   )}
                 >
+                  {key === "combat" && <Swords className="size-3.5 shrink-0" />}
+                  {key === "item" && <Backpack className="size-3.5 shrink-0" />}
                   {label}
                 </button>
               ))}
@@ -1664,13 +1682,21 @@ export function CharacterSheetClient({
                           <Badge
                             variant="outline"
                             className={cn(
-                              "px-1.5 py-0 text-[10px] font-semibold",
+                              "inline-flex items-center gap-1 px-1.5 py-0 text-[10px] font-semibold",
                               isItem
                                 ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
                                 : "border-gold/40 bg-gold/10 text-gold-bright",
                             )}
                           >
-                            {isItem ? "🎒 Item" : "⚔️ Combat"}
+                            {isItem ? (
+                              <>
+                                <Backpack className="size-3 shrink-0" /> Item
+                              </>
+                            ) : (
+                              <>
+                                <Swords className="size-3 shrink-0" /> Combat
+                              </>
+                            )}
                           </Badge>
                           <span className="font-mono text-[10px] text-ink-muted">
                             {dateLabel}
@@ -1703,8 +1729,9 @@ export function CharacterSheetClient({
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gold/35 bg-abyss/80 px-3.5 py-3">
                   <div className="space-y-0.5">
-                    <h2 className="font-display text-base font-bold text-gold-bright">
-                      📈 Progres Kelas: {character.class_name ?? "Petualang"} (Level{" "}
+                    <h2 className="inline-flex items-center gap-2 font-display text-base font-bold text-gold-bright">
+                      <TrendingUp className="size-4 shrink-0 text-gold" />
+                      Progres Kelas: {character.class_name ?? "Petualang"} (Level{" "}
                       {character.level})
                     </h2>
                     <p className="text-xs text-ink-secondary">
@@ -1722,8 +1749,8 @@ export function CharacterSheetClient({
                     </p>
                   </div>
                   {rangerFreeMarks > 0 && (
-                    <Badge className="border border-emerald-400/60 bg-emerald-500/15 text-emerald-200 text-xs font-semibold">
-                      🎯 Favored Enemy: {rangerFreeMarks}× Hunter&apos;s Mark Gratis
+                    <Badge className="inline-flex items-center gap-1 border border-emerald-400/60 bg-emerald-500/15 text-emerald-200 text-xs font-semibold">
+                      <Target className="size-3.5 shrink-0" /> Favored Enemy: {rangerFreeMarks}× Hunter&apos;s Mark Gratis
                     </Badge>
                   )}
                 </div>
@@ -1785,19 +1812,19 @@ export function CharacterSheetClient({
 
                         <div className="shrink-0 pt-0.5">
                           {isUnlocked ? (
-                            <Badge className="border border-emerald-400/55 bg-emerald-500/20 text-emerald-200 text-[10px] font-bold">
-                              ✓ Aktif di Level Saat Ini
+                            <Badge className="inline-flex items-center gap-1 border border-emerald-400/55 bg-emerald-500/20 text-emerald-200 text-[10px] font-bold">
+                              <Check className="size-3 shrink-0" /> Aktif di Level Saat Ini
                             </Badge>
                           ) : isNextLevel ? (
-                            <Badge className="border border-gold/60 bg-gold/20 text-gold-bright text-[10px] font-bold">
-                              🔓 Next Level (Lv {feat.level})
+                            <Badge className="inline-flex items-center gap-1 border border-gold/60 bg-gold/20 text-gold-bright text-[10px] font-bold">
+                              <Unlock className="size-3 shrink-0" /> Next Level (Lv {feat.level})
                             </Badge>
                           ) : (
                             <Badge
                               variant="outline"
-                              className="border-border bg-obsidian text-ink-muted text-[10px]"
+                              className="inline-flex items-center gap-1 border-border bg-obsidian text-ink-muted text-[10px]"
                             >
-                              🔒 Terkunci (Lv {feat.level})
+                              <Lock className="size-3 shrink-0" /> Terkunci (Lv {feat.level})
                             </Badge>
                           )}
                         </div>

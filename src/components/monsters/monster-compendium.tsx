@@ -4,9 +4,13 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   ChevronDown,
+  Coins,
+  Crosshair,
   Flame,
+  Handshake,
   Heart,
   Loader2,
+  Palette,
   Pencil,
   Plus,
   Search,
@@ -17,6 +21,7 @@ import {
   Swords,
   X,
 } from "lucide-react";
+import { RpgIcon } from "@/components/ui/rpg-icon";
 import { toast } from "sonner";
 import type { MonsterCompendiumData } from "@/lib/data/combat-data";
 import type { MonsterRow } from "@/types/database";
@@ -600,12 +605,13 @@ export function MonsterCompendium({
                       <button
                         type="button"
                         onClick={() => setSelectedMercenary(merc)}
-                        className="text-left font-display text-base font-semibold leading-tight text-parchment hover:text-emerald-300"
+                        className="inline-flex items-center gap-1.5 text-left font-display text-base font-semibold leading-tight text-parchment hover:text-emerald-300"
                       >
-                        {merc.roleEmoji} {merc.name}
+                        <RpgIcon name={merc.roleEmoji} className="size-4 text-emerald-300" />
+                        {merc.name}
                       </button>
-                      <Badge className="border border-gold/50 bg-gold/15 font-mono text-[10px] font-bold text-gold-bright shrink-0">
-                        💰 {merc.hireCostGp} GP/{merc.hireCostUnit}
+                      <Badge className="inline-flex items-center gap-1 border border-gold/50 bg-gold/15 font-mono text-[10px] font-bold text-gold-bright shrink-0">
+                        <Coins className="size-3 shrink-0" /> {merc.hireCostGp} GP/{merc.hireCostUnit}
                       </Badge>
                     </div>
                     <p className="text-xs text-emerald-300/90 font-medium">
@@ -635,18 +641,22 @@ export function MonsterCompendium({
                     <Badge
                       key={w.id}
                       variant="outline"
-                      className="border-gold/30 bg-abyss/80 font-mono text-[10px] text-parchment"
+                      className="inline-flex items-center gap-1 border-gold/30 bg-abyss/80 font-mono text-[10px] text-parchment"
                     >
-                      {w.isRanged ? "🏹" : "⚔️"} {w.name} ({w.damageDice} ·{" "}
-                      {w.rangeSq} sq)
+                      {w.isRanged ? (
+                        <Crosshair className="size-3 shrink-0 text-sky-300" />
+                      ) : (
+                        <Swords className="size-3 shrink-0 text-gold" />
+                      )}
+                      {w.name} ({w.damageDice} · {w.rangeSq} sq)
                     </Badge>
                   ))}
                   {merc.spells.length > 0 && (
                     <Badge
                       variant="outline"
-                      className="border-sky-400/50 bg-sky-500/15 font-mono text-[10px] text-sky-200"
+                      className="inline-flex items-center gap-1 border-sky-400/50 bg-sky-500/15 font-mono text-[10px] text-sky-200"
                     >
-                      ✨ {merc.spells.length} Spell (
+                      <Sparkles className="size-3 shrink-0" /> {merc.spells.length} Spell (
                       {merc.spells.map((s) => s.name).join(", ")})
                     </Badge>
                   )}
@@ -668,7 +678,7 @@ export function MonsterCompendium({
                       onClick={() => handleDeployMercenary(merc)}
                       className="bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90"
                     >
-                      🤝 Tambah sebagai Sekutu
+                      <Handshake className="size-3.5 shrink-0" /> Tambah sebagai Sekutu
                     </Button>
                   ) : data.isDm ? (
                     <span className="text-[11px] text-ink-muted">
@@ -778,9 +788,9 @@ export function MonsterCompendium({
                     {monSpells.length > 0 && (
                       <Badge
                         variant="outline"
-                        className="border-sky-400/50 bg-sky-500/10 px-1.5 py-0 font-mono text-[9.5px] text-sky-200"
+                        className="inline-flex items-center gap-1 border-sky-400/50 bg-sky-500/10 px-1.5 py-0 font-mono text-[9.5px] text-sky-200"
                       >
-                        ✨ {monSpells.length} Spell
+                        <Sparkles className="size-2.5 shrink-0" /> {monSpells.length} Spell
                       </Badge>
                     )}
                     {isOwnedCustom && (
@@ -1043,7 +1053,7 @@ export function MonsterCompendium({
                     }}
                     className="border-emerald-500/50 bg-emerald-950/30 text-emerald-200 hover:bg-emerald-900/40"
                   >
-                    🤝 Tambah sebagai Sekutu (Ally)
+                    <Handshake className="size-3.5 shrink-0" /> Tambah sebagai Sekutu (Ally)
                   </Button>
                   <Button
                     type="button"
@@ -1084,11 +1094,12 @@ export function MonsterCompendium({
                   </div>
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <DialogTitle className="font-display text-xl text-emerald-300">
-                        {selectedMercenary.roleEmoji} {selectedMercenary.name}
+                      <DialogTitle className="inline-flex items-center gap-1.5 font-display text-xl text-emerald-300">
+                        <RpgIcon name={selectedMercenary.roleEmoji} className="size-5 text-emerald-300" />
+                        {selectedMercenary.name}
                       </DialogTitle>
-                      <Badge className="border border-gold/50 bg-gold/15 font-mono text-xs text-gold-bright">
-                        💰 {selectedMercenary.hireCostGp} GP/
+                      <Badge className="inline-flex items-center gap-1 border border-gold/50 bg-gold/15 font-mono text-xs text-gold-bright">
+                        <Coins className="size-3.5 shrink-0" /> {selectedMercenary.hireCostGp} GP/
                         {selectedMercenary.hireCostUnit}
                       </Badge>
                     </div>
@@ -1172,8 +1183,8 @@ export function MonsterCompendium({
 
               {selectedMercenary.spells.length > 0 && (
                 <div className="space-y-2">
-                  <h4 className="border-b border-sky-500/30 pb-1 font-display text-sm font-semibold text-sky-300">
-                    ✨ Spell Sekutu
+                  <h4 className="inline-flex items-center gap-1.5 border-b border-sky-500/30 pb-1 font-display text-sm font-semibold text-sky-300">
+                    <Sparkles className="size-3.5 shrink-0" /> Spell Sekutu
                   </h4>
                   {selectedMercenary.spells.map((sp) => (
                     <p key={sp.spellId} className="text-xs text-ink-secondary">
@@ -1214,7 +1225,7 @@ export function MonsterCompendium({
                     }}
                     className="bg-emerald-rpg text-parchment font-semibold hover:bg-emerald-rpg/90"
                   >
-                    🤝 Tambah sebagai Sekutu ke Battle Map
+                    <Handshake className="size-3.5 shrink-0" /> Tambah sebagai Sekutu ke Battle Map
                   </Button>
                 </DialogFooter>
               )}
@@ -1253,8 +1264,8 @@ export function MonsterCompendium({
                 </div>
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <Label className="text-xs font-semibold text-gold-bright">
-                      🎨 Ikon / Token Monster (Battle Map &amp; Bestiary)
+                    <Label className="inline-flex items-center gap-1.5 text-xs font-semibold text-gold-bright">
+                      <Palette className="size-3.5 shrink-0 text-gold" /> Ikon / Token Monster (Battle Map &amp; Bestiary)
                     </Label>
                     {mTokenUrl && (
                       <button
@@ -1382,8 +1393,8 @@ export function MonsterCompendium({
             </div>
 
             <div className="space-y-1.5 rounded-md border border-gold/30 bg-abyss/60 p-2.5">
-              <Label className="text-xs text-gold-bright">
-                ⚔️ Isi Cepat dari Katalog Senjata SRD (opsional)
+              <Label className="inline-flex items-center gap-1.5 text-xs text-gold-bright">
+                <Swords className="size-3.5 shrink-0 text-gold" /> Isi Cepat dari Katalog Senjata SRD (opsional)
               </Label>
               <FantasySelect
                 size="sm"
@@ -1400,7 +1411,7 @@ export function MonsterCompendium({
                 placeholder="Pilih senjata SRD (Longbow 6 sq, Shortsword 1 sq, Spear…)"
                 options={SRD_WEAPONS_CATALOG.map((w) => ({
                   value: w.id,
-                  label: `${w.isRanged ? "🏹" : "🗡️"} ${w.name} (${w.damageDice} · ${w.rangeSq} sq)`,
+                  label: `${w.name} (${w.isRanged ? "Ranged" : "Melee"} · ${w.damageDice} · ${w.rangeSq} sq)`,
                 }))}
               />
             </div>
@@ -1409,7 +1420,7 @@ export function MonsterCompendium({
             <div className="space-y-2 rounded-md border border-sky-400/35 bg-sky-950/20 p-2.5">
               <div className="flex items-center justify-between gap-2">
                 <Label className="text-xs font-semibold text-sky-300 flex items-center gap-1.5">
-                  <Sparkles className="size-3.5" /> ✨ Tambah Spell Monster (Bebas Semua Level)
+                  <Sparkles className="size-3.5 shrink-0" /> Tambah Spell Monster (Bebas Semua Level)
                 </Label>
                 <span className="font-mono text-[10px] text-sky-200/80">
                   Cantrip–Lv 9 · Tanpa Batas Slot
@@ -1423,7 +1434,8 @@ export function MonsterCompendium({
                       key={sp.spellId}
                       className="inline-flex items-center gap-1 rounded-full border border-sky-400/50 bg-sky-500/15 px-2 py-0.5 text-[10.5px] font-medium text-sky-100"
                     >
-                      ✨ {sp.name} ({sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`})
+                      <Sparkles className="size-3 shrink-0 text-sky-300" />
+                      {sp.name} ({sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`})
                       <button
                         type="button"
                         onClick={() =>
@@ -1487,8 +1499,9 @@ export function MonsterCompendium({
                     }
                     className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] hover:bg-sky-500/15 transition-colors"
                   >
-                    <span className="truncate font-medium text-parchment">
-                      ✨ {sp.name}
+                    <span className="inline-flex items-center gap-1 truncate font-medium text-parchment">
+                      <Sparkles className="size-3 shrink-0 text-sky-300" />
+                      <span className="truncate">{sp.name}</span>
                     </span>
                     <span className="shrink-0 font-mono text-[10px] text-sky-300">
                       {sp.level === 0 ? "Cantrip" : `Lv ${sp.level}`} · + Tambah

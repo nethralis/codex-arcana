@@ -33,15 +33,16 @@ export type OfficialCatalogFilterType =
 export const OFFICIAL_CATALOG_FILTER_TABS: readonly {
   id: OfficialCatalogFilterType;
   label: string;
+  icon: string;
 }[] = [
-  { id: "all", label: "Semua" },
-  { id: "weapon", label: "⚔️ Weapon" },
-  { id: "armor", label: "🛡️ Armor" },
-  { id: "consumable", label: "🧪 Potion" },
-  { id: "scroll", label: "📜 Scroll" },
-  { id: "gear", label: "🎒 Gear" },
-  { id: "magic", label: "✨ Magic Item" },
-  { id: "treasure", label: "💎 Treasure" },
+  { id: "all", label: "Semua", icon: "layers" },
+  { id: "weapon", label: "Weapon", icon: "swords" },
+  { id: "armor", label: "Armor", icon: "shield" },
+  { id: "consumable", label: "Potion", icon: "flask" },
+  { id: "scroll", label: "Scroll", icon: "scroll" },
+  { id: "gear", label: "Gear", icon: "backpack" },
+  { id: "magic", label: "Magic Item", icon: "sparkles" },
+  { id: "treasure", label: "Treasure", icon: "gem" },
 ];
 
 export const DMG_MAGIC_RARITY_PRICE_GP: Record<ItemRarity, number> = {

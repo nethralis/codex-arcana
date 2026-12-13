@@ -7,6 +7,7 @@ import {
   Dices,
   Lock,
   Plus,
+  Ruler,
   Sparkles,
   Star,
   Trash2,
@@ -855,8 +856,9 @@ export function SpellbookTab({
                         spellName={sp.name}
                       />
                       <span className="inline-flex items-center rounded-full border border-border/80 bg-obsidian px-1.5 py-0.5 font-mono text-[9.5px] leading-none text-gold-bright">
-                        <GlossaryTerm term="sq" className="no-underline">
-                          📏 {rangeSqLabel}
+                        <GlossaryTerm term="sq" className="no-underline inline-flex items-center gap-1">
+                          <Ruler className="size-3 shrink-0 text-gold" />
+                          {rangeSqLabel}
                         </GlossaryTerm>
                       </span>
                     </div>

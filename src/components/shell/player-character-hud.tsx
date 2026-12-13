@@ -19,6 +19,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { toast } from "sonner";
+import { codexConfirm } from "@/stores/confirm-dialog-store";
 import type { PlayerCharacterHudSnapshot } from "@/lib/data/player-hud-data";
 import type { CharacterRow } from "@/types/database";
 import { abilityModifier } from "@/game/rules/core";
@@ -225,6 +226,15 @@ export function PlayerCharacterHud({
 
   async function handleUseHudConsumable(inventoryItemId: string) {
     if (!character || usingConsumableId) return;
+    const item = (character.inventory ?? []).find((i) => i.id === inventoryItemId);
+    const ok = await codexConfirm({
+      title: `Pakai 1× ${item?.name ?? "Item"}?`,
+      message: `Jumlah item di tas ${character.name} akan berkurang 1 dan efeknya langsung diterapkan.`,
+      confirmLabel: "Ya, Pakai",
+      cancelLabel: "Batal",
+      variant: "default",
+    });
+    if (!ok) return;
     setUsingConsumableId(inventoryItemId);
     try {
       const res = await consumeInventoryItemAction({
@@ -238,7 +248,7 @@ export function PlayerCharacterHud({
       const d = res.data;
       if (d.healedAmount > 0) {
         useDiceOverlayStore.getState().triggerRoll({
-          title: `🧪 ${d.itemName}`,
+          title: d.itemName,
           subtitle: character.name,
           naturalD20: Math.min(20, d.healedAmount),
           modifier: 0,

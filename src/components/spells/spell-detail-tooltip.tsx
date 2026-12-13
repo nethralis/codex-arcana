@@ -174,19 +174,19 @@ export function SpellDetailTooltip({
         </div>
 
         <div className="space-y-1.5 text-[11px] leading-snug">
-          {/* 1. Apa Ini */}
+          {/* 1. Ringkasan */}
           <div className="rounded border border-border/60 bg-abyss/60 px-2 py-1.5">
             <span className="text-[9px] font-bold uppercase tracking-wider text-ink-muted block">
-              Apa Ini
+              Ringkasan
             </span>
             <p className="text-parchment/95 mt-0.5">{beginnerGuide.whatIsIt}</p>
           </div>
 
-          {/* 2. Pakai Apa + Waktu Rapal / Range / Durasi */}
+          {/* 2. Biaya & Reset + Waktu Rapal / Range / Durasi */}
           <div className="rounded border border-gold/25 bg-gold/5 px-2 py-1.5 space-y-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[9px] font-bold uppercase tracking-wider text-gold">
-                Pakai Apa:
+                Biaya &amp; Reset:
               </span>
               <span className="rounded border border-gold/30 bg-obsidian/80 px-1.5 py-0.5 text-[10px] font-semibold text-gold-bright">
                 {beginnerGuide.costAndReset}
@@ -214,18 +214,18 @@ export function SpellDetailTooltip({
             </div>
           </div>
 
-          {/* 3. Efek Utama */}
+          {/* 3. Efek */}
           <div className="rounded border border-emerald-500/25 bg-emerald-950/20 px-2 py-1.5">
             <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-300 block">
-              Efek Utama
+              Efek
             </span>
             <p className="text-parchment/95 mt-0.5">• {beginnerGuide.mainEffect}</p>
           </div>
 
-          {/* 4. Tips Penting */}
+          {/* 4. Catatan Penting */}
           <div className="rounded border border-sky-500/25 bg-sky-950/20 px-2 py-1.5">
             <span className="text-[9px] font-bold uppercase tracking-wider text-sky-300 block">
-              Tips Penting
+              Catatan Penting
             </span>
             <p className="text-sky-100/90 mt-0.5">{beginnerGuide.tip}</p>
           </div>

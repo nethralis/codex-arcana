@@ -154,7 +154,8 @@ export function DmActionHub({
   const requestOpenGallery = useDmGalleryStore((s) => s.requestOpenGallery);
   const [hubOpen, setHubOpen] = useState(false);
   const [hubOffset, setHubOffset] = useState({ x: 0, y: 0 });
-  useBodyScrollLock(hubOpen);
+  // Non-blocking floating/draggable DM Hub: do NOT lock background page scroll!
+  useBodyScrollLock(false);
   const hubDragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -1335,9 +1336,9 @@ export function DmActionHub({
 
   return (
     <>
-      {/* Unified Anti-Collision Vertical Stack for DM (Top -> Bottom: Soft Refresh -> 👑 Aksi DM) */}
-      <div className="pointer-events-auto fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
-        {/* Expanded DM Control Center Panel (Draggable on Desktop!) */}
+      {/* Unified Anti-Collision Vertical Stack for DM (Top -> Bottom: Soft Refresh -> Aksi DM) */}
+      <div className="pointer-events-none fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
+        {/* Expanded DM Control Center Panel (Draggable on Desktop, non-blocking outside!) */}
         {hubOpen && (
           <div
             style={
@@ -1345,7 +1346,7 @@ export function DmActionHub({
                 ? { transform: `translate3d(${hubOffset.x}px, ${hubOffset.y}px, 0)` }
                 : undefined
             }
-            className="mb-1 flex max-h-[calc(100dvh-8.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-[calc(100vw-2rem)] max-w-[352px] flex-col overflow-hidden rounded-xl border border-gold/55 bg-obsidian/95 shadow-[0_20px_60px_rgba(0,0,0,0.88)] backdrop-blur-md"
+            className="pointer-events-auto mb-1 flex max-h-[calc(100dvh-8.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-[calc(100vw-2rem)] max-w-[352px] flex-col overflow-hidden rounded-xl border border-gold/55 bg-[#0d1017]/95 shadow-[0_20px_60px_rgba(0,0,0,0.88)]"
           >
             {/* Header + Tabs (Desktop-only drag handle with thin gold bar) */}
             <div
@@ -2324,13 +2325,15 @@ export function DmActionHub({
 
         {/* Top of DM Stack: Soft Refresh */}
         {!hubOpen && (
-          <SoftRefreshButton
-            campaignId={campaignId}
-            onAfterRefresh={() => fetchLive(true)}
-          />
+          <div className="pointer-events-auto">
+            <SoftRefreshButton
+              campaignId={campaignId}
+              onAfterRefresh={() => fetchLive(true)}
+            />
+          </div>
         )}
 
-        {/* Bottom of DM Stack: 👑 Aksi DM FAB */}
+        {/* Bottom of DM Stack: Aksi DM FAB */}
         <button
           type="button"
           onClick={() => {
@@ -2343,7 +2346,7 @@ export function DmActionHub({
           aria-expanded={hubOpen}
           aria-label="Pusat Kontrol Aksi DM"
           className={cn(
-            "relative flex h-12 max-w-[82vw] items-center gap-2 rounded-full border-2 px-4 shadow-[0_8px_28px_rgba(0,0,0,0.75)] transition-all active:scale-95",
+            "pointer-events-auto relative flex h-12 max-w-[82vw] items-center gap-2 rounded-full border-2 px-4 shadow-[0_8px_28px_rgba(0,0,0,0.75)] transition-all active:scale-95",
             hubOpen
               ? "border-gold-bright bg-gold text-abyss font-bold"
               : totalIncomingRequests > 0

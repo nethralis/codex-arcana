@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { codexConfirm } from "@/stores/confirm-dialog-store";
 import type {
   CharacterInventoryRow,
   CharacterRow,
@@ -121,6 +122,7 @@ export function InventoryTab({
     "all" | "quest" | ItemCategory
   >("all");
   const [search, setSearch] = useState("");
+  const [usingItemId, setUsingItemId] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<"equipped" | "name" | "weight">("equipped");
 
   // Currency state (synced automatically whenever fresh server props arrive after Shop/Rewards/DM edit!)
@@ -454,65 +456,78 @@ export function InventoryTab({
     });
   }
 
-  function handleUseConsumableItem(item: CharacterInventoryRow) {
-    if (item.quantity <= 0) return;
+  async function handleUseConsumableItem(item: CharacterInventoryRow) {
+    if (item.quantity <= 0 || usingItemId !== null) return;
+    const ok = await codexConfirm({
+      title: `Pakai 1× ${item.name}?`,
+      message: `Jumlah item di tas ${character.name} akan berkurang 1 dan efeknya langsung diterapkan.`,
+      confirmLabel: "Ya, Pakai",
+      cancelLabel: "Batal",
+      variant: "default",
+    });
+    if (!ok) return;
+    setUsingItemId(item.id);
     startTransition(async () => {
-      const res = await consumeInventoryItemAction({
-        characterId: character.id,
-        inventoryItemId: item.id,
-      });
-      if (!res.ok || !res.data) {
-        toast.error(res.error ?? "Gagal memakai item habis pakai.");
-        return;
-      }
-      const d = res.data;
-      const afterRow: CharacterInventoryRow | null =
-        d.remainingQty === 0 ? null : { ...item, quantity: d.remainingQty };
-      const entry: InventoryUndoEntry = {
-        id: `use-${item.id}-${Date.now()}`,
-        action: "consume",
-        label: `Pakai 1× ${item.name}`,
-        before: { ...item },
-        after: afterRow,
-      };
-      setInvHistory((h) => pushInventoryHistory(h, entry));
-      flashUndoBanner(`Memakai 1× ${item.name}.`);
-      if (onInventoryChange) {
-        onInventoryChange(
-          d.remainingQty === 0
-            ? inventory.filter((r) => r.id !== item.id)
-            : inventory.map((r) =>
-                r.id === item.id ? { ...r, quantity: d.remainingQty } : r,
-              ),
-        );
-      }
-      if (d.healedAmount > 0) {
-        useDiceOverlayStore.getState().triggerRoll({
-          id: `inv-consume-${item.id}-${Date.now()}`,
-          title: `🧪 ${d.itemName}`,
-          subtitle: character.name,
-          naturalD20: Math.min(20, d.healedAmount),
-          modifier: 0,
-          total: d.healedAmount,
-          breakdown: d.rollBreakdown ?? `+${d.healedAmount} HP`,
-          outcomeLabel: `PULIH +${d.healedAmount} HP!`,
-          outcomeTone: "success",
+      try {
+        const res = await consumeInventoryItemAction({
+          characterId: character.id,
+          inventoryItemId: item.id,
         });
-      }
-      toast.success(d.summary, {
-        action: {
-          label: "Undo",
-          onClick: () => {
-            setInvHistory((h) => {
-              const { nextHistory, entry: popped } = undoInventoryHistory(h);
-              if (popped) applyHistoryEntry(popped, "undo");
-              return nextHistory;
-            });
+        if (!res.ok || !res.data) {
+          toast.error(res.error ?? "Gagal memakai item habis pakai.");
+          return;
+        }
+        const d = res.data;
+        const afterRow: CharacterInventoryRow | null =
+          d.remainingQty === 0 ? null : { ...item, quantity: d.remainingQty };
+        const entry: InventoryUndoEntry = {
+          id: `use-${item.id}-${Date.now()}`,
+          action: "consume",
+          label: `Pakai 1× ${item.name}`,
+          before: { ...item },
+          after: afterRow,
+        };
+        setInvHistory((h) => pushInventoryHistory(h, entry));
+        flashUndoBanner(`Memakai 1× ${item.name}.`);
+        if (onInventoryChange) {
+          onInventoryChange(
+            d.remainingQty === 0
+              ? inventory.filter((r) => r.id !== item.id)
+              : inventory.map((r) =>
+                  r.id === item.id ? { ...r, quantity: d.remainingQty } : r,
+                ),
+          );
+        }
+        if (d.healedAmount > 0) {
+          useDiceOverlayStore.getState().triggerRoll({
+            id: `inv-consume-${item.id}-${Date.now()}`,
+            title: d.itemName,
+            subtitle: character.name,
+            naturalD20: Math.min(20, d.healedAmount),
+            modifier: 0,
+            total: d.healedAmount,
+            breakdown: d.rollBreakdown ?? `+${d.healedAmount} HP`,
+            outcomeLabel: `PULIH +${d.healedAmount} HP!`,
+            outcomeTone: "success",
+          });
+        }
+        toast.success(d.summary, {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              setInvHistory((h) => {
+                const { nextHistory, entry: popped } = undoInventoryHistory(h);
+                if (popped) applyHistoryEntry(popped, "undo");
+                return nextHistory;
+              });
+            },
           },
-        },
-        duration: 5500,
-      });
-      scheduleGlobalRouterRefresh(() => router.refresh(), 500);
+          duration: 5500,
+        });
+        scheduleGlobalRouterRefresh(() => router.refresh(), 500);
+      } finally {
+        setUsingItemId(null);
+      }
     });
   }
 
@@ -776,8 +791,12 @@ export function InventoryTab({
         </form>
       </div>
 
-      {/* Controls Bar */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+      {/* Sticky Search, Controls & Category Filter Bar */}
+      <div
+        style={{ top: "calc(3.5rem + env(safe-area-inset-top, 0px))" }}
+        className="sticky z-20 -mx-1 space-y-2.5 rounded-md border-b border-border/70 bg-[#0d1017]/95 px-1.5 py-2 shadow-sm"
+      >
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-1 items-center gap-2">
           <div className="relative flex-1 max-w-xs">
             <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-ink-muted" />
@@ -895,6 +914,7 @@ export function InventoryTab({
             {cat.label}
           </button>
         ))}
+      </div>
       </div>
 
       {/* Item List */}
@@ -1022,10 +1042,13 @@ export function InventoryTab({
                         <Button
                           type="button"
                           size="xs"
-                          disabled={isPending}
-                          onClick={() => handleUseConsumableItem(item)}
+                          disabled={isPending || usingItemId !== null}
+                          onClick={() => void handleUseConsumableItem(item)}
                           className="border border-orange-400/60 bg-orange-500/20 text-orange-100 font-semibold hover:bg-orange-500/35"
                         >
+                          {usingItemId === item.id && (
+                            <Loader2 className="size-3 animate-spin" />
+                          )}
                           Pakai
                         </Button>
                       )}
@@ -1085,7 +1108,7 @@ export function InventoryTab({
             <>
               <DialogHeader>
                 <DialogTitle className="font-display text-lg text-parchment flex items-center gap-2">
-                  <Trash2 className="size-4 text-crimson-soft" /> Hapus Item dari Tas?
+                  <Trash2 className="size-4 text-crimson-soft" /> Hapus {pendingDeleteItem.name} dari tas?
                 </DialogTitle>
                 <DialogDescription className="text-xs text-ink-secondary">
                   Apakah kamu yakin ingin membuang{" "}

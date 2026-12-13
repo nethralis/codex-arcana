@@ -70,7 +70,8 @@ export function PartyGameOverDialog({
 
         {/* Smooth iOS Safari Scrollable Body */}
         <div
-          style={{ WebkitOverflowScrolling: "touch" }}
+          style={{ WebkitOverflowScrolling: "touch", transform: "translateZ(0)" }}
+          onTouchMove={(e) => e.stopPropagation()}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain touch-pan-y p-4 space-y-3 text-xs"
         >
           <p className="rounded-md border border-crimson-soft/35 bg-abyss/80 px-3 py-2 text-[11.5px] leading-relaxed text-ink-secondary">

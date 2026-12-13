@@ -29,9 +29,13 @@ interface LandscapePortalState {
   container: HTMLElement | null;
   /** True whenever Battle Map is in Fullscreen mode (both native landscape AND CSS-rotated). */
   isFullscreen: boolean;
+  /** Active modal count — pauses background map pulse/glow animations for smooth 60fps iOS scroll. */
+  openModalCount: number;
   inStageToast: { id: number; message: string; tone: "info" | "success" | "error" } | null;
   setContainer: (el: HTMLElement | null) => void;
   setFullscreen: (v: boolean) => void;
+  incrementOpenModal: () => void;
+  decrementOpenModal: () => void;
   showInStageToast: (message: string, tone?: "info" | "success" | "error") => void;
   clearInStageToast: () => void;
 }
@@ -42,9 +46,13 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 export const useLandscapePortalStore = create<LandscapePortalState>((set) => ({
   container: null,
   isFullscreen: false,
+  openModalCount: 0,
   inStageToast: null,
   setContainer: (el) => set({ container: el }),
   setFullscreen: (v) => set({ isFullscreen: v }),
+  incrementOpenModal: () => set((s) => ({ openModalCount: s.openModalCount + 1 })),
+  decrementOpenModal: () =>
+    set((s) => ({ openModalCount: Math.max(0, s.openModalCount - 1) })),
   showInStageToast: (message, tone = "info") => {
     if (toastTimer) clearTimeout(toastTimer);
     const id = ++toastSeq;

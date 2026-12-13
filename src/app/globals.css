@@ -464,3 +464,18 @@
   animation: token-flash-pulse 420ms ease-out forwards;
   will-change: opacity;
 }
+
+/* Prevent iOS Safari auto-zoom when tapping any text input, search bar, textarea, or select */
+@media (max-width: 768px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
+/* Pause background map pulse/glow animations while a modal is open for 60fps iOS Safari scrolling */
+.battle-map-modals-open,
+.battle-map-modals-open * {
+  animation-play-state: paused !important;
+}

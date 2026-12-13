@@ -16,6 +16,7 @@ import {
   Swords,
 } from "lucide-react";
 import { toast } from "sonner";
+import { codexConfirm } from "@/stores/confirm-dialog-store";
 import {
   characterTotalCopper,
   formatCoinPrice,
@@ -187,7 +188,8 @@ export function VillageShopModal({
     }));
   }
 
-  function handleBuy(item: VillageShopItem) {
+  async function handleBuy(item: VillageShopItem) {
+    if (buyingItemId !== null) return;
     if (!activeChar) {
       toast.error(
         locale === "en"
@@ -197,6 +199,21 @@ export function VillageShopModal({
       return;
     }
     const qty = getQty(item.id);
+    const unitPriceCp = computeReputationAdjustedPriceCp(
+      item.costCp,
+      effectiveTier,
+    );
+    const totalPriceLabel = formatCoinPrice(unitPriceCp * qty);
+    const itemNameLabel = pickLocalized(item.name, locale);
+    const confirmed = await codexConfirm({
+      title: `Beli ${qty}× ${itemNameLabel} seharga ${totalPriceLabel}?`,
+      message: `Koin akan langsung dipotong dari kantong ${activeChar.name} dan item otomatis masuk ke Tas.`,
+      confirmLabel: "Ya, Beli",
+      cancelLabel: "Batal",
+      variant: "default",
+    });
+    if (!confirmed) return;
+
     setBuyingItemId(item.id);
 
     startTransition(async () => {
@@ -214,8 +231,8 @@ export function VillageShopModal({
         }
         toast.success(
           locale === "en"
-            ? `${res.data.characterName} bought ${res.data.quantity}× ${pickLocalized(item.name, locale)}! Added to inventory.`
-            : `${res.data.characterName} membeli ${res.data.quantity}× ${pickLocalized(item.name, locale)}! Gold otomatis terpotong & masuk Inventory.`,
+            ? `${res.data.characterName} bought ${res.data.quantity}× ${itemNameLabel}! Added to inventory.`
+            : `${res.data.characterName} membeli ${res.data.quantity}× ${itemNameLabel}! Gold otomatis terpotong & masuk Inventory.`,
         );
         router.refresh();
       } finally {
@@ -338,8 +355,8 @@ export function VillageShopModal({
           )}
         </div>
 
-        {/* Category Filter Tabs + Search */}
-        <div className="space-y-2">
+        {/* Sticky Category Filter Tabs + Search */}
+        <div className="sticky top-0 z-10 -mx-1 space-y-2 border-b border-border/70 bg-obsidian/95 px-1 py-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"

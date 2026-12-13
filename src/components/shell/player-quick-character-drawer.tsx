@@ -24,6 +24,7 @@ import {
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
+import { codexConfirm } from "@/stores/confirm-dialog-store";
 import type {
   PlayerCharacterHudSnapshot,
   PlayerHudSpellItem,
@@ -308,8 +309,16 @@ export function PlayerQuickCharacterDrawer({
     });
   }
 
-  function handleConsumeQuickItem(item: PlayerCharacterHudSnapshot["inventory"][number]) {
-    if (item.quantity <= 0) return;
+  async function handleConsumeQuickItem(item: PlayerCharacterHudSnapshot["inventory"][number]) {
+    if (item.quantity <= 0 || busyKey !== null) return;
+    const ok = await codexConfirm({
+      title: `Pakai 1× ${item.name}?`,
+      message: `Jumlah item di tas ${character.name} akan berkurang 1 dan efeknya langsung diterapkan.`,
+      confirmLabel: "Ya, Pakai",
+      cancelLabel: "Batal",
+      variant: "default",
+    });
+    if (!ok) return;
     setBusyKey(`consume:${item.id}`);
     startTransition(async () => {
       try {
@@ -325,7 +334,7 @@ export function PlayerQuickCharacterDrawer({
         if (d.healedAmount > 0) {
           useDiceOverlayStore.getState().triggerRoll({
             id: `avatar-consume-${item.id}-${Date.now()}`,
-            title: `🧪 ${d.itemName}`,
+            title: d.itemName,
             subtitle: character.name,
             naturalD20: Math.min(20, d.healedAmount),
             modifier: 0,

@@ -205,7 +205,8 @@ export function PlayerActionHub({
 
   const [hubOpen, setHubOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  useBodyScrollLock(hubOpen);
+  // Non-blocking floating Player Hub: keep background page scrollable & clickable
+  useBodyScrollLock(false);
   const [expandedSections, setExpandedSections] = useState<
     Record<HubSectionKey, boolean>
   >({
@@ -1793,9 +1794,9 @@ export function PlayerActionHub({
             : bannerEl;
         })()}
 
-      <div className="pointer-events-auto fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
+      <div className="pointer-events-none fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-end gap-2 print:hidden">
         {hubOpen && (
-          <div className="w-[min(92vw,340px)] max-h-[calc(100dvh-8.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden rounded-xl border border-gold/50 bg-obsidian/98 shadow-[0_16px_50px_-10px_rgba(0,0,0,0.9)] backdrop-blur-md">
+          <div className="pointer-events-auto w-[min(92vw,340px)] max-h-[calc(100dvh-8.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden rounded-xl border border-gold/50 bg-[#0d1017]/95 shadow-[0_16px_50px_-10px_rgba(0,0,0,0.9)]">
             {/* Panel Header */}
             <div className="shrink-0 flex items-center justify-between border-b border-border bg-gradient-to-r from-[#231d12] via-obsidian to-[#141822] px-3.5 py-2.5">
               <div className="flex items-center gap-2 min-w-0">
@@ -2183,10 +2184,12 @@ export function PlayerActionHub({
 
         {/* Top of Player Stack: Soft Refresh */}
         {!hubOpen && (
-          <SoftRefreshButton
-            campaignId={campaignId}
-            onAfterRefresh={() => fetchLive({ force: true })}
-          />
+          <div className="pointer-events-auto">
+            <SoftRefreshButton
+              campaignId={campaignId}
+              onAfterRefresh={() => fetchLive({ force: true })}
+            />
+          </div>
         )}
 
         {/* Middle of Player Stack: Circular Avatar HUD Button -> Center-Screen Quick Character Modal */}
@@ -2200,7 +2203,7 @@ export function PlayerActionHub({
               }}
               aria-label={`Buka Avatar HUD ${effectiveCharacter.name}`}
               title={`Avatar HUD: ${effectiveCharacter.name} (HP ${effectiveCharacter.hpCurrent}/${effectiveCharacter.hpMax})`}
-              className="group relative flex size-12 items-center justify-center rounded-full border-2 border-gold/80 bg-obsidian shadow-[0_8px_24px_rgba(0,0,0,0.8)] transition-transform hover:scale-105 hover:border-gold-bright active:scale-95"
+              className="pointer-events-auto group relative flex size-12 items-center justify-center rounded-full border-2 border-gold/80 bg-obsidian shadow-[0_8px_24px_rgba(0,0,0,0.8)] transition-transform hover:scale-105 hover:border-gold-bright active:scale-95"
             >
               <div className="size-10 overflow-hidden rounded-full">
                 <CharacterAvatar
@@ -2222,7 +2225,7 @@ export function PlayerActionHub({
               href="/characters/new"
               aria-label="Buat Karakter untuk Campaign"
               title="Buat karakter untuk campaign ini"
-              className="flex size-12 items-center justify-center rounded-full border-2 border-gold/75 bg-obsidian text-gold-bright shadow-[0_8px_24px_rgba(0,0,0,0.8)] transition-transform hover:scale-105 hover:bg-gold hover:text-abyss"
+              className="pointer-events-auto flex size-12 items-center justify-center rounded-full border-2 border-gold/75 bg-obsidian text-gold-bright shadow-[0_8px_24px_rgba(0,0,0,0.8)] transition-transform hover:scale-105 hover:bg-gold hover:text-abyss"
             >
               <UserPlus className="size-5" />
             </Link>
@@ -2244,7 +2247,7 @@ export function PlayerActionHub({
           }
           aria-expanded={hubOpen}
           className={cn(
-            "relative flex h-12 max-w-[82vw] items-center gap-2 rounded-full border-2 px-4 shadow-[0_8px_28px_rgba(0,0,0,0.75)] transition-all active:scale-95",
+            "pointer-events-auto relative flex h-12 max-w-[82vw] items-center gap-2 rounded-full border-2 px-4 shadow-[0_8px_28px_rgba(0,0,0,0.75)] transition-all active:scale-95",
             hubOpen
               ? "border-gold-bright bg-gold text-abyss font-bold"
               : badgeCount > 0

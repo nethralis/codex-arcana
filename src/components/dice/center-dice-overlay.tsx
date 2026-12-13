@@ -126,7 +126,7 @@ function CenterDiceOverlayCard({
       }}
       className={cn(
         inLandscapePortal ? "absolute inset-0 p-2" : "fixed inset-0 p-3 sm:p-4",
-        "pointer-events-auto touch-manipulation z-[95] flex items-center justify-center bg-abyss/75 backdrop-blur-xs cursor-pointer select-none print:hidden",
+        "pointer-events-auto touch-manipulation z-[95] flex items-center justify-center bg-abyss/80 cursor-pointer select-none print:hidden",
       )}
     >
       <motion.div

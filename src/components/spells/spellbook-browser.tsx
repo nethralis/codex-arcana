@@ -285,8 +285,11 @@ export function SpellbookBrowser({
         </div>
       )}
 
-      {/* Search + Target Character Bar */}
-      <div className="panel-stone rounded-md p-4 space-y-3">
+      {/* Sticky Search + Target Character Bar */}
+      <div
+        style={{ top: "calc(3.5rem + env(safe-area-inset-top, 0px))" }}
+        className="sticky z-20 panel-stone rounded-md border border-border/80 bg-[#0d1017]/95 p-3.5 sm:p-4 space-y-3 shadow-md"
+      >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted" />

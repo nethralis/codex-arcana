@@ -228,14 +228,26 @@ export function BattleMapTargetPopup({
   onActivateClassFeature,
 }: BattleMapTargetPopupProps) {
   const [step, setStep] = useState<"menu" | "weapons" | "spells">(initialStep);
+  const scopeKey = `${open ? "1" : "0"}:${actor.id}:${target.id}:${role}`;
+  const [submittedScopeKey, setSubmittedScopeKey] = useState<string | null>(null);
+  const submittingAction = submittedScopeKey === scopeKey;
   const openedAtRef = useRef<number>(0);
+  const submitLockRef = useRef<boolean>(false);
 
   // Guard ~140ms after opening so the tap-release click from a token NEVER closes the backdrop immediately!
   useEffect(() => {
     if (open) {
       openedAtRef.current = Date.now();
+      submitLockRef.current = false;
     }
   }, [open, actor.id, target.id, role]);
+
+  function runSingleSubmit(fn: () => void) {
+    if (submitLockRef.current || isPending) return;
+    submitLockRef.current = true;
+    setSubmittedScopeKey(scopeKey);
+    fn();
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -432,7 +444,7 @@ export function BattleMapTargetPopup({
       onPointerDown={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
       className={cn(
-        "battle-map-no-select select-none pointer-events-auto touch-manipulation z-[75] flex items-center justify-center bg-black/55 p-2.5 backdrop-blur-[1px]",
+        "battle-map-no-select select-none pointer-events-auto touch-manipulation z-[75] flex items-center justify-center bg-black/65 p-2.5",
         expanded ? "absolute inset-0" : "fixed inset-0",
       )}
     >
@@ -440,8 +452,9 @@ export function BattleMapTargetPopup({
         role="dialog"
         aria-label={`Aksi target ${target.name}`}
         onClick={(e) => e.stopPropagation()}
+        style={{ transform: "translateZ(0)" }}
         className={cn(
-          "flex w-[310px] flex-col overflow-hidden rounded-xl border border-gold/65 bg-obsidian/98 text-parchment shadow-[0_18px_50px_rgba(0,0,0,0.92)] animate-in fade-in zoom-in-95 duration-150",
+          "flex w-[310px] flex-col overflow-hidden rounded-xl border border-gold/65 bg-[#0d1017]/95 text-parchment shadow-[0_18px_50px_rgba(0,0,0,0.92)]",
           expanded
             ? "max-h-[86%] max-w-[88%]"
             : "max-h-[82dvh] max-w-[92vw]",
@@ -585,9 +598,12 @@ export function BattleMapTargetPopup({
           )}
         </div>
 
-        {/* Smooth Scrollable Body (Android + iOS Safari friendly!) */}
+        {/* Smooth Scrollable Body (60fps GPU-accelerated Android + iOS Safari!) */}
         <div
-          style={{ WebkitOverflowScrolling: "touch" }}
+          style={{
+            WebkitOverflowScrolling: "touch",
+            transform: "translateZ(0)",
+          }}
           className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-2.5 pb-4 space-y-2"
         >
           {/* ═══ ENEMY STEP 1: Clean 2-Button Choice (⚔️ Senjata | ✨ Spell) ═══ */}
@@ -684,16 +700,18 @@ export function BattleMapTargetPopup({
                       <Button
                         type="button"
                         size="xs"
-                        disabled={isPending || !canFire}
-                        onClick={() => {
-                          onClose();
-                          onAttackWeapon?.({
-                            attacker: actor,
-                            target,
-                            inventoryItemId: w.id || null,
-                            weaponName: w.name,
-                          });
-                        }}
+                        disabled={isPending || submittingAction || !canFire}
+                        onClick={() =>
+                          runSingleSubmit(() => {
+                            onClose();
+                            onAttackWeapon?.({
+                              attacker: actor,
+                              target,
+                              inventoryItemId: w.id || null,
+                              weaponName: w.name,
+                            });
+                          })
+                        }
                         className={cn(
                           "h-7 shrink-0 px-2.5 text-[10.5px] font-bold",
                           canFire
@@ -789,15 +807,17 @@ export function BattleMapTargetPopup({
                         <Button
                           type="button"
                           size="xs"
-                          disabled={isPending || !canCast}
-                          onClick={() => {
-                            onClose();
-                            onCastSpell?.({
-                              caster: actor,
-                              spellId: spell.spellId,
-                              targetId: target.id,
-                            });
-                          }}
+                          disabled={isPending || submittingAction || !canCast}
+                          onClick={() =>
+                            runSingleSubmit(() => {
+                              onClose();
+                              onCastSpell?.({
+                                caster: actor,
+                                spellId: spell.spellId,
+                                targetId: target.id,
+                              });
+                            })
+                          }
                           className={cn(
                             "h-7 shrink-0 px-2.5 text-[10.5px] font-bold",
                             canCast
@@ -880,15 +900,17 @@ export function BattleMapTargetPopup({
                         <Button
                           type="button"
                           size="xs"
-                          disabled={isPending || !canCast}
-                          onClick={() => {
-                            onClose();
-                            onCastSpell?.({
-                              caster: actor,
-                              spellId: spell.spellId,
-                              targetId: target.id,
-                            });
-                          }}
+                          disabled={isPending || submittingAction || !canCast}
+                          onClick={() =>
+                            runSingleSubmit(() => {
+                              onClose();
+                              onCastSpell?.({
+                                caster: actor,
+                                spellId: spell.spellId,
+                                targetId: target.id,
+                              });
+                            })
+                          }
                           className="h-7 shrink-0 bg-emerald-rpg px-2.5 text-[10.5px] font-bold text-parchment hover:bg-emerald-rpg/90 disabled:opacity-45"
                         >
                           {isReadOnly ? (

@@ -12,6 +12,8 @@ import {
 } from "./appearance-types";
 import type { GlobalRacePortraitRow } from "@/types/database";
 import { CharacterAvatar } from "./character-avatar";
+import { SafePortraitImage } from "@/components/ui/safe-portrait-image";
+import { getAvatarInitials } from "@/lib/media/safe-media-url";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { useI18n } from "@/lib/i18n/use-i18n";
@@ -219,11 +221,15 @@ export function AppearanceStudio({
                     )}
                   >
                     <div className="aspect-square w-full overflow-hidden">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
+                      <SafePortraitImage
                         src={dyn.image_url}
                         alt={dyn.label}
                         className="size-full object-cover transition-transform duration-200 group-hover:scale-105"
+                        fallback={
+                          <div className="flex size-full items-center justify-center bg-obsidian font-display text-sm font-bold text-gold-bright">
+                            {getAvatarInitials(dyn.label, "P")}
+                          </div>
+                        }
                       />
                     </div>
                     <div className="bg-black/85 px-1.5 py-1 text-center text-[10px] font-medium text-gold-bright truncate">
@@ -264,11 +270,15 @@ export function AppearanceStudio({
                     )}
                   >
                     <div className="aspect-square w-full overflow-hidden">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
+                      <SafePortraitImage
                         src={thumbSrc}
                         alt={preset.label}
                         className="size-full object-contain object-bottom pt-1 px-0.5 transition-transform duration-200 group-hover:scale-105 [image-rendering:pixelated]"
+                        fallback={
+                          <div className="flex size-full items-center justify-center bg-obsidian font-display text-sm font-bold text-gold-bright">
+                            {getAvatarInitials(preset.archetype, "P")}
+                          </div>
+                        }
                       />
                     </div>
                     <div className="bg-black/85 px-1.5 py-1 text-center text-[10px] font-medium text-parchment truncate">

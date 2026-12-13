@@ -24,6 +24,7 @@ import {
   Minimize2,
   Move,
   Pencil,
+  Redo2,
   RefreshCw,
   RotateCcw,
   RotateCw,
@@ -36,12 +37,14 @@ import {
   Swords,
   Target,
   Trash2,
+  Undo2,
   X,
   Zap,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { ConditionIcon, RpgIcon, type RpgIconName } from "@/components/ui/rpg-icon";
+import { SafePortraitImage } from "@/components/ui/safe-portrait-image";
 import { toast } from "sonner";
 import type {
   EncounterWithCombatants,
@@ -533,6 +536,7 @@ export function BattleMapPanel({
 
   // Global anti scroll-bleed while Battle Map is Fullscreen
   useBodyScrollLock(expanded);
+  const globalOpenModalCount = useLandscapePortalStore((s) => s.openModalCount);
 
   // Escape closes any active Battle Map mini-modal / popover cleanly on desktop
   useEffect(() => {
@@ -2358,9 +2362,9 @@ export function BattleMapPanel({
                 }}
                 title="Undo langkah giliran ini"
                 aria-label="Undo"
-                className="rounded px-1.5 py-0.5 text-[10.5px] font-semibold text-gold-bright transition-colors hover:bg-gold/15 disabled:opacity-35 whitespace-nowrap"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-semibold text-gold-bright transition-colors hover:bg-gold/15 disabled:opacity-35 whitespace-nowrap"
               >
-                ↶ <span className="hidden sm:inline">Undo</span>
+                <Undo2 className="size-3.5 shrink-0" /> <span className="hidden sm:inline">Undo</span>
               </button>
               <button
                 type="button"
@@ -2374,9 +2378,9 @@ export function BattleMapPanel({
                 }}
                 title="Redo langkah giliran ini"
                 aria-label="Redo"
-                className="rounded px-1.5 py-0.5 text-[10.5px] font-semibold text-gold-bright transition-colors hover:bg-gold/15 disabled:opacity-35 whitespace-nowrap"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-semibold text-gold-bright transition-colors hover:bg-gold/15 disabled:opacity-35 whitespace-nowrap"
               >
-                ↷ <span className="hidden sm:inline">Redo</span>
+                <Redo2 className="size-3.5 shrink-0" /> <span className="hidden sm:inline">Redo</span>
               </button>
             </div>
           )}
@@ -2775,12 +2779,12 @@ export function BattleMapPanel({
               onClick={() => setHudHidden(true)}
               title="Sembunyikan UI Battle Map (peta tetap interaktif)"
               aria-label="Sembunyikan UI Battle Map"
-              className="flex size-7 items-center justify-center rounded-full border border-gold/45 bg-obsidian/85 text-gold-bright backdrop-blur-md shadow-lg hover:bg-gold hover:text-abyss transition-colors"
+              className="flex size-7 items-center justify-center rounded-full border border-gold/45 bg-[#0d1017]/95 text-gold-bright shadow-lg hover:bg-gold hover:text-abyss transition-colors"
             >
-              <Eye className="size-3.5" />
+              <Eye className="size-4 shrink-0" />
             </button>
             {(isDm || Boolean(myActiveTurnCombatant) || encounter.status === "prep") && (
-              <div className="inline-flex items-center gap-0.5 rounded-full border border-gold/45 bg-obsidian/85 p-0.5 backdrop-blur-md shadow-lg">
+              <>
                 <button
                   type="button"
                   disabled={
@@ -2793,9 +2797,9 @@ export function BattleMapPanel({
                   }}
                   title="Undo langkah giliran ini"
                   aria-label="Undo"
-                  className="flex size-6 items-center justify-center rounded-full text-xs font-bold text-gold-bright hover:bg-gold/20 disabled:opacity-35"
+                  className="flex size-7 items-center justify-center rounded-full border border-gold/45 bg-[#0d1017]/95 text-gold-bright shadow-lg hover:bg-gold hover:text-abyss transition-colors disabled:opacity-35"
                 >
-                  ↩
+                  <Undo2 className="size-4 shrink-0" />
                 </button>
                 <button
                   type="button"
@@ -2809,11 +2813,11 @@ export function BattleMapPanel({
                   }}
                   title="Redo langkah giliran ini"
                   aria-label="Redo"
-                  className="flex size-6 items-center justify-center rounded-full text-xs font-bold text-gold-bright hover:bg-gold/20 disabled:opacity-35"
+                  className="flex size-7 items-center justify-center rounded-full border border-gold/45 bg-[#0d1017]/95 text-gold-bright shadow-lg hover:bg-gold hover:text-abyss transition-colors disabled:opacity-35"
                 >
-                  ↷
+                  <Redo2 className="size-4 shrink-0" />
                 </button>
-              </div>
+              </>
             )}
             <button
               type="button"
@@ -2821,10 +2825,10 @@ export function BattleMapPanel({
               disabled={softRefreshing}
               title="Sinkronkan Data — Segarkan status pertarungan terbaru"
               aria-label="Sinkronkan Data"
-              className="flex size-7 items-center justify-center rounded-full border border-gold/55 bg-obsidian/95 text-gold-bright shadow-[0_6px_20px_rgba(0,0,0,0.7)] backdrop-blur-md transition-all hover:border-gold-bright hover:bg-gold hover:text-abyss active:scale-95 disabled:opacity-80"
+              className="flex size-7 items-center justify-center rounded-full border border-gold/55 bg-[#0d1017]/95 text-gold-bright shadow-lg transition-all hover:border-gold-bright hover:bg-gold hover:text-abyss active:scale-95 disabled:opacity-80"
             >
               <RefreshCw
-                className={cn("size-3", softRefreshing && "animate-spin")}
+                className={cn("size-4 shrink-0", softRefreshing && "animate-spin")}
               />
             </button>
             <button
@@ -2832,9 +2836,9 @@ export function BattleMapPanel({
               onClick={() => void handleExitFullscreen()}
               title="Keluar Layar Penuh"
               aria-label="Keluar Layar Penuh"
-              className="flex size-7 items-center justify-center rounded-full border border-crimson-soft/70 bg-obsidian/80 text-parchment hover:bg-crimson-rpg backdrop-blur-md shadow-lg transition-colors"
+              className="flex size-7 items-center justify-center rounded-full border border-crimson-soft/70 bg-[#0d1017]/95 text-parchment hover:bg-crimson-rpg shadow-lg transition-colors"
             >
-              <X className="size-3.5" />
+              <X className="size-4 shrink-0" />
             </button>
           </div>
         </div>
@@ -2886,6 +2890,11 @@ export function BattleMapPanel({
           className={cn(
             "relative aspect-[16/9] w-full shrink-0 select-none overflow-hidden bg-abyss",
             expanded && zoom === 1 && "max-h-full max-w-[1280px]",
+            (Boolean(unifiedPopup) ||
+              Boolean(basicActionConfirm) ||
+              Boolean(attackConfirm) ||
+              globalOpenModalCount > 0) &&
+              "battle-map-modals-open",
           )}
         >
           {/* Battle Map Background */}
@@ -3300,22 +3309,16 @@ export function BattleMapPanel({
                       .join("") || "P";
 
                     if (comb.kind === "pc") {
-                      if (pcPhoto) {
-                        return (
-                          /* eslint-disable-next-line @next/next/no-img-element */
-                          <img
-                            src={pcPhoto}
-                            alt={comb.name}
-                            draggable={false}
-                            className="size-full object-cover"
-                          />
-                        );
-                      }
+                      const initialsFallback = (
+                        <span className="flex size-full items-center justify-center bg-gradient-to-br from-emerald-950 via-obsidian to-amber-950 font-display text-[11px] sm:text-xs font-bold tracking-wider text-gold-bright">
+                          {heroInitials}
+                        </span>
+                      );
                       if (pc) {
                         return (
                           <CharacterAvatar
                             config={pc.appearance_config}
-                            portraitUrl={pc.portrait_path}
+                            portraitUrl={pcPhoto}
                             speciesSlug={pc.species_slug}
                             classSlug={pc.class_slug}
                             name={pc.name}
@@ -3324,18 +3327,33 @@ export function BattleMapPanel({
                           />
                         );
                       }
+                      if (pcPhoto) {
+                        return (
+                          <SafePortraitImage
+                            src={pcPhoto}
+                            alt={comb.name}
+                            draggable={false}
+                            className="size-full object-cover"
+                            fallback={initialsFallback}
+                          />
+                        );
+                      }
                       // Safe Hero Initials fallback — NEVER render a red skull for living players!
-                      return (
-                        <span className="flex size-full items-center justify-center bg-gradient-to-br from-emerald-950 via-obsidian to-amber-950 font-display text-[11px] sm:text-xs font-bold tracking-wider text-gold-bright">
+                      return initialsFallback;
+                    }
+
+                    const nonPcFallback =
+                      comb.kind === "npc" ? (
+                        <span className="flex size-full items-center justify-center bg-gradient-to-br from-sky-950 via-obsidian to-slate-900 font-display text-[11px] sm:text-xs font-bold tracking-wider text-sky-200">
                           {heroInitials}
                         </span>
+                      ) : (
+                        <Skull className="size-4 sm:size-5 text-crimson-soft" />
                       );
-                    }
 
                     if (visual.src) {
                       return (
-                        /* eslint-disable-next-line @next/next/no-img-element */
-                        <img
+                        <SafePortraitImage
                           src={visual.src}
                           alt={comb.name}
                           draggable={false}
@@ -3345,19 +3363,12 @@ export function BattleMapPanel({
                               ? "p-1 object-contain [image-rendering:pixelated]"
                               : "object-cover",
                           )}
+                          fallback={nonPcFallback}
                         />
                       );
                     }
 
-                    if (comb.kind === "npc") {
-                      return (
-                        <span className="flex size-full items-center justify-center bg-gradient-to-br from-sky-950 via-obsidian to-slate-900 font-display text-[11px] sm:text-xs font-bold tracking-wider text-sky-200">
-                          {heroInitials}
-                        </span>
-                      );
-                    }
-
-                    return <Skull className="size-4 sm:size-5 text-crimson-soft" />;
+                    return nonPcFallback;
                   })()}
 
                   {isDead && (
@@ -5148,12 +5159,15 @@ export function BattleMapPanel({
           <div
             onClick={() => setBasicActionConfirm(null)}
             onTouchMove={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-[1px]"
+            className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-black/65 p-3"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              style={{ WebkitOverflowScrolling: "touch" }}
-              className="flex max-h-[86%] w-[260px] max-w-[88%] flex-col overflow-y-auto overscroll-contain touch-pan-y rounded-xl border border-gold/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2.5 animate-in fade-in zoom-in-95 duration-150"
+              style={{
+                WebkitOverflowScrolling: "touch",
+                transform: "translateZ(0)",
+              }}
+              className="flex max-h-[86%] w-[260px] max-w-[88%] flex-col overflow-y-auto overscroll-contain touch-pan-y rounded-xl border border-gold/65 bg-[#0d1017]/95 p-3 text-parchment shadow-2xl space-y-2.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <p className="font-display text-xs font-bold text-gold-bright flex items-center gap-1.5">
@@ -5259,15 +5273,18 @@ export function BattleMapPanel({
           onClick={() => setAttackConfirm(null)}
           onTouchMove={(e) => e.stopPropagation()}
           className={cn(
-            "pointer-events-auto z-[75] flex items-center justify-center bg-black/55 p-3 backdrop-blur-[1px]",
+            "pointer-events-auto z-[75] flex items-center justify-center bg-black/65 p-3",
             expanded ? "absolute inset-0" : "fixed inset-0",
           )}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            style={{ WebkitOverflowScrolling: "touch" }}
+            style={{
+              WebkitOverflowScrolling: "touch",
+              transform: "translateZ(0)",
+            }}
             className={cn(
-              "flex w-[268px] flex-col overflow-y-auto overscroll-contain touch-pan-y rounded-xl border border-gold/65 bg-obsidian/98 p-3 text-parchment shadow-2xl space-y-2 animate-in fade-in zoom-in-95 duration-150",
+              "flex w-[268px] flex-col overflow-y-auto overscroll-contain touch-pan-y rounded-xl border border-gold/65 bg-[#0d1017]/95 p-3 text-parchment shadow-2xl space-y-2",
               expanded ? "max-h-[86%] max-w-[88%]" : "max-h-[82dvh] max-w-[92vw]",
             )}
           >

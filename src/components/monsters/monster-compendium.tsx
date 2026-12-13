@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { RpgIcon } from "@/components/ui/rpg-icon";
+import { SafePortraitImage } from "@/components/ui/safe-portrait-image";
 import { toast } from "sonner";
 import type { MonsterCompendiumData } from "@/lib/data/combat-data";
 import type { MonsterRow } from "@/types/database";
@@ -389,8 +390,11 @@ export function MonsterCompendium({
         </div>
       )}
 
-      {/* Search + Filters */}
-      <div className="panel-stone rounded-md p-4 space-y-3">
+      {/* Sticky Search + Filters */}
+      <div
+        style={{ top: "calc(3.5rem + env(safe-area-inset-top, 0px))" }}
+        className="sticky z-20 panel-stone rounded-md border border-border/80 bg-[#0d1017]/95 p-3.5 sm:p-4 space-y-3 shadow-md"
+      >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted" />
@@ -592,11 +596,16 @@ export function MonsterCompendium({
                     aria-label={merc.name}
                     className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-emerald-400/60 bg-[radial-gradient(circle_at_50%_40%,#162b26_0%,#0f1218_100%)] transition-transform hover:scale-105"
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
+                    <SafePortraitImage
                       src={merc.tokenImageUrl}
                       alt={merc.name}
                       className="size-full object-cover"
+                      fallback={
+                        <RpgIcon
+                          name={merc.roleEmoji}
+                          className="size-7 text-emerald-300"
+                        />
+                      }
                     />
                   </button>
 
@@ -718,23 +727,18 @@ export function MonsterCompendium({
                       customTokenUrl ? "rounded-full p-0" : "rounded-md p-1",
                     )}
                   >
-                    {customTokenUrl ? (
-                      /* eslint-disable-next-line @next/next/no-img-element */
-                      <img
-                        src={customTokenUrl}
-                        alt={mon.name}
-                        className="size-full object-cover"
-                      />
-                    ) : spriteSrc ? (
-                      /* eslint-disable-next-line @next/next/no-img-element */
-                      <img
-                        src={spriteSrc}
-                        alt={mon.name}
-                        className="size-full object-contain [image-rendering:pixelated]"
-                      />
-                    ) : (
-                      <Skull className="size-7 text-gold/45" />
-                    )}
+                    <SafePortraitImage
+                      src={customTokenUrl ?? spriteSrc}
+                      fallbackSrc={customTokenUrl ? spriteSrc : null}
+                      alt={mon.name}
+                      className={
+                        customTokenUrl
+                          ? "size-full object-cover"
+                          : "size-full object-contain [image-rendering:pixelated]"
+                      }
+                      fallbackClassName="size-full object-contain [image-rendering:pixelated]"
+                      fallback={<Skull className="size-7 text-gold/45" />}
+                    />
                   </button>
 
                   <div className="min-w-0 flex-1 space-y-1.5">
@@ -844,23 +848,18 @@ export function MonsterCompendium({
                           modalTokenUrl ? "rounded-full p-0" : "rounded-md p-1",
                         )}
                       >
-                        {modalTokenUrl ? (
-                          /* eslint-disable-next-line @next/next/no-img-element */
-                          <img
-                            src={modalTokenUrl}
-                            alt={selectedMonster.name}
-                            className="size-full object-cover"
-                          />
-                        ) : modalSprite ? (
-                          /* eslint-disable-next-line @next/next/no-img-element */
-                          <img
-                            src={modalSprite}
-                            alt={selectedMonster.name}
-                            className="size-full object-contain [image-rendering:pixelated]"
-                          />
-                        ) : (
-                          <Skull className="size-7 text-gold/45" />
-                        )}
+                        <SafePortraitImage
+                          src={modalTokenUrl ?? modalSprite}
+                          fallbackSrc={modalTokenUrl ? modalSprite : null}
+                          alt={selectedMonster.name}
+                          className={
+                            modalTokenUrl
+                              ? "size-full object-cover"
+                              : "size-full object-contain [image-rendering:pixelated]"
+                          }
+                          fallbackClassName="size-full object-contain [image-rendering:pixelated]"
+                          fallback={<Skull className="size-7 text-gold/45" />}
+                        />
                       </div>
                     );
                   })()}
@@ -1085,11 +1084,16 @@ export function MonsterCompendium({
               <DialogHeader>
                 <div className="flex items-center gap-3.5">
                   <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-emerald-400/60 bg-abyss">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
+                    <SafePortraitImage
                       src={selectedMercenary.tokenImageUrl}
                       alt={selectedMercenary.name}
                       className="size-full object-cover"
+                      fallback={
+                        <RpgIcon
+                          name={selectedMercenary.roleEmoji}
+                          className="size-7 text-emerald-300"
+                        />
+                      }
                     />
                   </div>
                   <div className="min-w-0 flex-1 space-y-1">
@@ -1251,16 +1255,12 @@ export function MonsterCompendium({
             <div className="rounded-lg border border-gold/35 bg-abyss/70 p-3 space-y-2">
               <div className="flex items-center gap-3">
                 <div className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-gold/60 bg-[radial-gradient(circle_at_50%_40%,#242a36_0%,#0f1218_100%)] shadow-inner">
-                  {mTokenUrl ? (
-                    /* eslint-disable-next-line @next/next/no-img-element */
-                    <img
-                      src={mTokenUrl}
-                      alt={mName || "Preview Token"}
-                      className="size-full object-cover"
-                    />
-                  ) : (
-                    <Skull className="size-6 text-gold/50" />
-                  )}
+                  <SafePortraitImage
+                    src={mTokenUrl}
+                    alt={mName || "Preview Token"}
+                    className="size-full object-cover"
+                    fallback={<Skull className="size-6 text-gold/50" />}
+                  />
                 </div>
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center justify-between gap-2">

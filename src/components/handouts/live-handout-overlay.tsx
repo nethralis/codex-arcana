@@ -33,6 +33,7 @@ import { useLandscapePortalStore } from "@/components/ui/portal-container-contex
 import { playHandoutChime } from "@/lib/audio/handout-sfx";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { SafePortraitImage } from "@/components/ui/safe-portrait-image";
 import {
   Dialog,
   DialogContent,
@@ -626,16 +627,16 @@ export function HandoutInteractiveViewer({
                   >
                     {isUnifiedBanner ? (
                       <Flag className="size-3.5 sm:size-4 shrink-0 text-gold-bright" />
-                    ) : token.portraitUrl ? (
-                      /* eslint-disable-next-line @next/next/no-img-element */
-                      <img
+                    ) : (
+                      <SafePortraitImage
                         src={token.portraitUrl}
                         alt={token.name}
                         draggable={false}
                         className="size-full object-cover"
+                        fallback={
+                          <span>{token.name.slice(0, 2).toUpperCase()}</span>
+                        }
                       />
-                    ) : (
-                      <span>{token.name.slice(0, 2).toUpperCase()}</span>
                     )}
                   </div>
                   <span
@@ -686,11 +687,11 @@ export function HandoutInteractiveViewer({
       {selectedPin && (
         <div className="relative flex items-start gap-3 rounded-md border border-gold/45 bg-abyss/95 p-3 text-left shadow-lg">
           {selectedPin.portraitUrl && (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img
+            <SafePortraitImage
               src={selectedPin.portraitUrl}
               alt={selectedPin.label}
               className="size-16 sm:size-20 shrink-0 rounded-md border border-gold/50 object-cover shadow"
+              fallback={null}
             />
           )}
           <div className="min-w-0 flex-1 space-y-1 pr-6">

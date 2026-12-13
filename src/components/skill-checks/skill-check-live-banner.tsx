@@ -395,10 +395,10 @@ export function SkillCheckLiveBanner({
               data-isolated-notification="true"
               onPointerDown={(e) => e.stopPropagation()}
               className={cn(
-                "pointer-events-auto overflow-hidden rounded-lg border-2 shadow-[0_14px_40px_rgba(0,0,0,0.85)] backdrop-blur-md transition-all print:hidden",
+                "pointer-events-auto overflow-hidden rounded-lg border-2 shadow-[0_14px_40px_rgba(0,0,0,0.85)] transition-all print:hidden",
                 landscapeContainer
-                  ? "absolute top-2 right-2 z-[76] w-auto max-w-[300px] px-2.5 py-2 pr-10 text-[11px]"
-                  : "fixed top-14 right-3 sm:top-16 sm:right-4 z-[60] w-[calc(100vw-1.5rem)] max-w-sm px-3.5 py-2.5 pr-11 text-xs",
+                  ? "absolute top-2 right-2 z-[76] w-auto max-w-[300px] px-2.5 py-2 pr-10 text-[11px] bg-[#0d1017]/95"
+                  : "fixed top-14 right-3 sm:top-16 sm:right-4 z-[60] w-[calc(100vw-1.5rem)] max-w-sm px-3.5 py-2.5 pr-11 text-xs bg-[#0d1017]/95",
                 latestCompleted.is_success === true
                   ? "border-emerald-rpg/75 bg-obsidian/95 text-parchment"
                   : latestCompleted.is_success === false

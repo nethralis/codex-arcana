@@ -52,6 +52,7 @@ import {
   X,
 } from "lucide-react";
 import { RpgIcon } from "@/components/ui/rpg-icon";
+import { SafePortraitImage } from "@/components/ui/safe-portrait-image";
 import { toast } from "sonner";
 import type { CombatWorkspaceData } from "@/lib/data/combat-data";
 import type { CombatantKindEnum, EncounterCombatantRow } from "@/types/database";
@@ -4837,9 +4838,12 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                 )}
               </div>
 
-              {/* Row 2: 2-Tab DM Phase Control Bar (🛡️ Fase Formasi | ⚔️ Fase Pertarungan) — ZERO hidden important buttons & ZERO duplicates! */}
+              {/* Row 2: Sticky 2-Tab DM Phase & Turn Control Bar (Fase Formasi | Fase Pertarungan) */}
               {data.isDm && (
-                <div className="space-y-2.5 pt-2 border-t border-border/60">
+                <div
+                  style={{ top: "calc(3.5rem + env(safe-area-inset-top, 0px))" }}
+                  className="sticky z-20 -mx-2 space-y-2.5 rounded-md border border-gold/30 bg-[#0d1017]/95 px-2.5 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.65)] sm:-mx-3 sm:px-3"
+                >
                   {/* 2 Clear Phase Tabs */}
                   <div className="grid grid-cols-2 gap-1 rounded-md border border-border/80 bg-abyss/90 p-1 text-xs">
                     <button
@@ -5655,30 +5659,36 @@ export function CombatTrackerClient({ data }: { data: CombatWorkspaceData }) {
                                       : "border-gold/40 bg-obsidian",
                                 )}
                               >
-                                {combatantVisual.src ? (
-                                  /* eslint-disable-next-line @next/next/no-img-element */
-                                  <img
-                                    src={combatantVisual.src}
-                                    alt={comb.name}
-                                    className={cn(
-                                      "size-full",
-                                      combatantVisual.isPixelSprite
-                                        ? "object-contain [image-rendering:pixelated]"
-                                        : "object-cover",
-                                    )}
-                                  />
-                                ) : comb.kind === "pc" || comb.kind === "npc" ? (
-                                  <span className="font-display text-xs font-bold tracking-wider text-gold-bright">
-                                    {comb.name
-                                      .trim()
-                                      .split(/\s+/)
-                                      .slice(0, 2)
-                                      .map((w) => w[0]?.toUpperCase() ?? "")
-                                      .join("") || "P"}
-                                  </span>
-                                ) : (
-                                  <Skull className="size-5 text-crimson-soft" />
-                                )}
+                                {(() => {
+                                  const rowFallback =
+                                    comb.kind === "pc" || comb.kind === "npc" ? (
+                                      <span className="font-display text-xs font-bold tracking-wider text-gold-bright">
+                                        {comb.name
+                                          .trim()
+                                          .split(/\s+/)
+                                          .slice(0, 2)
+                                          .map((w) => w[0]?.toUpperCase() ?? "")
+                                          .join("") || "P"}
+                                      </span>
+                                    ) : (
+                                      <Skull className="size-5 text-crimson-soft" />
+                                    );
+                                  return combatantVisual.src ? (
+                                    <SafePortraitImage
+                                      src={combatantVisual.src}
+                                      alt={comb.name}
+                                      className={cn(
+                                        "size-full",
+                                        combatantVisual.isPixelSprite
+                                          ? "object-contain [image-rendering:pixelated]"
+                                          : "object-cover",
+                                      )}
+                                      fallback={rowFallback}
+                                    />
+                                  ) : (
+                                    rowFallback
+                                  );
+                                })()}
                               </div>
                             )}
 

@@ -138,19 +138,19 @@ export function GlossaryTerm({
           </p>
         )}
 
-        {/* Baris 1: Apa Ini */}
+        {/* Baris 1: Ringkasan */}
         <div className="space-y-0.5 text-[11px] leading-snug">
           <span className="text-[9.5px] font-bold uppercase tracking-wider text-gold">
-            Apa Ini
+            Ringkasan
           </span>
           <p className="text-parchment/95">{whatIsIt}</p>
         </div>
 
-        {/* Baris 2: Pakai Apa */}
+        {/* Baris 2: Biaya & Reset */}
         {costAndReset && (
           <div className="space-y-0.5 text-[11px]">
             <span className="block text-[9.5px] font-bold uppercase tracking-wider text-sky-300">
-              Pakai Apa
+              Biaya &amp; Reset
             </span>
             <span className="inline-flex items-center rounded border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-100">
               {costAndReset}
@@ -158,11 +158,11 @@ export function GlossaryTerm({
           </div>
         )}
 
-        {/* Baris 3: Efek Utama */}
+        {/* Baris 3: Efek */}
         {mainEffect && (
           <div className="space-y-0.5 text-[11px] leading-snug">
             <span className="block text-[9.5px] font-bold uppercase tracking-wider text-emerald-300">
-              Efek Utama
+              Efek
             </span>
             <p className="rounded border border-emerald-400/30 bg-emerald-950/35 px-2 py-1 text-emerald-100">
               • {mainEffect}
@@ -170,11 +170,11 @@ export function GlossaryTerm({
           </div>
         )}
 
-        {/* Baris 4: Tips / Catatan Penting */}
+        {/* Baris 4: Catatan Penting */}
         {tip && (
           <div className="space-y-0.5 text-[10.5px] leading-snug">
             <span className="block text-[9.5px] font-bold uppercase tracking-wider text-amber-300">
-              Tips Penting
+              Catatan Penting
             </span>
             <p className="rounded border border-gold/30 bg-abyss/85 px-2 py-1 text-amber-100/95 flex items-start gap-1">
               <Sparkles className="mt-0.5 size-3 shrink-0 text-gold" />

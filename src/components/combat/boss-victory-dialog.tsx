@@ -38,6 +38,7 @@ import { removeInventoryItemAction } from "@/app/(app)/characters/actions";
 import { ItemDetailTooltip } from "@/components/items/item-detail-tooltip";
 import { useLandscapePortalStore } from "@/components/ui/portal-container-context";
 import { Badge } from "@/components/ui/badge";
+import { SafePortraitImage } from "@/components/ui/safe-portrait-image";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import {
@@ -92,6 +93,7 @@ export function BossVictoryDialog({
   const [tab, setTab] = useState<"summary" | "loot">("summary");
   const [expandedStatCharIds, setExpandedStatCharIds] = useState<string[]>([]);
   const [claimingId, setClaimingId] = useState<string | null>(null);
+  const claimingLockRef = useRef<boolean>(false);
   const [isPending, startTransition] = useTransition();
 
   // Overweight drop-old-items sub-modal state
@@ -185,11 +187,12 @@ export function BossVictoryDialog({
   }
 
   function handleClaimLoot(item: VictoryLootPoolItem) {
-    if (!victory) return;
+    if (!victory || claimingLockRef.current) return;
     if (!myCharacterId) {
       toast.error("Tautkan karaktermu ke campaign untuk mengklaim loot.");
       return;
     }
+    claimingLockRef.current = true;
     setClaimingId(item.lootId);
     startTransition(async () => {
       try {
@@ -243,6 +246,7 @@ export function BossVictoryDialog({
           onLootClaimed?.();
         }
       } finally {
+        claimingLockRef.current = false;
         setClaimingId(null);
       }
     });
@@ -312,7 +316,7 @@ export function BossVictoryDialog({
             }
           }}
           className={cn(
-            "!flex !flex-col !overflow-hidden border-2 border-gold/65 bg-obsidian !p-0 !gap-0 text-parchment shadow-[0_24px_80px_rgba(0,0,0,0.94)]",
+            "!flex !flex-col !overflow-hidden border-2 border-gold/65 bg-[#0d1017]/95 !p-0 !gap-0 text-parchment shadow-[0_24px_80px_rgba(0,0,0,0.94)]",
             isLandscapeFullscreen
               ? "!w-[min(460px,90%)] !max-w-[90%] !h-[86%] !max-h-[86%]"
               : "w-[95vw] max-w-2xl h-[85dvh] max-h-[85dvh] sm:h-[78dvh] sm:max-h-[640px]",
@@ -400,23 +404,21 @@ export function BossVictoryDialog({
                   isLandscapeFullscreen ? "size-7" : "size-12",
                 )}
               >
-                {victory.bossPortraitUrl ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={victory.bossPortraitUrl}
-                    alt={victory.bossName}
-                    className={cn(
-                      "size-full",
-                      victory.bossPortraitUrl.startsWith("/sprites/")
-                        ? "p-0.5 object-contain [image-rendering:pixelated]"
-                        : "object-cover",
-                    )}
-                  />
-                ) : (
-                  <div className="flex size-full items-center justify-center text-gold">
-                    <Trophy className={isLandscapeFullscreen ? "size-3.5" : "size-6"} />
-                  </div>
-                )}
+                <SafePortraitImage
+                  src={victory.bossPortraitUrl}
+                  alt={victory.bossName}
+                  className={cn(
+                    "size-full",
+                    victory.bossPortraitUrl?.startsWith("/sprites/")
+                      ? "p-0.5 object-contain [image-rendering:pixelated]"
+                      : "object-cover",
+                  )}
+                  fallback={
+                    <div className="flex size-full items-center justify-center text-gold">
+                      <Trophy className={isLandscapeFullscreen ? "size-3.5" : "size-6"} />
+                    </div>
+                  }
+                />
               </div>
 
               <div className="min-w-0 flex-1">
@@ -508,7 +510,10 @@ export function BossVictoryDialog({
           {/* Fixed-Size Internal Scrollable Body (iOS Safari smooth scroll + stopPropagation so Battle Map never traps vertical swipe!) */}
           <div
             onTouchMove={(e) => e.stopPropagation()}
-            style={{ WebkitOverflowScrolling: "touch" }}
+            style={{
+              WebkitOverflowScrolling: "touch",
+              transform: "translateZ(0)",
+            }}
             className={cn(
               "flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden text-xs",
               isLandscapeFullscreen ? "p-2.5 pb-6 space-y-2" : "p-3.5 pb-8 space-y-3",
@@ -1080,7 +1085,10 @@ export function BossVictoryDialog({
 
                   <div
                     onTouchMove={(e) => e.stopPropagation()}
-                    style={{ WebkitOverflowScrolling: "touch" }}
+                    style={{
+                      WebkitOverflowScrolling: "touch",
+                      transform: "translateZ(0)",
+                    }}
                     className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y space-y-1.5 pr-1 text-xs"
                   >
                     {overweightState.inventoryItems.map((inv) => {

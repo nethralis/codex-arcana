@@ -44,7 +44,7 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 z-50 bg-black/50 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
+        "fixed inset-0 z-50 bg-black/65 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
         className
       )}
       {...props}
@@ -67,6 +67,13 @@ function DialogContent({
 }) {
   const landscapeContainer = useLandscapePortalStore((s) => s.container)
   const isFullscreenMap = useLandscapePortalStore((s) => s.isFullscreen)
+  const incrementOpenModal = useLandscapePortalStore((s) => s.incrementOpenModal)
+  const decrementOpenModal = useLandscapePortalStore((s) => s.decrementOpenModal)
+
+  React.useEffect(() => {
+    incrementOpenModal()
+    return () => decrementOpenModal()
+  }, [incrementOpenModal, decrementOpenModal])
   const contentRef = React.useRef<HTMLDivElement | null>(null)
   const [dragOffset, setDragOffset] = React.useState<{ x: number; y: number }>({
     x: 0,
@@ -155,8 +162,8 @@ function DialogContent({
   }
 
   const effectiveTransform = canDrag
-    ? `translate(calc(-50% + ${dragOffset.x}px), calc(-50% + ${dragOffset.y}px))`
-    : "translate(-50%, -50%)"
+    ? `translate3d(calc(-50% + ${dragOffset.x}px), calc(-50% + ${dragOffset.y}px), 0)`
+    : "translate3d(-50%, -50%, 0)"
 
   return (
     <DialogPortal
